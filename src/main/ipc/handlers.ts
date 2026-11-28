@@ -181,6 +181,7 @@ import {
   listExtensions,
   removeExtension,
   setExtensionEnabled,
+  setExtensionHelpers,
   setExtensionEnv
 } from '../extensions/store'
 import { selfTestServer, type SelfTestProbe } from '../extensions/selftest'
@@ -939,6 +940,12 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   })
   ipc.handle('vibe:extensions:setEnabled', (_event, id: string, enabled: boolean) => {
     setExtensionEnabled(id, enabled)
+    refreshExtensionsForAllSessions()
+  })
+  // Cline and the local model read the list at each hand-off, so nothing else needs refreshing; the
+  // sessions are, so Claude's hand-off tool says who has which tools.
+  ipc.handle('vibe:extensions:setHelpers', (_event, id: string, helpers: { forCline?: boolean; forLocal?: boolean }) => {
+    setExtensionHelpers(id, helpers)
     refreshExtensionsForAllSessions()
   })
   ipc.handle('vibe:extensions:setEnv', (_event, id: string, env: Record<string, string>) => {

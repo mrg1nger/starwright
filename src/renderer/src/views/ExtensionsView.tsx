@@ -111,7 +111,9 @@ function ExtensionsView({ onError }: ExtensionsViewProps) {
         <h3>Extensions</h3>
         <p className="review-muted">
           Extra tools for Claude and Codex, installed once and available in every project. Switch one off to
-          stop both agents using it; changes apply to the next message.
+          stop both agents using it; changes apply to the next message. You can also give one to Cline and the
+          local model when they take a hand-off. Each tool adds to what the local model reads every step, so give
+          it only small ones.
         </p>
         {!listing.nodeAvailable && (
           <p className="chat-error">
@@ -141,6 +143,22 @@ function ExtensionsView({ onError }: ExtensionsViewProps) {
                 </small>
               </span>
             </label>
+            <div className="extension-helpers">
+              <HelperSwitch
+                label="Also for Cline"
+                on={!!ext.forCline}
+                blocked={ext.notForCline}
+                disabled={busyId === ext.id}
+                onChange={(on) => run(ext.id, () => window.vibe.extensions.setHelpers(ext.id, { forCline: on }))}
+              />
+              <HelperSwitch
+                label="Also for the local model"
+                on={!!ext.forLocal}
+                blocked={ext.notForLocal}
+                disabled={busyId === ext.id}
+                onChange={(on) => run(ext.id, () => window.vibe.extensions.setHelpers(ext.id, { forLocal: on }))}
+              />
+            </div>
             <ExtensionStatus result={checks[ext.id]} />
             {ext.needsKeys.length > 0 && (
               <div className="extension-form">
@@ -286,6 +304,24 @@ function ExtensionsView({ onError }: ExtensionsViewProps) {
         )}
       </section>
     </div>
+  )
+}
+
+/** Whether Cline's or the local model's hand-offs get the extension too; greyed out, with why, when they can't. */
+function HelperSwitch(props: { label: string; on: boolean; blocked?: string; disabled: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="extension-helper" title={props.blocked}>
+      <input
+        type="checkbox"
+        checked={props.on}
+        disabled={props.disabled || !!props.blocked}
+        onChange={(e) => props.onChange(e.target.checked)}
+      />
+      <span>
+        {props.label}
+        {props.blocked && <small className="review-muted"> · {props.blocked}</small>}
+      </span>
+    </label>
   )
 }
 

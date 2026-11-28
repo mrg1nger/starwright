@@ -2908,6 +2908,29 @@ textarea {
   margin-top: 4px;
 }
 
+/* "Also for Cline" / "Also for the local model", on its own line under the extension's name. */
+.extension-helpers {
+  order: 10; /* after the Check and Remove buttons */
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding-left: 26px;
+  font-size: 0.9em;
+}
+
+.extension-helper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.extension-helper:has(input:disabled) {
+  cursor: default;
+  opacity: 0.75;
+}
+
 .chat-mode-switch {
   display: inline-flex;
   align-self: flex-start;

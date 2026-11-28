@@ -551,6 +551,9 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
         ipcRenderer.invoke('vibe:extensions:setEnabled', id, enabled),
       setEnv: (id: string, env: Record<string, string>): Promise<void> =>
         ipcRenderer.invoke('vibe:extensions:setEnv', id, env),
+      /** Whether Cline's and the local model's hand-offs get it too. */
+      setHelpers: (id: string, helpers: { forCline?: boolean; forLocal?: boolean }): Promise<void> =>
+        ipcRenderer.invoke('vibe:extensions:setHelpers', id, helpers),
       remove: (id: string): Promise<void> => ipcRenderer.invoke('vibe:extensions:remove', id),
       check: (id: string): Promise<ExtensionCheck> => ipcRenderer.invoke('vibe:extensions:check', id)
     },

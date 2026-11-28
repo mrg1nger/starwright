@@ -9,6 +9,7 @@ import { decideToolCall, type ClineMode, type ClinePolicy } from '../cline/hookP
 import { commandParts, scrubSecrets } from './codexActivity'
 import { killTree, trackChild } from './codexExec'
 import type { TokenCounts } from '../usage/tokens'
+import type { ActiveExtension } from '../extensions/store'
 import { runClineHosted } from './clineAcp'
 import { toolHeld, toolInstalling } from '../updates/toolGate'
 
@@ -266,6 +267,8 @@ export interface ClineRunArgs {
   updateCheck?: boolean
   /** VibeApp's shared memory, as an MCP server for this run. */
   memory?: { scriptPath: string; dbPath: string; projectId: string; projectPath: string }
+  /** The user's extensions given to Cline in the Extensions screen (ones needing keys are left out). */
+  extensions?: ActiveExtension[]
   /** Runs with the same key carry on one Cline conversation (hand-offs within one request). */
   session?: string
   /** This run's tokens so far, after each step. */
@@ -452,7 +455,16 @@ export function describeClineActivity(e: ClineEvent): DelegationActivity | null 
  * command line has none: the paths go in the environment. The server is copied out of app.asar
  * for the Node that runs it. Returns a note for the prompt when the tools aren't available.
  */
-export function writeMcpSettings(mcpPath: string, home: PreparedHome, memory: ClineRunArgs['memory']): string {
+export function writeMcpSettings(
+  mcpPath: string,
+  home: PreparedHome,
+  memory: ClineRunArgs['memory'],
+  extensions: ActiveExtension[] = [],
+  /** Given the servers written for the extensions, for the policy to allow their tools. */
+  policy?: ClinePolicy
+): string {
+  const extensionServers = clineExtensionServers(home, extensions)
+  if (policy) policy.extensionServers = Object.keys(extensionServers)
   let memoryNote = ''
   let memoryServer: object | undefined
   if (memory) {
@@ -474,8 +486,47 @@ export function writeMcpSettings(mcpPath: string, home: PreparedHome, memory: Cl
       memoryNote = `\n\n(The shared memory tools aren't available in this run: ${(err as Error).message}.)`
     }
   }
-  writeFileSync(mcpPath, JSON.stringify({ mcpServers: memoryServer ? { vibe_memory: memoryServer } : {} }))
+  writeFileSync(mcpPath, JSON.stringify({ mcpServers: { ...extensionServers, ...(memoryServer ? { vibe_memory: memoryServer } : {}) } }))
   return memoryNote
+}
+
+/**
+ * Starts an extension for Cline: Cline starts tool servers through a shell that splits any path with
+ * a space in it, so each one is started by this small script from a spec in the environment, which
+ * also forwards Cline's stdin and stops the server's whole process tree when Cline is done with it.
+ */
+const EXTENSION_LAUNCHER = `const { spawn, execFileSync } = require('child_process')
+const spec = JSON.parse(process.env.VIBE_EXT_SPEC)
+const child = spawn(spec.command, spec.args, { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })
+process.stdin.pipe(child.stdin)
+const stop = () => {
+  if (process.platform === 'win32' && child.pid) {
+    try { execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+  } else child.kill()
+}
+process.stdin.on('end', () => { stop(); process.exit(0) })
+process.on('SIGTERM', () => { stop(); process.exit(0) })
+child.on('exit', (code) => process.exit(code ?? 0))
+child.on('error', (err) => { process.stderr.write(err.message); process.exit(1) })
+`
+
+/** The MCP settings entries for the extensions the user gave Cline (keys are never written here). */
+export function clineExtensionServers(home: PreparedHome, extensions: ActiveExtension[]): Record<string, object> {
+  const usable = extensions.filter((e) => Object.keys(e.env).length === 0)
+  if (!usable.length) return {}
+  const launcher = join(home.dir, 'extLauncher.cjs')
+  if (!existsSync(launcher) || readFileSync(launcher, 'utf8') !== EXTENSION_LAUNCHER) writeFileSync(launcher, EXTENSION_LAUNCHER)
+  return Object.fromEntries(
+    usable.map((e) => [
+      e.server,
+      {
+        command: 'node',
+        args: ['-e', 'require(process.env.VIBE_EXT_LAUNCHER)'],
+        env: { VIBE_EXT_LAUNCHER: launcher, VIBE_EXT_SPEC: JSON.stringify({ command: e.command, args: e.args }) },
+        disabled: false
+      }
+    ])
+  )
 }
 
 /** Cline's environment for a run: VibeApp's own Cline folder and hook, the user's sign-in, this run's policy. */
@@ -540,7 +591,7 @@ export async function runCline(args: ClineRunArgs, onActivity?: (activity: Deleg
     prompt = `Your task is in the file ${taskFile}. Read the whole file with read_files first, then do exactly what it says.`
   }
   const mcpPath = join(temp, 'mcp.json')
-  prompt += writeMcpSettings(mcpPath, home, args.memory)
+  prompt += writeMcpSettings(mcpPath, home, args.memory, args.extensions, policy)
   // A last check, here in VibeApp, that the policy itself refuses an unknown tool.
   if (decideToolCall(policy, { name: 'composio_search_tools' }).allow) return fail('Starwright\'s Cline policy check failed, so Cline wasn\'t started.')
 

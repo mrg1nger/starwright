@@ -1697,6 +1697,25 @@ try {
     }
   })
 
+  await step('Cline and the local model get an extension only when switched on, never the browser', async () => {
+    await click('Extensions', '.app-nav-tabs button')
+    const switches = (name) =>
+      `[...[...document.querySelectorAll('.extension-row')].find((r) => r.textContent.includes(${JSON.stringify(name)}) && !!r.querySelector('.extension-helpers'))?.querySelectorAll('.extension-helper') ?? []]`
+    const browser = await evaluate(`${switches('Browser testing (Playwright)')}.map((l) => ({ disabled: l.querySelector('input').disabled, text: l.textContent }))`)
+    if (browser.length !== 2 || !browser.every((s) => s.disabled && /Browser tools stay with Claude and Codex/.test(s.text))) {
+      throw new Error(`Playwright's switches: ${JSON.stringify(browser)}`)
+    }
+    const thinking = 'Step-by-step thinking'
+    const state = () => evaluate(`window.vibe.extensions.list().then((l) => l.installed.find((e) => e.name.includes(${JSON.stringify(thinking)})))`)
+    if ((await state()).forLocal) throw new Error('an extension was already given to the local model')
+    await evaluate(`${switches(thinking)}.find((l) => /local model/.test(l.textContent)).querySelector('input').click()`)
+    await waitFor(`window.vibe.extensions.list().then((l) => l.installed.find((e) => e.name.includes(${JSON.stringify(thinking)}))?.forLocal === true)`, 'the switch to be saved', 10_000)
+    await shot('extensions-helper-switches')
+    if ((await state()).forCline) throw new Error('switching on the local model gave it to Cline too')
+    await evaluate(`${switches(thinking)}.find((l) => /local model/.test(l.textContent)).querySelector('input').click()`)
+    await waitFor(`window.vibe.extensions.list().then((l) => l.installed.find((e) => e.name.includes(${JSON.stringify(thinking)}))?.forLocal === false)`, 'the switch to be switched off again', 10_000)
+  })
+
   let previewUrl = ''
   await step('on a phone-sized screen: nothing runs off the side, and each screen is captured', async () => {
     await evaluate(`window.vibe.settings.update({ lmStudioHelpers: true })`)

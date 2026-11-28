@@ -18,6 +18,8 @@ import { conventionsFor } from '../memory/meaning'
 import { digestDiff } from './diffDigest'
 import { briefBlock } from '../memory/brief'
 import { HANDOFF_ENDING, NO_BROWSER_RULE, handoffContext } from '../memory/context'
+import { currentHelperTools, helperExtensionNote, helperToolsNote } from './helperTools'
+import { helperExtensions } from '../extensions/store'
 import { helperTempEnv } from './helperTemp'
 import { changeStats, diffSnapshots, restoreSnapshot, takeSnapshot, type FileChange } from '../git/snapshots'
 import { estimateReadTokens, fitsLocalContext } from './taskSize'
@@ -317,12 +319,15 @@ export function createCodexDelegationServer(
       return { report: 'Hand-offs to Cline are switched off in Starwright\'s Settings. Do the work yourself or hand it to Codex.', ok: false }
     }
     const context = memory ? await attemptLater(() => handoffContext(memory.projectId, prompt, request, 'cline')) : undefined
+    // The extensions the user gave Cline in the Extensions screen.
+    const extensions = attempt(() => helperExtensions('cline')) ?? []
     const fullPrompt = [
       CLINE_INSTRUCTIONS,
       memory ? `Key facts:\n${currentKeyFacts(memory.projectId) ?? '(none yet)'}` : undefined,
       memory ? attempt(() => briefBlock(memory.projectId)) : undefined,
       context,
       secretsNote(),
+      helperExtensionNote(extensions),
       `Task from Claude:\n${prompt}`,
       NO_BROWSER_RULE,
       memory ? HANDOFF_ENDING : undefined
@@ -340,6 +345,7 @@ export function createCodexDelegationServer(
         timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
         signal,
         memory: memory ? { scriptPath: memory.scriptPath, dbPath: memory.dbPath, projectId: memory.projectId, projectPath: memory.projectPath } : undefined,
+        extensions,
         // Later hand-offs in the same request carry on Cline's conversation.
         session: request ? clineSessionFor(request) : undefined,
         ask: askAboutCommand ? (command) => askAboutCommand('Cline', command) : undefined,
@@ -381,9 +387,12 @@ export function createCodexDelegationServer(
       .filter(Boolean)
       .join('\n\n')
       .slice(0, LOCAL_CONTEXT_CHARS)
+    // The extensions the user gave the local model in the Extensions screen.
+    const extensions = attempt(() => helperExtensions('local')) ?? []
     const task = [
       background ? `Background on the project (from Starwright's memory):\n${background}` : undefined,
       secretsNote(),
+      helperExtensionNote(extensions),
       `Task from Claude:\n${prompt}`,
       NO_BROWSER_RULE,
       memory ? HANDOFF_ENDING : undefined
@@ -394,6 +403,7 @@ export function createCodexDelegationServer(
       task,
       env: secrets(),
       temp: helperTempEnv(memory?.projectId ?? projectPath),
+      extensions,
       cwd: projectPath,
       goNutz: isGoNutzMode(),
       signal,
@@ -668,7 +678,7 @@ export function createCodexDelegationServer(
       ),
       tool(
         'install_extension',
-        "Install an MCP server (a set of tools) for the user, available to you and to Codex in every project, switchable in Starwright's Extensions screen. Use it after you have built an MCP server in the project, or when the user asks to add one. The user is asked to confirm and the server is started once to check it works. Put the server's code in a project folder and pass it as sourceDir: the folder is copied into Starwright's data so it outlives the project, and \"{{dir}}\" in args becomes that copy's path (for example command \"node\", args [\"{{dir}}/index.js\"]). If it needs API keys, list their names in keys and read them from environment variables; never ask the user to paste a key into the chat.",
+        "Install an MCP server (a set of tools) for the user, available to you and to Codex in every project, switchable in Starwright's Extensions screen (where the user can also give it to Cline and the local model). Use it after you have built an MCP server in the project, or when the user asks to add one. The user is asked to confirm and the server is started once to check it works. Put the server's code in a project folder and pass it as sourceDir: the folder is copied into Starwright's data so it outlives the project, and \"{{dir}}\" in args becomes that copy's path (for example command \"node\", args [\"{{dir}}/index.js\"]). If it needs API keys, list their names in keys and read them from environment variables; never ask the user to paste a key into the chat.",
         {
           name: z.string().describe('Short human name, e.g. "Weather lookup".'),
           description: z.string().optional().describe('One sentence on what the tools do.'),
@@ -695,7 +705,7 @@ export function createCodexDelegationServer(
       ),
       tool(
         'run_subtask',
-        "Hand a scoped coding subtask to another agent and get its result. Starwright picks the agent from the user's settings, what each plan has left and how hard you say the task is: the local model (free, on this computer) or Cline (on its own plan) for simple, well-specified work, Codex for harder work; if one fails, its changes are undone and the next one gets it, with what the failed one reported. Name the files it must read (files), so a task too big for the local model goes elsewhere. Each is given the user's request, the key facts and relevant memories, and several Codex hand-offs in one request continue the same Codex session, so say what to do, which files are involved, what \"done\" looks like and how to check it (tests to run; for visible changes, what to try in the browser). Only Codex has the browser (the user's Playwright and other extensions); the local model and Cline don't, and are told to leave browser checks to you, so when the result says one of them did the task, do the browser check yourself. Split bigger jobs and hand the simple parts off separately. The result says who did it, with its report, the files changed (with a small diff) and the automatic checks (script syntax, JSON, the project's npm test); the full report is available from the handoffs tool. Hand-offs run one at a time (they share the project folder), so asking for several at once doesn't make them faster.",
+        `Hand a scoped coding subtask to another agent and get its result. Starwright picks the agent from the user's settings, what each plan has left and how hard you say the task is: the local model (free, on this computer) or Cline (on its own plan) for simple, well-specified work, Codex for harder work; if one fails, its changes are undone and the next one gets it, with what the failed one reported. Name the files it must read (files), so a task too big for the local model goes elsewhere. Each is given the user's request, the key facts and relevant memories, and several Codex hand-offs in one request continue the same Codex session, so say what to do, which files are involved, what \"done\" looks like and how to check it (tests to run; for visible changes, what to try in the browser). ${helperToolsNote(attempt(currentHelperTools) ?? { codex: [], cline: [], local: [] })} Split bigger jobs and hand the simple parts off separately. The result says who did it, with its report, the files changed (with a small diff) and the automatic checks (script syntax, JSON, the project's npm test); the full report is available from the handoffs tool. Hand-offs run one at a time (they share the project folder), so asking for several at once doesn't make them faster.`,
         {
           prompt: z.string().describe('The subtask: what to do, which files, what "done" looks like, and how to check it.'),
           kind: z.enum(['feature', 'bugfix', 'tests', 'refactor', 'boilerplate', 'docs', 'other']).describe('What kind of task it is.'),

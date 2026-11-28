@@ -2,7 +2,8 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyEdit, projectPath, runLocalAgent, trimConversation } from '../../src/main/local/localAgent'
@@ -84,9 +85,11 @@ before(async () => {
   updateSettings({ lmStudioUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, lmStudioModel: null })
   forgetLmStudioStatus()
 })
-after(() => {
+after(async () => {
   server.close()
-  for (const t of temps) rmSync(t, { recursive: true, force: true })
+  // An extension's server is stopped by a taskkill started in the background and may hold its folder
+  // a moment longer on Windows: removed asynchronously, so the taskkill can run.
+  await Promise.all(temps.map((t) => rm(t, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })))
 })
 
 const project = (files: Record<string, string>): string => {
@@ -468,4 +471,42 @@ test('a command outside the project goes to the user, as for Claude: Allow runs 
   const toolResults = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content)
   assert.match(toolResults[0], /^Exit code 0\./)
   assert.match(toolResults[1], /^BLOCKED by Starwright/)
+})
+
+test("an extension the user gave the local model: its tools are offered next to the model's own, and a call reaches it", async () => {
+  const cwd = project({})
+  // A tiny MCP server with one tool, "lookup".
+  writeFileSync(
+    join(cwd, 'lookup-server.cjs'),
+    [
+      "let buf = ''",
+      "process.stdin.on('data', (d) => {",
+      "  buf += d; const lines = buf.split('\\n'); buf = lines.pop()",
+      '  for (const line of lines) {',
+      '    if (!line.trim()) continue',
+      '    const m = JSON.parse(line)',
+      "    const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n')",
+      "    if (m.method === 'initialize') reply({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'lookup', version: '1' } })",
+      "    else if (m.method === 'tools/list') reply({ tools: [{ name: 'lookup', description: 'Looks a word up.', inputSchema: { type: 'object', properties: { word: { type: 'string' } } } }] })",
+      "    else if (m.method === 'tools/call') reply({ content: [{ type: 'text', text: 'meaning of ' + m.params.arguments.word }] })",
+      '  }',
+      '})'
+    ].join('\n')
+  )
+  script = [{ calls: [['ext_dict__lookup', { word: 'vibe' }]] }, { say: 'Looked it up.' }]
+  requests.length = 0
+  const activity: DelegationActivity[] = []
+  const result = await runLocalAgent({
+    task: 'Look up vibe.',
+    cwd,
+    extensions: [{ server: 'ext_dict', name: 'Dictionary', command: process.execPath, args: [join(cwd, 'lookup-server.cjs')], env: {}, instructions: '' }],
+    onActivity: (a) => activity.push(a)
+  })
+  assert.equal(result.ok, true, result.error)
+  const offered = (requests[0] as unknown as { tools: { function: { name: string } }[] }).tools.map((t) => t.function.name)
+  assert.ok(offered.includes('read_file') && offered.includes('ext_dict__lookup'), offered.join(', '))
+  const toolResults = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content)
+  assert.deepEqual(toolResults, ['meaning of vibe'])
+  assert.ok(activity.some((a) => a.done && a.text === 'Used Dictionary: lookup' && a.ok === true))
+  assert.ok(activity.some((a) => a.done && a.text === '1 extension tool ready'))
 })

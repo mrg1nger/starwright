@@ -212,7 +212,7 @@ async function startAgent(key: string, args: ClineRunArgs): Promise<Agent> {
     dataPaths: [app.getPath('userData')]
   }
   const mcpPath = join(temp, 'mcp.json')
-  const memoryNote = writeMcpSettings(mcpPath, home, args.memory)
+  const memoryNote = writeMcpSettings(mcpPath, home, args.memory, args.extensions, policy)
   if (decideToolCall(policy, { name: 'composio_search_tools' }).allow) throw new Error("Starwright's Cline policy check failed.")
   const env: NodeJS.ProcessEnv = {
     ...clineEnv(launch, home, args.mode, mcpPath, policy, hookLog, args.env),

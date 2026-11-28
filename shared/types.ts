@@ -200,6 +200,13 @@ export interface ExtensionInfo {
   needsKeys: string[]
   /** Where an agent-built server's files were copied to (inside VibeApp's data folder). */
   folder?: string
+  /** Also offered to Cline's hand-offs (off unless the user switches it on). */
+  forCline?: boolean
+  /** Also offered to the local model's hand-offs (off unless the user switches it on). */
+  forLocal?: boolean
+  /** Why it can't be given to Cline or the local model, when it can't (a browser; keys, for Cline). */
+  notForCline?: string
+  notForLocal?: string
 }
 
 export interface ExtensionDraft {

@@ -2,6 +2,23 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.31.0 (2026-11-28)
+
+(0.30.0 is kept for lessons shared across projects.)
+
+- **Give an extension to Cline and the local model too.**
+  - Each installed extension now has **Also for Cline** and **Also for the local model** in the Extensions screen. Both are off until you switch them on.
+  - **Cline** gets the extension's tools in its hand-offs.
+    - Starwright's safety check allows them only when Cline is building.
+    - They're started in a way that works even when a folder has a space in its name.
+    - An extension that needs keys isn't offered to Cline: its tool settings are written to a file for each run, and the keys would be in it.
+  - **The local model** gets the extension's tools next to its own six. Starwright starts the extension for the hand-off, passes each call on, and stops it afterwards.
+    - What an extension says is hidden from secrets like a command's output.
+    - An extension that won't start is named in the task and the hand-off. The others still work.
+    - At most 24 extension tools are offered, because each one is read on every step.
+  - **Browser tools stay with Claude and Codex.** Both switches are greyed out for Playwright, as decided in 0.29.3.
+- **Claude is told who has which tools.** The hand-off tool now lists the extensions Codex, Cline and the local model each have, and who has a browser, from your switches. In 0.29.3 it said "only Codex has the browser", which was wrong once Playwright was switched off.
+
 ## 0.29.3 (2026-11-28)
 
 - **Browser checks stay with Claude and Codex.**

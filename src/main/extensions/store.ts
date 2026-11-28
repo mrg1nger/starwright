@@ -5,7 +5,8 @@ import type { ExtensionDraft, ExtensionInfo } from '@shared/types'
 import { RESERVED_ENV_NAMES, SECRET_NAME } from '@shared/secretPatterns'
 
 // Extensions are tools (MCP servers) installed once and offered to Claude and
-// Codex in every project. The list lives in the app's data folder; the values
+// Codex in every project, and to Cline and the local model where the user
+// switches that on for one. The list lives in the app's data folder; the values
 // of any keys they need are encrypted with the Windows account's key, like
 // project secrets.
 
@@ -63,10 +64,38 @@ function cleanEnv(env: Record<string, string>): Record<string, string> {
   return out
 }
 
+/** A browser tool server: those stay with Claude and Codex (the user's decision, 2026-11-27). */
+export function isBrowserServer(args: string[]): boolean {
+  return args.some((a) => /@playwright\/mcp\b|\bpuppeteer\b|\bbrowser-?use\b/i.test(a))
+}
+
+/**
+ * Why an extension can't be given to Cline or the local model, or undefined when it can. Browsers
+ * stay with Claude and Codex: their page snapshots fill the local model's room, and Cline and the
+ * local model are told to leave browser checks to Claude. Cline starts tool servers from a settings
+ * file written to disk for its run, so an extension's keys would be written there in plain text:
+ * one with keys isn't offered to Cline (the local model's are started by Starwright, keys in memory).
+ */
+export function helperBlock(e: { args: string[] }, helper: 'cline' | 'local', hasKeys: boolean): string | undefined {
+  if (isBrowserServer(e.args)) return 'Browser tools stay with Claude and Codex.'
+  if (helper === 'cline' && hasKeys) return "Cline only gets extensions that don't need keys (its tool settings are written to a file)."
+  return undefined
+}
+
 function toInfo(e: StoredExtension): ExtensionInfo {
   const { env, ...rest } = e
   const have = Object.keys(decryptEnv(env))
-  return { ...rest, envNames: have, needsKeys: (e.needsKeys ?? []).filter((n) => !have.includes(n)) }
+  const notForCline = helperBlock(e, 'cline', have.length > 0 || (e.needsKeys ?? []).length > 0)
+  const notForLocal = helperBlock(e, 'local', false)
+  return {
+    ...rest,
+    forCline: !notForCline && !!e.forCline,
+    forLocal: !notForLocal && !!e.forLocal,
+    notForCline,
+    notForLocal,
+    envNames: have,
+    needsKeys: (e.needsKeys ?? []).filter((n) => !have.includes(n))
+  }
 }
 
 function slug(name: string): string {
@@ -117,6 +146,23 @@ export function addExtension(draft: ExtensionDraft): ExtensionInfo {
 
 export function setExtensionEnabled(id: string, enabled: boolean): void {
   writeAll(readAll().map((e) => (e.id === id ? { ...e, enabled } : e)))
+}
+
+/** Whether Cline's and the local model's hand-offs get it too (refused for one that can't have it). */
+export function setExtensionHelpers(id: string, helpers: { forCline?: boolean; forLocal?: boolean }): void {
+  writeAll(
+    readAll().map((e) => {
+      if (e.id !== id) return e
+      const info = toInfo(e)
+      if (helpers.forCline && info.notForCline) throw new Error(info.notForCline)
+      if (helpers.forLocal && info.notForLocal) throw new Error(info.notForLocal)
+      return {
+        ...e,
+        ...(helpers.forCline !== undefined ? { forCline: helpers.forCline } : {}),
+        ...(helpers.forLocal !== undefined ? { forLocal: helpers.forLocal } : {})
+      }
+    })
+  )
 }
 
 export function setExtensionEnv(id: string, env: Record<string, string>): void {
@@ -218,6 +264,17 @@ function toActive(e: StoredExtension): ActiveExtension {
 export function activeExtensions(): ActiveExtension[] {
   return readAll()
     .filter((e) => e.enabled)
+    .map(toActive)
+}
+
+/** The switched-on extensions the user also gave to Cline or to the local model. */
+export function helperExtensions(helper: 'cline' | 'local'): ActiveExtension[] {
+  return readAll()
+    .filter((e) => {
+      if (!e.enabled) return false
+      const info = toInfo(e)
+      return helper === 'cline' ? info.forCline : info.forLocal
+    })
     .map(toActive)
 }
 

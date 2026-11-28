@@ -12,11 +12,15 @@ import type { TokenCounts } from '../usage/tokens'
 import type { DelegationActivity, LiveTokens } from '@shared/types'
 import { fileTimeOf, listProcesses, startedBy, stopProcesses, type RecordedProcess } from '../preview/leftovers'
 import { StreamStopped, progressText, stepSummary, streamChat, type StreamedReply, type ToolCall } from './chatStream'
+import { startExtensionBridge, type BridgeTool, type ExtensionBridge } from './extensionBridge'
+import type { ActiveExtension } from '../extensions/store'
 
 // VibeApp's own coding agent, on a model in LM Studio. The model can only ask
 // for one of the tools below; VibeApp carries each request out itself, after
 // the same checks Cline's runs get (inside the project, nothing destructive,
-// no pushing). Nothing else is reachable: there are no other tools to misuse.
+// no pushing). Nothing else is reachable, except the tools of extensions the user
+// gave it in the Extensions screen (off for each one unless switched on; never a
+// browser), which Starwright starts and passes calls to (extensionBridge).
 //
 // Codex on LM Studio was tried first (2026-11-14): Codex puts system messages
 // mid-conversation, which Qwen's chat template refuses, so every request failed.
@@ -43,6 +47,10 @@ export interface LocalAgentRun {
   temp?: Record<string, string>
   /** Asks the user about a command that only failed the folder check (Allow/Deny), as for Claude. None: refused. */
   ask?: (command: string) => Promise<boolean>
+  /** The user's extensions given to the local model (Extensions screen): their tools are offered next to its own. */
+  extensions?: ActiveExtension[]
+  /** Set by runModel: the running extensions, stopped when the run ends. */
+  bridge?: ExtensionBridge
   /** Set by runLocalAgent: when the run must end, and what its commands left running in the background. */
   deadline?: number
   leftBehind?: RecordedProcess[]
@@ -321,6 +329,16 @@ export function runShell(
 
 async function runTool(name: string, args: Record<string, unknown>, run: LocalAgentRun): Promise<ToolOutcome> {
   const { cwd } = run
+  // One of the user's extensions: passed on, and what it said masked like a command's output.
+  const ext = run.bridge?.describe(name)
+  if (ext) {
+    const result = await run.bridge!.call(name, args)
+    const text = maskText(result.text, Object.entries(run.env ?? {}).map(([n, value]) => ({ name: n, value })))
+    return {
+      text: clip(text),
+      activity: { step: 'tool', text: `Used ${ext.extension}: ${ext.tool}`, detail: clip(text, 2000), ok: result.ok }
+    }
+  }
   const outside = (what: string): ToolOutcome => ({
     text: `BLOCKED by Starwright: ${what} is outside the project folder. Use a path inside the project.`,
     activity: { step: 'tool', text: `Refused: ${what} (outside the project)`, ok: false },
@@ -565,6 +583,7 @@ export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResu
   try {
     return await runModel(run)
   } finally {
+    run.bridge?.close()
     run.releaseModel?.()
     // Servers its commands started in the background end with the task.
     const stopped = await stopProcesses(run.leftBehind!).catch(() => [] as string[])
@@ -606,9 +625,25 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const contextKnown = context !== undefined
   context ??= 8_192
 
+  // The user's extensions for the local model: started now, their tools offered next to its own.
+  let tools: (typeof TOOLS[number] | BridgeTool)[] = TOOLS
+  let task = run.task
+  if (run.extensions?.length) {
+    const names = run.extensions.map((e) => e.name).join(', ')
+    emit({ step: 'tool', text: `Starting the extensions: ${names}…` }, false)
+    run.bridge = await startExtensionBridge(run.extensions, { cwd: run.cwd, env: run.temp, signal: run.signal })
+    tools = [...TOOLS, ...run.bridge.tools]
+    emit({
+      step: 'tool',
+      text: `${run.bridge.tools.length} extension tool${run.bridge.tools.length === 1 ? '' : 's'} ready${run.bridge.problems.length ? ` (${run.bridge.problems.join('; ')})` : ''}`,
+      ok: run.bridge.problems.length === 0
+    })
+    if (run.bridge.problems.length) task += `\n\n(Starwright: ${run.bridge.problems.join('; ')}.)`
+  }
+
   const messages: Message[] = [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: run.task }
+    { role: 'user', content: task }
   ]
   let lastCall = ''
   let repeats = 0
@@ -655,7 +690,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     try {
       streamed = await streamChat(
         `${base}/v1/chat/completions`,
-        { model, messages, tools: TOOLS, temperature: 0.2, ...(run.thinking ? {} : { reasoning_effort: 'none' }) },
+        { model, messages, tools, temperature: 0.2, ...(run.thinking ? {} : { reasoning_effort: 'none' }) },
         {
           signal: run.signal ? AbortSignal.any([run.signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left),
           // The step that would make it slow twice in a row ends as soon as it's clear, rather than reading on.

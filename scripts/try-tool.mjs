@@ -13,7 +13,8 @@
 //
 // The smoke tests: for Codex its own suite (takeovers, Ask, the usage meters, the Chat tab), the
 // hand-offs (collaboration) and an MCP server it's given (memory-and-extensions); for Cline its
-// runs, hosted and one-off, through the safety hook; for both the check an update gets
+// runs, hosted and one-off, through the safety hook, and an extension it's given (helper-extensions);
+// for both the check an update gets
 // (tool-update). They use some of the tool's plan, and the Codex ones some Claude: about 15-25
 // minutes for Codex, 5-10 for Cline.
 // The trial copy is put first on the PATH for them, so Starwright starts it as it would after an
@@ -43,7 +44,7 @@ const TOOLS = {
     repo: 'cline/cline',
     tag: 'cli-v',
     help: [[]],
-    smoke: ['cline', 'tool-update']
+    smoke: ['cline', 'helper-extensions', 'tool-update']
   }
 }
 

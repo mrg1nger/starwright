@@ -32,6 +32,8 @@ export interface ClinePolicy {
   askOutside?: boolean
   /** Starwright's own data folder(s): never touched, Go Nutz or not (the usual names are refused anyway). */
   dataPaths?: string[]
+  /** The user's extensions given to Cline in the Extensions screen (MCP server names): their tools are allowed in a build. */
+  extensionServers?: string[]
 }
 
 export interface ToolCall {
@@ -136,6 +138,12 @@ export function decideToolCall(policy: ClinePolicy, call: ToolCall): HookDecisio
     if (MEMORY_READS.has(memory[1]) && policy.mode !== 'helper') return { allow: true }
     if (MEMORY_WRITES.has(memory[1]) && policy.mode === 'build') return { allow: true }
     return refuse(`Starwright doesn't allow the memory tool ${memory[1]} here.`)
+  }
+
+  // An extension the user gave Cline (server ext_<id>, tools ext_<id>__<tool>): only in a build.
+  const extension = /^(ext_[a-z0-9_]+?)__[\w-]+$/.exec(name)
+  if (extension && (policy.extensionServers ?? []).includes(extension[1])) {
+    return policy.mode === 'build' ? { allow: true } : refuse(`Starwright doesn't allow the user's extensions in this run.`)
   }
 
   switch (name) {
