@@ -64,7 +64,23 @@ test('what Claude reads on every request stays within its budget', { timeout: 18
   for (const key of Object.keys(process.env)) if (/^CLAUDE(CODE$|_CODE_|_PID$|_EFFORT$|_AGENT_SDK)/.test(key)) delete process.env[key]
 
   updateSettings({ claudeModel: 'sonnet', autoMemory: true, webSearch: true })
-  const s = testSession(t, projectId('promptsize'), makeProject())
+  // A project with its own MCP server in .mcp.json (the smallest server that lists one tool), which
+  // must still reach Claude now that only the servers Starwright passes do.
+  const dir = makeProject()
+  writeFileSync(
+    join(dir, 'project-tool.cjs'),
+    `require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line)
+  if (msg.id === undefined) return
+  const result = msg.method === 'initialize'
+    ? { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'project-tool', version: '1.0.0' } }
+    : msg.method === 'tools/list' ? { tools: [{ name: 'shelf_count', description: 'Counts the shelves.', inputSchema: { type: 'object', properties: {} } }] } : {}
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\\n')
+})\n`
+  )
+  writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { project_tool: { command: 'node', args: ['${PROJECT_TOOL_DIR}/project-tool.cjs'], alwaysLoad: true } } }))
+  process.env.PROJECT_TOOL_DIR = dir.replace(/\\/g, '/')
+  const s = testSession(t, projectId('promptsize'), dir)
   s.send('Say OK.')
   const deadline = Date.now() + 120_000
   while (!bodies.some((b) => (b.tools?.length ?? 0) > 5) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 500))
@@ -81,6 +97,8 @@ test('what Claude reads on every request stays within its budget', { timeout: 18
           ? 'not counted (this computer or account)'
           : 'Claude Code built-in'
   const sent = body.tools ?? []
+  // Any other MCP server named anywhere in the request (deferred tools are named too).
+  const others = [...new Set(JSON.stringify(body).match(/mcp__(?!vibe_tools__|vibe_memory__)[A-Za-z0-9_-]+?__/g) ?? [])]
   // Deferred tools (defer_loading) are only names until Claude loads them.
   const tools = sent.filter((tool) => !tool.defer_loading).map((tool) => ({ name: tool.name, group: group(tool.name), chars: JSON.stringify(tool).length }))
   const groups: Record<string, number> = {}
@@ -104,5 +122,7 @@ test('what Claude reads on every request stays within its budget', { timeout: 18
   assert.ok(!/^# auto memory/m.test(systemText), "Claude Code's own file memory is off")
   const unwanted = sent.map((tool) => tool.name).filter((name) => NOT_IN_STARWRIGHT.includes(name))
   assert.deepEqual(unwanted, [], 'tools that do not work in Starwright are not offered')
+  // This computer's own Claude Code servers and claude.ai connectors stay out; the project's own stays.
+  assert.deepEqual(others, ['mcp__project_tool__'], `only the project's own MCP server besides Starwright's: ${others.join(' ')}`)
   assert.ok(report.countedTokens <= BUDGET_TOKENS, `~${report.countedTokens} tokens is over the budget of ${BUDGET_TOKENS}: see ${out}`)
 })

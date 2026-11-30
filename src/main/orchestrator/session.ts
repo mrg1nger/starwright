@@ -24,6 +24,7 @@ import { briefBlock } from '../memory/brief'
 import { keyFactsBlock } from '../memory/store'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { NOT_IN_STARWRIGHT, STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
+import { projectMcpServers } from './projectMcp'
 import { getSettings } from '../settings/store'
 import { WEB_RULE } from '../memory/context'
 import { agentSecretEnv, listSecrets } from '../secrets/vault'
@@ -523,6 +524,12 @@ export class ClaudeSession extends EventEmitter {
       return { continue: true }
     }
 
+    // Replaces the inherited environment, so start from process.env.
+    // Helper agents must finish inside the request: left to run in the
+    // background they report back after VibeApp has already called the
+    // turn done (and reviewed a half-finished change).
+    const claudeEnv: Record<string, string | undefined> = { ...process.env, ...agentSecretEnv(this.projectId), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }
+
     const queue = new MessageQueue()
     this.activeModel = getSettings().claudeModel
     this.queryHandle = query({
@@ -533,11 +540,7 @@ export class ClaudeSession extends EventEmitter {
         // The reply as it's written: only used to count tokens live (the chat still shows whole messages).
         includePartialMessages: true,
         model: this.activeModel ?? undefined,
-        // Replaces the inherited environment, so start from process.env.
-        // Helper agents must finish inside the request: left to run in the
-        // background they report back after VibeApp has already called the
-        // turn done (and reviewed a half-finished change).
-        env: { ...process.env, ...agentSecretEnv(this.projectId), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
+        env: claudeEnv,
         agents: buildSubagents(this.projectPath),
         permissionMode: this.planning ? 'plan' : goNutz ? 'bypassPermissions' : 'acceptEdits',
         // Always set so setPermissionMode('bypassPermissions') can be used
@@ -556,8 +559,12 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
         // Tools that don't work in Starwright aren't offered, nor the web ones when the user switched
         // web search off (Settings).
         disallowedTools: [...NOT_IN_STARWRIGHT, ...(getSettings().webSearch ? [] : WEB_TOOL_NAMES)],
-        settings: STARWRIGHT_CLAUDE_SETTINGS,
-        mcpServers: { ...extensionServers, vibe_tools: codexServer, vibe_memory: memoryServer },
+        // Only the servers given here: the project's own .mcp.json, the user's Starwright extensions and
+        // Starwright's. Not the MCP servers or claude.ai connectors of the user's own Claude Code (on
+        // this computer: Starwright on other computers), which a build request has no reason to reach.
+        strictMcpConfig: true,
+        settings: { ...STARWRIGHT_CLAUDE_SETTINGS, disableClaudeAiConnectors: true },
+        mcpServers: { ...projectMcpServers(this.projectPath, claudeEnv), ...extensionServers, vibe_tools: codexServer, vibe_memory: memoryServer },
         // Only called when Claude Code itself wants to ask (sensitive files
         // like .mcp.json, paths outside the project). With no handler those
         // requests were silently denied.
@@ -627,8 +634,8 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
 
   /**
    * Watches the project's .mcp.json for changes and hot-reloads the session
-   * on edit. Confirmed experimentally: the SDK auto-loads project .mcp.json
-   * at session start (no code needed for that part), but a change written
+   * on edit. The project's .mcp.json is read at session start (projectMcpServers;
+   * the SDK did that itself before strictMcpConfig), but a change written
    * after the session has already started is NOT picked up live -- Claude
    * still can't see a newly-added server until a new query() call is made.
    * Recreating query() with resume: <the session's own id> picks up the new

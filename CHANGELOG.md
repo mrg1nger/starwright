@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.32.2 (2026-11-30)
+
+- **Claude in a project only gets the tools Starwright gives it.** Before, it also picked up the tool servers and claude.ai connectors set up for Claude Code on the same computer. On this PC those were connections to Starwright on Lazarus and DevBox, so a build request could in principle have sent work to another computer. Claude had never done that, but nothing stopped it.
+  - **What Claude still gets:** the project's own servers in its .mcp.json (Starwright now reads that file itself, including `${NAME}` values), your extensions from the Extensions screen, and Starwright's own tools.
+  - **Your own Claude Code** keeps its connections.
+
 ## 0.32.1 (2026-11-30)
 
 - **Claude reads less on every request.** At the start of a build session it used to get about 30,000 tokens before your message. Now it's about 6,500 less, about a fifth. Each step of a request reads that again, and a new or compacted session pays for it in full, so this saves plan usage on every request.
