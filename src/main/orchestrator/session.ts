@@ -24,7 +24,7 @@ import { briefBlock } from '../memory/brief'
 import { keyFactsBlock } from '../memory/store'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { NOT_IN_STARWRIGHT, STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
-import { projectMcpServers } from './projectMcp'
+import { projectMcpServers, projectSkills } from './projectMcp'
 import { getSettings } from '../settings/store'
 import { WEB_RULE } from '../memory/context'
 import { agentSecretEnv, listSecrets } from '../secrets/vault'
@@ -529,6 +529,7 @@ export class ClaudeSession extends EventEmitter {
     // background they report back after VibeApp has already called the
     // turn done (and reviewed a half-finished change).
     const claudeEnv: Record<string, string | undefined> = { ...process.env, ...agentSecretEnv(this.projectId), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }
+    const skills = projectSkills(this.projectPath)
 
     const queue = new MessageQueue()
     this.activeModel = getSettings().claudeModel
@@ -558,7 +559,9 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
         },
         // Tools that don't work in Starwright aren't offered, nor the web ones when the user switched
         // web search off (Settings).
-        disallowedTools: [...NOT_IN_STARWRIGHT, ...(getSettings().webSearch ? [] : WEB_TOOL_NAMES)],
+        disallowedTools: [...NOT_IN_STARWRIGHT, ...(getSettings().webSearch ? [] : WEB_TOOL_NAMES), ...(skills.length ? [] : ['Skill'])],
+        // Only the project's own skills (.claude/skills), not those of the user's Claude Code and account.
+        skills,
         // Only the servers given here: the project's own .mcp.json, the user's Starwright extensions and
         // Starwright's. Not the MCP servers or claude.ai connectors of the user's own Claude Code (on
         // this computer: Starwright on other computers), which a build request has no reason to reach.

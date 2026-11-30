@@ -13,7 +13,9 @@ export const STARWRIGHT_CLAUDE_SETTINGS = { autoMemoryEnabled: false } as const
  * - its own scheduling: Starwright runs schedules itself (save_schedule);
  * - worktrees: work in another folder is missing from the preview, Undo, the review and hand-offs;
  * - background tasks (Monitor, TaskStop): switched off, work finishes inside the request;
- * - code-review findings, other sessions, phone notifications, claude.ai design sync.
+ * - code-review findings, other sessions, phone notifications, claude.ai design sync;
+ * - (Claude Code 2.1.332) checking background MCP tasks, and tools of the claude.ai apps (artifacts,
+ *   designs, files or messages sent to the user's phone, notifications, feedback, onboarding, Chrome setup).
  * SendMessage stays: it continues a helper agent that already finished.
  */
 export const NOT_IN_STARWRIGHT = [
@@ -29,5 +31,16 @@ export const NOT_IN_STARWRIGHT = [
   'ReportFindings',
   'ListAgents',
   'PushNotification',
-  'DesignSync'
+  'DesignSync',
+  'McpTaskCheck',
+  'Artifact',
+  'ClaudeDesign',
+  'OfferChromeSetup',
+  'ReadNotifications',
+  'SendFeedback',
+  'SendUserFile',
+  'SendUserMessage',
+  'ShareOnboardingGuide',
+  'ShowOnboardingRolePicker',
+  'propose_skills'
 ]

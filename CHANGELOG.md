@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.32.3 (2026-11-30)
+
+- **The Claude Agent SDK is updated to 0.3.332** (Claude Code 2.1.332, was 0.3.283).
+- **Claude in a project only sees the project's own skills.** The new Claude Code lists every skill on every request: the ones in your claude.ai account and those from your own Claude Code (Word, Excel, PowerPoint, Chrome, computer use, Docs, scheduling and more). That came to about 6,000 tokens, and none of them work in a Starwright project. Now only skills in the project's own `.claude/skills` folder are offered.
+- Some new Claude Code tools aren't offered either, because they belong to the claude.ai apps: artifacts, designs, sending files or messages to your phone, notifications, feedback, and Chrome setup.
+- **Claude now reads about 22,100 tokens at the start of a build session.** It was 30,000 this morning: measured with a real request both times.
+- The Plan mode test copes with the newer Claude declining a writing command on its own. It asks once more, so Starwright's guard still gets tested, and nothing may be written either way.
+
 ## 0.32.2 (2026-11-30)
 
 - **Claude in a project only gets the tools Starwright gives it.** Before, it also picked up the tool servers and claude.ai connectors set up for Claude Code on the same computer. On this PC those were connections to Starwright on Lazarus and DevBox, so a build request could in principle have sent work to another computer. Claude had never done that, but nothing stopped it.

@@ -15,16 +15,16 @@ import { makeProject, projectId, testSession } from '../support/fixtures'
 // that adds tools trips it too: look at the breakdown it writes (PROMPT_SIZE_OUT, or prompt-size.json in
 // the temp folder), then cut something or raise the budget on purpose.
 //
-// Counted: Claude Code's own instructions and built-in tools, and Starwright's (instructions, vibe_tools,
-// vibe_memory). Not counted: tools from this computer's Claude settings or the claude.ai account (other
-// MCP servers, connectors), which differ per computer, nor the first message (git status and the like).
+// Counted: Claude Code's own instructions, its notes in the first message and its built-in tools, and
+// Starwright's (instructions, vibe_memory, the vibe_tools sent in full). Not counted: the project's own
+// MCP servers, which differ per project.
 //
-// Measured 2026-11-30 with Claude Code 2.1.283: ~30,000 tokens before (one real request on Haiku agreed
-// with this count, at about 3.2 characters a token); Claude Code's own file memory and the tools that
-// don't work in Starwright took ~6,400 of it.
+// Measured 2026-11-30. Claude Code 2.1.283: ~30,000 tokens (one real request on Haiku: 30,023); Claude
+// Code's own file memory and the tools that don't work in Starwright took ~6,400 of it. Claude Code
+// 2.1.332: 22,096 in a real request on Haiku, after its list of the user's skills (~6,000) was cut.
 
 const CHARS_PER_TOKEN = 3.2
-const BUDGET_TOKENS = 23_500
+const BUDGET_TOKENS = 23_000
 
 interface Captured {
   model?: string
@@ -100,22 +100,32 @@ test('what Claude reads on every request stays within its budget', { timeout: 18
   // Any other MCP server named anywhere in the request (deferred tools are named too).
   const others = [...new Set(JSON.stringify(body).match(/mcp__(?!vibe_tools__|vibe_memory__)[A-Za-z0-9_-]+?__/g) ?? [])]
   // Deferred tools (defer_loading) are only names until Claude loads them.
-  const tools = sent.filter((tool) => !tool.defer_loading).map((tool) => ({ name: tool.name, group: group(tool.name), chars: JSON.stringify(tool).length }))
+  // Talking to Anthropic, Claude Code also holds back Starwright's vibe_tools (all but leave_plan_mode,
+  // marked alwaysLoad); since 2.1.332 it no longer does that for the stand-in, so they're left out here.
+  const heldBack = (name: string): boolean => name.startsWith('mcp__vibe_tools__') && name !== 'mcp__vibe_tools__leave_plan_mode'
+  const tools = sent
+    .filter((tool) => !tool.defer_loading)
+    .map((tool) => ({ name: tool.name, group: heldBack(tool.name) ? 'vibe_tools held back (not counted)' : group(tool.name), chars: JSON.stringify(tool).length }))
   const groups: Record<string, number> = {}
   for (const tool of tools) groups[tool.group] = (groups[tool.group] ?? 0) + tool.chars
   const ours = systemText.indexOf('# Project memory')
-  const counted = systemText.length + tools.filter((x) => !x.group.startsWith('not counted')).reduce((n, x) => n + x.chars, 0)
+  // Since 2.1.332 part of Claude Code's instructions (environment, helper agents, skills) comes as a
+  // message, with the notes it adds to the first one (git status and the like).
+  const messageChars = JSON.stringify(body.messages ?? []).length
+  const counted = systemText.length + messageChars + tools.filter((x) => !x.group.includes('not counted')).reduce((n, x) => n + x.chars, 0)
   const report = {
     model: body.model,
     countedTokens: tokens(counted),
     budgetTokens: BUDGET_TOKENS,
-    systemTokens: { claudeCode: tokens(ours < 0 ? systemText.length : ours), starwright: tokens(ours < 0 ? 0 : systemText.length - ours) },
+    systemTokens: { claudeCode: tokens(ours < 0 ? systemText.length : ours), starwright: tokens(ours < 0 ? 0 : systemText.length - ours), messages: tokens(messageChars) },
     toolTokens: Object.fromEntries(Object.entries(groups).map(([g, c]) => [g, tokens(c)])),
     tools: tools.sort((a, b) => b.chars - a.chars).map((x) => ({ name: x.name, tokens: tokens(x.chars) })),
     system: systemText
   }
   const out = process.env.PROMPT_SIZE_OUT ?? join(process.env.TEMP ?? '.', 'prompt-size.json')
   writeFileSync(out, JSON.stringify(report, null, 2))
+  // The whole request as sent, for a closer look (stays on this computer).
+  writeFileSync(out.replace(/.json$/, "") + ".request.json", JSON.stringify(body, null, 2))
   console.log(`~${report.countedTokens} tokens counted (budget ${BUDGET_TOKENS}): system ${JSON.stringify(report.systemTokens)}, tools ${JSON.stringify(report.toolTokens)}. Breakdown: ${out}`)
 
   assert.ok(ours >= 0, "Starwright's own instructions are in the system prompt")
@@ -124,5 +134,7 @@ test('what Claude reads on every request stays within its budget', { timeout: 18
   assert.deepEqual(unwanted, [], 'tools that do not work in Starwright are not offered')
   // This computer's own Claude Code servers and claude.ai connectors stay out; the project's own stays.
   assert.deepEqual(others, ['mcp__project_tool__'], `only the project's own MCP server besides Starwright's: ${others.join(' ')}`)
+  // Nor the skills of the user's own Claude Code and account (the project has none of its own).
+  assert.ok(!sent.some((tool) => tool.name === 'Skill') && !JSON.stringify(body.messages).includes('anthropic-skills:'), 'no skills offered')
   assert.ok(report.countedTokens <= BUDGET_TOKENS, `~${report.countedTokens} tokens is over the budget of ${BUDGET_TOKENS}: see ${out}`)
 })

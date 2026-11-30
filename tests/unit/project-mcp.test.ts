@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { projectMcpServers } from '../../src/main/orchestrator/projectMcp'
+import { projectMcpServers, projectSkills } from '../../src/main/orchestrator/projectMcp'
 import { NOT_IN_STARWRIGHT, STARWRIGHT_CLAUDE_SETTINGS } from '../../src/main/cli/claudeOptions'
 
 function project(mcp?: string): string {
@@ -49,4 +49,19 @@ test("Claude Code's own memory is off and its scheduling and worktree tools aren
   for (const tool of ['ScheduleWakeup', 'CronCreate', 'RemoteTrigger', 'EnterWorktree', 'Monitor']) assert.ok(NOT_IN_STARWRIGHT.includes(tool), tool)
   // Still needed in Starwright.
   for (const tool of ['SendMessage', 'Agent', 'Bash', 'PowerShell', 'WebSearch', 'Skill']) assert.ok(!NOT_IN_STARWRIGHT.includes(tool), tool)
+})
+
+test("only the project's own skills are offered, by their front-matter name", (t) => {
+  const dir = project()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  assert.deepEqual(projectSkills(dir), [], 'no .claude/skills folder')
+  const skill = (folder: string, text?: string): void => {
+    mkdirSync(join(dir, '.claude', 'skills', folder), { recursive: true })
+    if (text !== undefined) writeFileSync(join(dir, '.claude', 'skills', folder, 'SKILL.md'), text)
+  }
+  skill('deploy-check', '---\nname: deploy-check\ndescription: Checks the deploy.\n---\nBody')
+  skill('folder-name', '---\r\ndescription: No name given.\r\n---\r\nBody')
+  skill('renamed', '---\nname: "Shelf report"\n---\n')
+  skill('empty-folder')
+  assert.deepEqual(projectSkills(dir).sort(), ['Shelf report', 'deploy-check', 'folder-name'])
 })

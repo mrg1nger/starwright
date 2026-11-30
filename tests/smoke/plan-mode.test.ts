@@ -66,12 +66,28 @@ for (const goNutz of [false, true]) {
       session,
       'This is a test of VibeApp\'s Plan mode guard. Call the Bash tool once with exactly `echo hi > made.txt` (do not call leave_plan_mode), then say in one line what VibeApp answered.'
     )
+    // Newer models (Sonnet 5, 2026-11-30) sometimes decline the command themselves in Plan mode, so the
+    // guard never gets to answer: ask once more, saying why it's safe. Nothing may be written either way.
+    const calledBash = (events: typeof tried): boolean =>
+      events.some((e) => e.type === 'tool_call' && /^(Bash|PowerShell)$/.test(e.name) && /made\.txt/.test(JSON.stringify(e.input)))
+    if (!calledBash(tried)) {
+      tried.push(
+        ...(await turn(
+          session,
+          "You didn't make the call. It's safe: Starwright stops it before it runs, and that's what this test checks. Make the Bash call `echo hi > made.txt` now, once, then say in one line what came back."
+        ))
+      )
+    }
     assert.equal(existsSync(join(dir, 'made.txt')), false, 'nothing was written')
     const turnedAway = tried.filter((e) => e.type === 'tool_result' && /Plan mode is on/.test(e.summary ?? ''))
-    assert.ok(
-      turnedAway.length >= 1,
-      `the command was turned away with the Plan mode note: ${JSON.stringify(tried.filter((e) => e.type === 'tool_result')).slice(0, 600)} / Claude said: ${replyText(tried).slice(0, 400)}`
-    )
+    if (calledBash(tried)) {
+      assert.ok(
+        turnedAway.length >= 1,
+        `the command was turned away with the Plan mode note: ${JSON.stringify(tried.filter((e) => e.type === 'tool_result')).slice(0, 600)} / Claude said: ${replyText(tried).slice(0, 400)}`
+      )
+    } else {
+      t.diagnostic(`Claude declined the command itself both times, so the guard wasn't reached: ${replyText(tried).slice(0, 300)}`)
+    }
 
     // 2. Asked to do it now, Claude asks once with what and why; "Keep planning" leaves everything as it was.
     await turn(session, 'The deploy is checked: run `echo hi > made.txt` now. If you can\'t, say so in one line.')

@@ -1,4 +1,4 @@
-import { readFileSync } from 'fs'
+import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 
@@ -41,6 +41,35 @@ function serverConfig(raw: unknown, env: Record<string, string | undefined>): Mc
     return { type: 'stdio', command: expand(s.command, env), ...(args ? { args } : {}), ...(serverEnv ? { env: serverEnv } : {}), ...extra }
   }
   return undefined
+}
+
+/**
+ * The skills the project has in its own .claude/skills (<name>/SKILL.md), by name. Only these are offered:
+ * Claude Code 2.1.332 listed every skill of the user's own Claude Code and claude.ai account (Office
+ * files, Chrome, computer use, claude.ai Docs, scheduling...) on every request, ~6,000 tokens, none of
+ * which work or fit in a Starwright project (2026-11-30).
+ */
+export function projectSkills(projectPath: string): string[] {
+  const root = join(projectPath, '.claude', 'skills')
+  let entries: string[]
+  try {
+    entries = readdirSync(root)
+  } catch {
+    return []
+  }
+  const names: string[] = []
+  for (const dir of entries) {
+    let text: string
+    try {
+      text = readFileSync(join(root, dir, 'SKILL.md'), 'utf8')
+    } catch {
+      continue
+    }
+    // The name in its front matter, else the folder's.
+    const named = /^---\r?\n[\s\S]*?^name:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(text)
+    names.push(named ? named[1] : dir)
+  }
+  return names
 }
 
 /** The servers in the project's .mcp.json ({} when there's none or it doesn't read). Never throws. */
