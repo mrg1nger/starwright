@@ -24,6 +24,7 @@ import { briefBlock } from '../memory/brief'
 import { keyFactsBlock } from '../memory/store'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { getSettings } from '../settings/store'
+import { WEB_RULE } from '../memory/context'
 import { agentSecretEnv, listSecrets } from '../secrets/vault'
 import type { PreparedImage } from '../attachments/images'
 import type { CodexThread, RequestContext } from '../delegation/codexTool'
@@ -58,6 +59,16 @@ You share a persistent memory with Codex through the mcp__vibe_memory tools. The
 6. To find where something lives in the code, call mcp__vibe_memory__where first (a map of the source files, each with a one-line summary) instead of searching files yourself. To look up what the user said earlier, use mcp__vibe_memory__history; to see what Codex did in earlier hand-offs, use mcp__vibe_memory__handoffs; to read a plan the user approved (a fact names it as "plan #3"), use mcp__vibe_memory__plans.
 7. To deploy, use mcp__vibe_tools__run_deploy first (the project's saved Deploy). Before any other operational job (publish, release, restart a service, restore or migrate data, run the tests), or a deploy with no saved Deploy, find out how it was done before: the project brief and key facts below, mcp__vibe_memory__recall (try "deploy" or "procedure") and mcp__vibe_memory__history. Follow the method that worked. Don't write a new script or invent steps when one exists; if you find nothing, say so before working it out.
 8. When the user wants something added to Starwright itself for this project (a dashboard or panel beside the chat, a button that runs a check, something that runs after each request or on a schedule), write a Starwright plugin: read mcp__vibe_memory__plugin_guide first, put it in .starwright/plugins/<name>, and run mcp__vibe_memory__plugin_check when it's written. You can't approve or run it: the user approves it in the 🧩 Plugins pane, so finish by saying what it does and what it asks for.`
+
+const WEB_TOOL_NAMES = ['WebSearch', 'WebFetch']
+
+/**
+ * Claude's web tools are deferred (it has to load them with ToolSearch first), so without a word
+ * about them it rarely thought to search. Nothing when the user switched web search off.
+ */
+function webInstructions(): string {
+  return getSettings().webSearch ? `\n\n# The web\n${WEB_RULE} The tools are WebSearch and WebFetch (load them with ToolSearch if they aren't listed).` : ''
+}
 
 const APP_INSTRUCTIONS = `# Live preview
 Starwright shows the user a live preview of their project next to this chat. It starts the preview with \`npm run dev\` (or \`npm start\`) when package.json has that script, otherwise it serves index.html from the project root. For web projects, keep one of those working so the user can see the result, and have dev servers print their local URL. Don't start long-running dev servers yourself; Starwright runs them.
@@ -539,8 +550,10 @@ export class ClaudeSession extends EventEmitter {
           preset: 'claude_code',
           append: `${memoryInstructions(getSettings().autoMemory)}\n\n## Key facts\n${keyFacts}${briefText ? `\n\n## Project brief (what a newcomer needs to know)\n${briefText}` : ''}\n\n${APP_INSTRUCTIONS}${secretsInstructions(this.projectId)}${extensionInstructions(extensions) ? `
 
-${extensionInstructions(extensions)}` : ''}`
+${extensionInstructions(extensions)}` : ''}${webInstructions()}`
         },
+        // The user switched web search off (Settings): Claude's web tools aren't offered at all.
+        ...(getSettings().webSearch ? {} : { disallowedTools: WEB_TOOL_NAMES }),
         mcpServers: { ...extensionServers, vibe_tools: codexServer, vibe_memory: memoryServer },
         // Only called when Claude Code itself wants to ask (sensitive files
         // like .mcp.json, paths outside the project). With no handler those

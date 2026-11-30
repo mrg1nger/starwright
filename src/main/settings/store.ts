@@ -33,6 +33,7 @@ const DEFAULTS: AppSettings = {
   aiRouting: true,
   codeMap: true,
   autoMemory: true,
+  webSearch: true,
   freshSessions: false,
   exportAgentsFile: false,
   stepUpForComplex: false,

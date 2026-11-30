@@ -2,6 +2,17 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.32.0 (2026-11-30)
+
+- **Claude and Codex search the web when an answer needs it.**
+  - They do it on their own, without asking, when the answer depends on something current or that they aren't sure of: the latest version of something, a library's docs, prices, news, an error message they don't recognise. They prefer official sources and say where the facts came from.
+  - **Chat tab:** Claude and Codex can now search. Before, they couldn't look anything up.
+  - **Questions in a project** (Ask, or a plain question sent from Build): the same.
+  - **Build requests:** Claude could search before, but its web tools were hidden until it looked them up, so it rarely did. Its instructions now say when to search.
+  - Cline and the local model can't search. Cline, run in the background, uses a set of tools that has no web search.
+  - **Settings › Search the web when needed** turns it off for all of them. It's on by default and applies to new chats and questions.
+- **The tests clean up after themselves.** Each test run gets one temp folder, deleted at the end, and Codex's list of trusted projects no longer fills up with test folders. `npm run clean-tests` clears what older runs left behind.
+
 ## 0.31.0 (2026-11-28)
 
 (0.30.0 is kept for lessons shared across projects.)

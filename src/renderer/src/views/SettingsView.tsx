@@ -316,6 +316,22 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
         <label className="settings-toggle">
           <input
             type="checkbox"
+            checked={settings.webSearch}
+            onChange={(e) => onSettingsChange({ webSearch: e.target.checked }).catch(() => undefined)}
+          />
+          <span>
+            Search the web when needed
+            <small>
+              Claude and Codex look things up online on their own when an answer depends on something current or
+              that they aren't sure of (the latest version of something, docs, an unfamiliar error), and say where it
+              came from. Cline and the local model can't search. Applies to new chats and questions.
+            </small>
+          </span>
+        </label>
+
+        <label className="settings-toggle">
+          <input
+            type="checkbox"
             checked={settings.autoCompact}
             onChange={(e) => onSettingsChange({ autoCompact: e.target.checked }).catch(() => undefined)}
           />

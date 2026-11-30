@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pruneCodexTrust, removeTempRoot, useTempRoot } from './test-cleanup.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const kind = ['smoke', 'eval'].includes(process.argv[2]) ? process.argv[2] : 'unit'
@@ -82,13 +83,16 @@ try {
     bundles.push(out)
   }
 
+  // Everything the tests make in the temp folder lands in one folder, removed afterwards.
+  const temp = useTempRoot(kind)
   const data = mkdtempSync(join(tmpdir(), `vibeapp-${kind}-data-`))
   const run = spawnSync(
     process.execPath,
     ['--test', '--test-concurrency=1', '--test-timeout=1200000', '--no-warnings=ExperimentalWarning', ...bundles],
     { cwd: root, stdio: 'inherit', env: { ...process.env, ...meaning, VIBEAPP_TEST_DATA: data } }
   )
-  rmSync(data, { recursive: true, force: true })
+  if (!(await removeTempRoot(temp))) console.warn(`Couldn't remove all of ${temp} (something still has a file open).`)
+  pruneCodexTrust()
   process.exitCode = run.status ?? 1
 } finally {
   for (const b of bundles) rmSync(b, { force: true })

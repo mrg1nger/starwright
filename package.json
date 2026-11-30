@@ -1,6 +1,6 @@
 {
   "name": "vibeapp",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "Starwright: a coding control center for Claude Code, Codex, Cline and a local model working together",
   "main": "./out/main/index.js",
   "author": "Chris",
@@ -23,7 +23,8 @@
     "e2e:remote": "node tests/e2e/remote.e2e.mjs",
     "e2e:mobile": "node tests/e2e/mobile.e2e.mjs",
     "postinstall": "patch-package && electron-rebuild -f -w node-pty && node scripts/fetch-model.mjs --optional",
-    "e2e:tray": "node tests/e2e/tray.e2e.mjs"
+    "e2e:tray": "node tests/e2e/tray.e2e.mjs",
+    "clean-tests": "node scripts/test-cleanup.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.283",

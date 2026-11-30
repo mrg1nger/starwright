@@ -14,8 +14,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pruneCodexTrust, removeTempRoot, useTempRoot } from '../../scripts/test-cleanup.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+// Everything this run makes in the temp folder lands in one folder, removed at the end.
+const runTemp = useTempRoot('e2e-mobile')
 const shots = join(root, 'test-results', 'e2e-mobile')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const PORT = 8400 + Math.floor(Math.random() * 500)
@@ -267,5 +270,7 @@ try {
       // still held; it's in the temp folder
     }
   }
+  await removeTempRoot(runTemp)
+  pruneCodexTrust()
   process.exit(failed.length ? 1 : 0)
 }

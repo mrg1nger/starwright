@@ -112,7 +112,8 @@ import {
   ensureHistoryImported,
   prefetchBlock,
   recordAssistantMessage,
-  recordUserMessage
+  recordUserMessage,
+  WEB_RULE
 } from '../memory/context'
 import { runSavePass, runScribe, summarizeConversation, type TurnRecord } from '../memory/scribe'
 import { getBrief, maybeRefreshBrief, refreshBrief } from '../memory/brief'
@@ -1857,7 +1858,8 @@ function runAsk(
       // Codex answers when Claude is out (below).
       const relevant = await prefetchBlock(projectId, text, claudeBlockedUntil() !== null || claudeStandsDown() ? 'codex' : 'claude')
       const chosen = getSettings().claudeModel
-      const system = `You are answering a question about the user's software project inside Starwright. You can't change the project's files: you can only read and search them and look things up in the project's memory. You can look at and update the user's to-do list for this project (add items, tick them off) and read their notes, when they ask. Answer directly in plain, friendly language and keep it short unless asked for depth. If the question turns out to need changes to the project, say so and suggest they switch to Build mode.\n\n${liveQuestionRule(auto)}\n\n## Key facts\n${keyFacts}`
+      const web = getSettings().webSearch
+      const system = `You are answering a question about the user's software project inside Starwright. You can't change the project's files: you can only read and search them and look things up in the project's memory.${web ? ` ${WEB_RULE}` : ''} You can look at and update the user's to-do list for this project (add items, tick them off) and read their notes, when they ask. Answer directly in plain, friendly language and keep it short unless asked for depth. If the question turns out to need changes to the project, say so and suggest they switch to Build mode.\n\n${liveQuestionRule(auto)}\n\n## Key facts\n${keyFacts}`
       const prompt = [relevant, text].filter(Boolean).join('\n\n')
       let answer
       const blocked = claudeBlockedUntil() !== null || claudeStandsDown()
@@ -1871,6 +1873,7 @@ function runAsk(
             model: !chosen ? 'haiku' : /opus/i.test(chosen) ? 'sonnet' : chosen,
             abort,
             readFiles: true,
+            web,
             memory: {
               scriptPath: memoryServerScriptPath(),
               dbPath: memoryDbPath(),
@@ -1904,7 +1907,8 @@ ${prompt}`,
           model: getSettings().codexModel ?? undefined,
           effort: getSettings().codexEffort ?? undefined,
           memory: { scriptPath: memoryServerScriptPath(), dbPath: memoryDbPath(), projectId, projectPath },
-          abort
+          abort,
+          web
         })
         recordUsage(projectId, 'chat', 'codex', answer.counts)
         emit({ type: 'route', label: 'Answered by Codex', reason: claudeStandsDown() ? "Claude's fader is at Off" : 'Claude is out right now' })

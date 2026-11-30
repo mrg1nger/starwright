@@ -19,8 +19,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pruneCodexTrust, removeTempRoot, useTempRoot } from '../../scripts/test-cleanup.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+// Everything this run makes in the temp folder lands in one folder, removed at the end.
+const runTemp = useTempRoot('e2e-app')
 const packaged = process.argv.includes('--packaged')
 const shots = join(root, 'test-results', packaged ? 'e2e-packaged' : 'e2e')
 const PORT = 9400 + Math.floor(Math.random() * 400)
@@ -2275,5 +2278,7 @@ try {
       // a process may still hold it; it's in the temp folder either way
     }
   }
+  await removeTempRoot(runTemp)
+  pruneCodexTrust()
   process.exit(failed.length ? 1 : 0)
 }

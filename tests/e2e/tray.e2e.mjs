@@ -18,8 +18,11 @@ import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pruneCodexTrust, removeTempRoot, useTempRoot } from '../../scripts/test-cleanup.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+// Everything this run makes in the temp folder lands in one folder, removed at the end.
+const runTemp = useTempRoot('e2e-tray')
 const shots = join(root, 'test-results', 'e2e-tray')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const PORT = 8400 + Math.floor(Math.random() * 500)
@@ -316,5 +319,7 @@ try {
   console.log(`\n${results.length - failed.length}/${results.length} tray steps passed${packaged ? ' (packaged app)' : ''}. Screenshots: ${shots}`)
   rmSync(data, { recursive: true, force: true })
   rmSync(project, { recursive: true, force: true })
+  await removeTempRoot(runTemp)
+  pruneCodexTrust()
   process.exit(failed.length ? 1 : 0)
 }

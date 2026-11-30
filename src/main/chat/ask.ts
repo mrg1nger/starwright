@@ -37,6 +37,8 @@ export interface AskClaudeOptions {
   /** Read-only access to VibeApp's shared memory for this project. */
   memory?: { scriptPath: string; dbPath: string; projectId: string; projectPath: string }
   resume?: string
+  /** Let it search the web and read web pages (WebSearch, WebFetch), without asking. */
+  web?: boolean
 }
 
 /**
@@ -45,9 +47,11 @@ export interface AskClaudeOptions {
  */
 export const ASK_MEMORY_TOOLS = ['recall', 'history', 'handoffs', 'plans', 'where', 'todos', 'add_todo', 'complete_todo', 'notes', 'plugin_guide', 'plugin_check']
 const MEMORY_TOOLS = ASK_MEMORY_TOOLS.map((t) => `mcp__vibe_memory__${t}`)
+/** Claude Code's own web tools; listed in allowedTools so they never stop to ask. */
+export const WEB_TOOLS = ['WebSearch', 'WebFetch']
 
 export async function askClaude(opts: AskClaudeOptions): Promise<AskResult> {
-  const tools = opts.readFiles ? ['Read', 'Grep', 'Glob'] : []
+  const tools = [...(opts.readFiles ? ['Read', 'Grep', 'Glob'] : []), ...(opts.web ? WEB_TOOLS : [])]
   const q = query({
     prompt: opts.prompt,
     options: {
@@ -115,6 +119,8 @@ export interface AskCodexOptions {
   abort: AbortController
   /** The project's memory, for the to-do list and look-ups (files stay read-only). */
   memory?: { scriptPath: string; dbPath: string; projectId: string; projectPath: string }
+  /** Codex's own live web search on (true) or off (false); omitted leaves Codex's default. */
+  web?: boolean
 }
 
 export async function askCodex(opts: AskCodexOptions): Promise<AskResult> {
@@ -127,7 +133,8 @@ export async function askCodex(opts: AskCodexOptions): Promise<AskResult> {
     effort: opts.effort,
     readOnlyMemory: opts.memory ? { ...opts.memory, tools: ASK_MEMORY_TOOLS } : undefined,
     timeoutMs: 5 * 60_000,
-    signal: opts.abort.signal
+    signal: opts.abort.signal,
+    webSearch: opts.web
   })
   if (result.exitCode !== 0 && !result.finalMessage) throw new Error(codexFailure(result) ?? 'Codex could not answer that.')
   return {

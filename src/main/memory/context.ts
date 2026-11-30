@@ -34,6 +34,13 @@ export const CLEANUP_RULE =
  * a hand-off trying to install and script Playwright for a check Claude had asked for, and the local
  * model's correct edit was undone when it got stuck at it.
  */
+/**
+ * When to search the web, for every agent that can (the user's "webSearch" setting): on its own,
+ * when the answer depends on something current or uncertain, not for what it already knows.
+ */
+export const WEB_RULE =
+  "You can search the web and read web pages, without asking. Do it when the answer depends on something current or that you aren't sure of: the latest version of something, a library's or service's docs, prices, news, an error message you don't recognise. Don't search for what you already know well. Prefer the official source (the project's own site, docs, release notes or package registry) over articles, which go out of date. Mention where the facts came from (the site's name or link)."
+
 export const NO_BROWSER_RULE =
   "You have no browser tools. If the task asks for a check in the browser (Playwright, screenshots, page widths, console errors, clicking through), don't install, download or script a browser for it: do the rest of the task and its other checks, then say in your report which browser checks are left for Claude, who will do them."
 

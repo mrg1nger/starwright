@@ -6,6 +6,7 @@ import type { TalkAgent, TalkAgentsReady, TalkConversation } from '@shared/types
 import { clineModelFor } from '../cli/clineAcp'
 import { clineUnavailable, resolveClineLaunch, runCline } from '../cli/clineExec'
 import { lmStudioAvailable, runLmStudio } from '../cli/lmStudio'
+import { WEB_RULE } from '../memory/context'
 import { getSettings } from '../settings/store'
 import { claudeBlockedUntil, noteClaudeLimit } from '../usage/usage'
 import { recordUsage } from '../usage/tokens'
@@ -79,7 +80,10 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
   try {
     const prompt = talkPrompt(withQuestion, agent)
     const model = await talkModel(agent)
-    const system = `${SYSTEM}\n\n${talkIdentity(agent, model)}`
+    // Claude and Codex can look things up on the web. Cline can't: run without a window it uses its
+    // "yolo" tool set, which has no web tools whatever its settings say (Cline 3.0.76). Nor can the local model.
+    const web = getSettings().webSearch && (agent === 'claude' || agent === 'codex')
+    const system = `${SYSTEM}\n\n${talkIdentity(agent, model)}${web ? `\n\n${WEB_RULE}` : ''}`
     // Cline and the local model record their own usage (even for a failed answer).
     let answer: { text: string; counts?: Parameters<typeof recordUsage>[3] }
     if (agent === 'claude') {
@@ -90,7 +94,8 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
           cwd: scratchDir(),
           system,
           model: chosen ?? undefined,
-          abort
+          abort,
+          web
         })
       } catch (err) {
         if (err instanceof ClaudeLimitError) {
@@ -105,7 +110,8 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
         cwd: scratchDir(),
         model: getSettings().codexModel ?? undefined,
         effort: getSettings().codexEffort ?? undefined,
-        abort
+        abort,
+        web
       })
     } else if (agent === 'cline') {
       answer = await askCline(prompt, system, model, abort)

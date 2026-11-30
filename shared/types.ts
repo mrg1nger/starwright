@@ -763,6 +763,8 @@ export interface AppSettings {
   codeMap: boolean
   /** A background Haiku pass saves lasting facts after each request, so the agents don't spend a turn on it. */
   autoMemory: boolean
+  /** Claude and Codex may search the web when an answer needs it (chats, questions, Claude's build requests). */
+  webSearch: boolean
   /** Start a fresh Claude session (seeded from memory and a summary) when the conversation gets very long. */
   freshSessions: boolean
   /** Write the project's key facts into an AGENTS.md block, for other tools opened in the folder. */

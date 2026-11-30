@@ -52,6 +52,14 @@ let cachedLaunch: CodexLaunch | undefined
  * flashed a console window on screen. codex.js via this app's own Node
  * runtime (ELECTRON_RUN_AS_NODE) is the fallback.
  */
+/**
+ * Codex's web search for a run: live (true), off (false), or Codex's own default (undefined).
+ * Searching happens on OpenAI's side, so the read-only sandbox doesn't stop it (checked on 0.158).
+ */
+export function codexWebSearchArgs(webSearch: boolean | undefined): string[] {
+  return webSearch === undefined ? [] : ['-c', `web_search="${webSearch ? 'live' : 'disabled'}"`]
+}
+
 export async function resolveCodexLaunch(): Promise<CodexLaunch> {
   if (toolInstalling('codex')) throw new Error('Codex is being updated. Try again in a minute.')
   if (process.platform !== 'win32') return { file: 'codex', prefixArgs: [] }
@@ -171,6 +179,8 @@ export interface CodexExecArgs {
   readOnlyMemory?: { scriptPath: string; dbPath: string; projectId: string; projectPath: string; tools: string[] }
   /** Don't keep a Codex session file for this run. */
   ephemeral?: boolean
+  /** Codex's web search: live (true) or off (false); omitted leaves Codex's own default. */
+  webSearch?: boolean
   /** Image files to attach to the prompt (the user's pasted screenshots). */
   images?: string[]
   /** Continue an earlier Codex session (its thread id) instead of starting cold. */
@@ -294,6 +304,7 @@ ${args.prompt}`
   if (args.ephemeral) {
     cliArgs.push('--ephemeral')
   }
+  cliArgs.push(...codexWebSearchArgs(args.webSearch))
   for (const image of args.images ?? []) {
     // --image=<file> takes exactly one value, so it can't swallow the prompt placeholder.
     cliArgs.push(`--image=${image}`)
