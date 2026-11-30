@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
+import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { clineUnavailable, resolveClineLaunch, runCline } from '../cli/clineExec'
 import { clineModelFor } from '../cli/clineAcp'
 import { lmStudioReady, runLmStudio } from '../cli/lmStudio'
@@ -167,7 +168,7 @@ async function onHaiku(job: HelperJob): Promise<HelperResult> {
       settingSources: [],
       strictMcpConfig: true,
       mcpServers: {},
-      settings: { disableClaudeAiConnectors: true },
+      settings: { ...STARWRIGHT_CLAUDE_SETTINGS, disableClaudeAiConnectors: true },
       ...(job.thinking ? {} : { thinking: { type: 'disabled' as const } }),
       maxTurns: job.maxTurns ?? (job.schema ? 3 : 2),
       ...(job.schema ? { outputFormat: { type: 'json_schema' as const, schema: job.schema as Record<string, unknown> } } : {})

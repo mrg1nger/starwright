@@ -23,6 +23,7 @@ import { CLAUDE_PLAN_LIMITS, PLAN_INSTRUCTIONS } from '@shared/plan'
 import { briefBlock } from '../memory/brief'
 import { keyFactsBlock } from '../memory/store'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
+import { NOT_IN_STARWRIGHT, STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { getSettings } from '../settings/store'
 import { WEB_RULE } from '../memory/context'
 import { agentSecretEnv, listSecrets } from '../secrets/vault'
@@ -552,8 +553,10 @@ export class ClaudeSession extends EventEmitter {
 
 ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
         },
-        // The user switched web search off (Settings): Claude's web tools aren't offered at all.
-        ...(getSettings().webSearch ? {} : { disallowedTools: WEB_TOOL_NAMES }),
+        // Tools that don't work in Starwright aren't offered, nor the web ones when the user switched
+        // web search off (Settings).
+        disallowedTools: [...NOT_IN_STARWRIGHT, ...(getSettings().webSearch ? [] : WEB_TOOL_NAMES)],
+        settings: STARWRIGHT_CLAUDE_SETTINGS,
         mcpServers: { ...extensionServers, vibe_tools: codexServer, vibe_memory: memoryServer },
         // Only called when Claude Code itself wants to ask (sensitive files
         // like .mcp.json, paths outside the project). With no handler those

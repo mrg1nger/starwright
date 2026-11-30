@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { THEME_VARS, type ThemeDefinition } from '@shared/types'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
+import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { killTree, resolveCodexLaunch, trackChild } from '../cli/codexExec'
 import { getSettings } from '../settings/store'
 import { BUILT_IN_THEMES } from './builtin'
@@ -294,6 +295,7 @@ async function askForTheme(cwd: string, text: string, picture: { image: Buffer }
         pathToClaudeCodeExecutable: resolveClaudeExecutable(),
         model: getSettings().claudeModel ?? undefined,
         tools: [],
+        settings: STARWRIGHT_CLAUDE_SETTINGS,
         maxTurns: 3,
         outputFormat: { type: 'json_schema', schema: picture ? PICTURE_THEME_SCHEMA : THEME_SCHEMA }
       }

@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.32.1 (2026-11-30)
+
+- **Claude reads less on every request.** At the start of a build session it used to get about 30,000 tokens before your message. Now it's about 6,500 less, about a fifth. Each step of a request reads that again, and a new or compacted session pays for it in full, so this saves plan usage on every request.
+  - **Claude Code's own file memory is off in Starwright.** It told Claude to keep notes in files under `~/.claude/projects/`, beside Starwright's memory, and cost about 3,900 tokens a request. Starwright's memory is unchanged, and your own Claude Code keeps its memory.
+  - **Tools that don't work in Starwright aren't offered:** Claude Code's own scheduling (Starwright's schedules stay), worktrees (work in another folder that the preview, Undo and the review would miss), background-task tools (already switched off), code-review findings, other sessions, phone notifications and design sync.
+  - A new test counts what Claude reads, without anything leaving the computer, and fails if it grows past a set limit.
+- **Test runs no longer leave empty memory folders** under `~/.claude/projects/`.
+
 ## 0.32.0 (2026-11-30)
 
 - **Claude and Codex search the web when an answer needs it.**

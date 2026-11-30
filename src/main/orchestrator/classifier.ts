@@ -3,6 +3,7 @@ import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
+import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
 
 export interface Classification {
@@ -77,7 +78,7 @@ class RequestClassifier {
         settingSources: [],
         strictMcpConfig: true,
         mcpServers: {},
-        settings: { disableClaudeAiConnectors: true },
+        settings: { ...STARWRIGHT_CLAUDE_SETTINGS, disableClaudeAiConnectors: true },
         thinking: { type: 'disabled' },
         systemPrompt: SYSTEM_PROMPT
       }

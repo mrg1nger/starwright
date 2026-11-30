@@ -3,6 +3,7 @@ import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
+import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { codexFailure, runCodexExec } from '../cli/codexExec'
 import { countsFromCodexEvents, countsFromSdkResult, type TokenCounts } from '../usage/tokens'
 
@@ -74,7 +75,7 @@ export async function askClaude(opts: AskClaudeOptions): Promise<AskResult> {
             }
           }
         : {},
-      settings: { disableClaudeAiConnectors: true },
+      settings: { ...STARWRIGHT_CLAUDE_SETTINGS, disableClaudeAiConnectors: true },
       maxTurns: 12,
       abortController: opts.abort,
       resume: opts.resume
