@@ -1,3 +1,4 @@
+import type { ClineModelPrice } from '@shared/clineModels'
 import type { CalibrateOptions, CalibrateState } from '@shared/calibrate'
 import type {
   AppSettings,
@@ -618,7 +619,7 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       /** A tiny live run: signed in to ClinePass and answering? */
       check: (): Promise<{ ok: boolean; message: string; model?: string; seconds: number }> => ipcRenderer.invoke('vibe:cline:check'),
       /** The ClinePass models Cline offers now, and which one it uses when none is chosen. */
-      models: (refresh?: boolean): Promise<{ models: { id: string; name: string }[]; defaultId?: string }> =>
+      models: (refresh?: boolean): Promise<{ models: { id: string; name: string; price?: ClineModelPrice }[]; defaultId?: string }> =>
         ipcRenderer.invoke('vibe:cline:models', refresh),
       /** Whether a Cline API key is saved for the ClinePass usage meter (its last four characters). */
       usageKey: (): Promise<{ saved: boolean; hint?: string }> => ipcRenderer.invoke('vibe:cline:usageKey'),

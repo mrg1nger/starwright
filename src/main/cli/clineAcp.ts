@@ -1,3 +1,5 @@
+import type { ClineModelPrice } from '@shared/clineModels'
+import { clineModelPrices } from '../cline/clinePrices'
 import { pollTokens } from '../delegation/liveTokens'
 import { app } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
@@ -506,8 +508,8 @@ export async function runClineHosted(args: ClineRunArgs, onActivity?: (activity:
 }
 
 export interface ClineModelList {
-  /** ClinePass models Cline offers now (id and its own name). */
-  models: { id: string; name: string }[]
+  /** ClinePass models Cline offers now (id, its own name, and its pay-as-you-go price when Cline's catalog has one). */
+  models: { id: string; name: string; price?: ClineModelPrice }[]
   /** What a hand-off uses when no model is chosen. */
   defaultId?: string
 }
@@ -530,6 +532,8 @@ export async function listClineModels(force = false): Promise<ClineModelList> {
     const models = (created.models?.availableModels ?? [])
       .filter((m) => /^cline-pass\//.test(m.modelId))
       .map((m) => ({ id: m.modelId, name: m.name || m.modelId.replace(/^cline-pass\//, '') }))
+    const prices = await clineModelPrices(models.map((m) => m.id))
+    for (const m of models) if (prices[m.id]) Object.assign(m, { price: prices[m.id] })
     const currentModelId = created.models?.currentModelId
     const list = { models, defaultId: currentModelId && /^cline-pass\//.test(currentModelId) ? currentModelId : undefined }
     if (models.length) modelList = { at: Date.now(), list }

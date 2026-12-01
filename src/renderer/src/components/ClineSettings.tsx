@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AppSettings, UsageSnapshot } from '@shared/types'
 import { USAGE_CHANGED_EVENT } from './UsageMeters'
-import { CLINE_MODEL_NOTES, CLINE_RECOMMENDED, CLINE_TESTED_ON, clineModelLabel } from '@shared/clineModels'
+import { CLINE_MODEL_NOTES, CLINE_RECOMMENDED, CLINE_TESTED_ON, clineModelLabel, type ClineModelPrice } from '@shared/clineModels'
 
 interface ClineSettingsProps {
   settings: AppSettings
@@ -9,7 +9,7 @@ interface ClineSettingsProps {
 }
 
 type Status = { installed: boolean; version?: string; unavailable?: string }
-type ModelList = { models: { id: string; name: string }[]; defaultId?: string }
+type ModelList = { models: { id: string; name: string; price?: ClineModelPrice }[]; defaultId?: string }
 
 interface ModelPickerProps {
   label: string
@@ -56,12 +56,17 @@ function ModelPicker({ label, use, value, list, failed, emptyLabel, onChange }: 
         <option value="">{emptyLabel}</option>
         {sorted.map((m) => (
           <option key={m.id} value={m.id}>
-            {clineModelLabel(m.id, m.name, use)}
+            {clineModelLabel(m.id, m.name, use, m.price)}
           </option>
         ))}
         {value && !offered && <option value={value}>{value} (not offered by ClinePass now)</option>}
       </select>
       {value && !offered && <small className="settings-warn">ClinePass doesn't offer {value} any more; pick another.</small>}
+      {list.models.some((m) => m.price) && (
+        <small className="settings-hint">
+          Prices are Cline's pay-as-you-go rates per million tokens (most of an agent's input is cached, which costs less). ClinePass is flat-rate; Cline doesn't say how each model counts against its limits, so take them as a guide to which models are costly.
+        </small>
+      )}
       {value && CLINE_MODEL_NOTES[value]?.refused && <small className="settings-warn">ClinePass refused this model when it was tested ({CLINE_TESTED_ON}).</small>}
     </label>
   )

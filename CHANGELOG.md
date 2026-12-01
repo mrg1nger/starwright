@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.34.0 (2026-11-30)
+
+- **The Cline model menus in Settings show each model's price** next to its test results, for example "$0.25 in / $8.80 out per M" (dollars per million tokens). The prices are Cline's pay-as-you-go rates, from the same public model list Cline itself reads; no key or account is sent.
+- ClinePass is flat-rate, and Cline doesn't say how each model counts against its limits, so the prices are a guide to which models are costly, not a bill.
+- A model with no exact match in Cline's list (such as Qwen3.8 Max, which is only listed in dated versions) shows no price rather than a guess.
+
 ## 0.33.0 (2026-11-30)
 
 - **A Calibrate button in the work equalizer.** It runs the standard coding tasks on the agents you tick (Claude, Codex, Cline and the local model). Each agent works the way its hand-offs run, in a throwaway folder, and is checked with tests it never sees.
