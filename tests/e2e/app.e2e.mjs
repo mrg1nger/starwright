@@ -1475,6 +1475,43 @@ try {
     }
   })
 
+  await step('Calibrate: a quick run on the local model (free) shows results and suggested faders that can be put on', async () => {
+    const before = await evaluate(`window.vibe.settings.get()`)
+    try {
+      await click('', '.eq-toggle')
+      await waitFor(`!!document.querySelector('.eq-cal')`, 'the Calibrate section', 5000)
+      await click('Calibrate…', '.eq-cal-btn')
+      await waitFor(`!!document.querySelector('.eq-cal-agents')`, 'the setup', 5000)
+      // Only the local model: Claude, Codex and Cline would spend plan usage.
+      await evaluate(`[...document.querySelectorAll('.eq-cal-agents label')].forEach((l) => { const box = l.querySelector('input'); if (box.checked !== /Local/.test(l.textContent)) box.click() })`)
+      await shot('calibrate-setup')
+      await click('Start', '.eq-cal-go')
+      await waitFor(`(async () => { const s = await window.vibe.calibrate.state(); return s.status === 'done' || s.status === 'failed' })()`, 'the calibration to finish', 20 * 60_000)
+      const state = await evaluate(`window.vibe.calibrate.state()`)
+      if (state.status !== 'done') throw new Error(`calibration ${state.status}: ${state.error}`)
+      if (state.options.agents.join() !== 'local') throw new Error(`calibrated ${state.options.agents.join()}`)
+      if (state.skipped.length) {
+        // No LM Studio here: it says so instead of running.
+        await waitFor(`/Skipped Local model/.test(document.querySelector('.eq-cal').innerText)`, 'the skipped note', 5000)
+        console.log(`  (${state.skipped[0]})`)
+        return
+      }
+      console.log(`  (local model: ${state.runs.filter((r) => r.pass).length}/${state.runs.length} small tasks passed)`)
+      await waitFor(`!!document.querySelector('.eq-cal-table') && /Suggested/.test(document.querySelector('.eq-cal').innerText)`, 'the results and suggestion', 5000)
+      await shot('calibrate-results')
+      // Put the suggestion on: Manual, with the local fader where it says.
+      await evaluate(`window.vibe.settings.update({ workMode: 'auto', workFaders: { claude: 3, codex: 3, cline: 3, local: 1 } })`)
+      await waitFor(`!document.querySelector('.eq-cal-go')?.disabled`, 'the Use button', 5000)
+      await click('Use these faders', '.eq-cal-go')
+      await waitFor(`(async () => { const s = await window.vibe.settings.get(); return s.workMode === 'manual' && s.workFaders.local !== 1 })()`, 'the suggested faders saved', 5000)
+    } finally {
+      await evaluate(
+        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`
+      ).catch(() => undefined)
+      await pressEscape().catch(() => undefined)
+    }
+  })
+
   // -- shrinking and stopping --
 
   await step('the context meter shows the chat size against the auto-compact point, and the note can be hidden', async () => {

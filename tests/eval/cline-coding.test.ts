@@ -4,7 +4,7 @@ import { join } from 'path'
 import { runCline } from '../../src/main/cli/clineExec'
 import { listClineModels, stopHostedCline } from '../../src/main/cli/clineAcp'
 import { makeProject } from '../support/fixtures'
-import { CODING_TASKS, type CodingTask } from '../support/codingTasks'
+import { CODING_TASKS, type CodingTask } from '../../src/main/calibrate/codingTasks'
 
 // The hand-off evaluation for Cline's models: small real coding tasks, run the way a
 // hand-off runs (hosted Cline, VibeApp's hook and permission rules), scored on the

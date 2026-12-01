@@ -21,7 +21,9 @@ export const npmTest = (dir: string): string | null => {
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT
   try {
-    execFileSync('npm', ['test', '--silent'], { cwd: dir, env, stdio: 'pipe', shell: true, timeout: 60_000, windowsHide: true })
+    // Every task project's test script is `node --test`: run that with this process's own Node (inside
+    // Starwright, Electron as Node), so the check doesn't depend on npm or node being on PATH.
+    execFileSync(process.execPath, ['--test'], { cwd: dir, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'pipe', timeout: 60_000, windowsHide: true })
     return null
   } catch (err) {
     const out = String((err as { stdout?: Buffer }).stdout ?? '') + String((err as { stderr?: Buffer }).stderr ?? '')

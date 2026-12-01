@@ -5,7 +5,7 @@ import { runLocalAgent } from '../../src/main/local/localAgent'
 import { lmStudioStatus } from '../../src/main/cli/lmStudio'
 import { updateSettings } from '../../src/main/settings/store'
 import { makeProject } from '../support/fixtures'
-import { CODING_TASKS } from '../support/codingTasks'
+import { CODING_TASKS } from '../../src/main/calibrate/codingTasks'
 
 // The hand-off evaluation for VibeApp's own coding agent on the model in LM Studio:
 // the same coding tasks as Cline's eval, scored on the project's own tests passing

@@ -17,6 +17,7 @@ import { getSettings } from './settings/store'
 import { applyLoginItem, noteStillRunning, setupTray } from './tray'
 import { applyPendingRestore, scheduleBackups } from './backup/backup'
 import { startUpdateChecks, stopUpdateChecks } from './updates/updates'
+import { setCalibrateSender, stopCalibration } from './calibrate/calibrate'
 import { startToolVersionChecks, stopToolVersionChecks } from './updates/toolVersions'
 import { restoreToolUpdates } from './updates/toolUpdate'
 import { startMemorySearch, stopMemorySearch } from './memory/searchPipe'
@@ -161,6 +162,8 @@ app.whenReady().then(() => {
     // (Over Remote, panels are served by the Remote server: see remote/server.ts.)
     return new Response(new Uint8Array(answer.body), { status: answer.status, headers: answer.headers })
   })
+  // The equalizer's Calibrate reports its progress to every screen.
+  setCalibrateSender((channel, ...args) => toScreens()?.send(channel, ...args))
   // New versions on GitHub Releases (a banner when there's one).
   startUpdateChecks((channel, ...args) => toScreens()?.send(channel, ...args))
   // New versions of Codex and Cline (and the built-in Claude SDK): a notice; updated only on the user's say.
@@ -211,6 +214,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   stopAllPreviews()
   stopUpdateChecks()
+  stopCalibration()
   stopToolVersionChecks()
   // Codex jobs, test runs and tool checks still going: nothing keeps working after VibeApp is closed.
   stopAllChildren()

@@ -2,6 +2,21 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.33.0 (2026-11-30)
+
+- **A Calibrate button in the work equalizer.** It runs the standard coding tasks on the agents you tick (Claude, Codex, Cline and the local model). Each agent works the way its hand-offs run, in a throwaway folder, and is checked with tests it never sees.
+  - **It shows** each agent's pass rate and time.
+  - **It suggests fader positions**, says why for each, and puts them on in one click.
+  - **Quick:** the 5 small tasks once, a few minutes per agent.
+  - **Full:** those plus 5 real-size tasks, twice each, an hour or more.
+- **It's only run when you press it.** It uses real plan usage, and Claude is unticked by default, because its fader is about how much of your Claude plan to spend, not quality.
+- **It keeps going if you close the panel.** It can be stopped, and the last result is kept across restarts.
+- **How the faders are suggested:**
+  - Codex and Cline by pass rate: 90% or more Often, 70% Sometimes, 40% Rarely, otherwise Off. Running out of time costs a step.
+  - The local model keeps simple hand-offs if small tasks pass 4 in 5, each under 3 minutes, with no timeouts. Otherwise it goes back to background jobs only.
+  - Claude's fader, and any agent that wasn't run, stay where they are.
+- The calibration eval now uses the same runner as the button.
+
 ## 0.32.4 (2026-11-30)
 
 - **A calibration test that measures each coding agent on the same work.** `VIBEAPP_CALIBRATE=1 npm run eval -- calibrate` gives Claude, Codex, Cline and the local model the same 10 tasks, each run the way its hand-off runs: the 5 small ones, plus 5 in a 22-file bookshop project. Those are a discount code over three files, a bug two files away from the failing test, tests that must catch planted bugs, a refactor and a web page fix. Hidden checks score the results. Without the switch, it only checks itself for free: every hidden check fails untouched work and passes a correct solution.

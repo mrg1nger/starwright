@@ -12,6 +12,7 @@ import {
   type WorkFaders,
   type WorkMode
 } from '@shared/balance'
+import Calibrate from './Calibrate'
 
 const ROUTES: { id: WorkRoute; label: string }[] = [
   { id: 'claude', label: 'Claude' },
@@ -163,6 +164,8 @@ function Equalizer({ settings, statuses, onChange }: EqualizerProps) {
               </button>
             ))}
           </div>
+
+          <Calibrate faders={faders} onApply={(next) => save(next)} />
         </div>
       )}
     </div>

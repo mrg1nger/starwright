@@ -163,6 +163,8 @@ import { clineUsageKeyStatus, fetchClineUsage, setClineUsageKey } from '../cline
 import { helpersAllowed } from '../helpers/helperJob'
 import { checkCline, clineStatus } from '../cli/clineExec'
 import { clineModelFor, listClineModels } from '../cli/clineAcp'
+import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
+import type { CalibrateOptions } from '@shared/calibrate'
 import { checkLmStudio, forgetLmStudioStatus, lmStudioStatus } from '../cli/lmStudio'
 import { takeSnapshot, restoreSnapshot } from '../git/snapshots'
 import { routeMessage } from '../orchestrator/routing'
@@ -1377,6 +1379,11 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       health: { ...healthSummary(only?.id), handoffs: handoffCounts(memoryDb(), since, only?.id) }
     })
   })
+
+  // The equalizer's Calibrate button: standard coding tasks on each agent, then suggested faders.
+  ipc.handle('vibe:calibrate:state', () => calibrateState())
+  ipc.handle('vibe:calibrate:start', (_event, options: CalibrateOptions) => startCalibration(options))
+  ipc.handle('vibe:calibrate:stop', () => stopCalibration())
 
   // Who did the work, per route (the work equalizer's meters).
   ipc.handle('vibe:usage:work', (_event, days: number) => {

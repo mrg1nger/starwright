@@ -1,3 +1,4 @@
+import type { CalibrateOptions, CalibrateState } from '@shared/calibrate'
 import type {
   AppSettings,
   LmStudioStatus,
@@ -642,6 +643,19 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       report: (days: number, projectId?: string): Promise<string> => ipcRenderer.invoke('vibe:usage:report', days, projectId),
       /** Who did the work over the last `days`, per route (Claude, Codex, Cline, the local model). */
       work: (days: number): Promise<Record<WorkRoute, RouteWork>> => ipcRenderer.invoke('vibe:usage:work', days)
+    },
+
+    /** The work equalizer's Calibrate: standard coding tasks on each agent (uses real plan usage). */
+    calibrate: {
+      /** The running calibration, or the last one finished. */
+      state: (): Promise<CalibrateState> => ipcRenderer.invoke('vibe:calibrate:state'),
+      start: (options: CalibrateOptions): Promise<CalibrateState> => ipcRenderer.invoke('vibe:calibrate:start', options),
+      stop: (): Promise<CalibrateState> => ipcRenderer.invoke('vibe:calibrate:stop'),
+      onChanged: (cb: (state: CalibrateState) => void): (() => void) => {
+        const listener = (_event: unknown, state: CalibrateState): void => cb(state)
+        ipcRenderer.on('vibe:calibrate:changed', listener)
+        return () => ipcRenderer.removeListener('vibe:calibrate:changed', listener)
+      }
     }
   }
 }

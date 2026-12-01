@@ -1,4 +1,4 @@
-import { REAL_TASKS } from './realTasks'
+import { REAL_TASKS } from '../../src/main/calibrate/realTasks'
 
 // A correct solution for each real-size task (files to write over the project), so the calibration's
 // free self-test can show each hidden check passes good work, not only that it fails untouched work.
