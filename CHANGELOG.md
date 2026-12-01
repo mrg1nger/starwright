@@ -2,6 +2,13 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.32.4 (2026-11-30)
+
+- **A calibration test that measures each coding agent on the same work.** `VIBEAPP_CALIBRATE=1 npm run eval -- calibrate` gives Claude, Codex, Cline and the local model the same 10 tasks, each run the way its hand-off runs: the 5 small ones, plus 5 in a 22-file bookshop project. Those are a discount code over three files, a bug two files away from the failing test, tests that must catch planted bugs, a refactor and a web page fix. Hidden checks score the results. Without the switch, it only checks itself for free: every hidden check fails untouched work and passes a correct solution.
+- **First results (2 runs a task):**
+  - Claude, Codex and Cline on Kimi passed 20/20, and Cline on deepseek-v4-pro passed 20/20 too, but 4–7× slower.
+  - The local model (Qwen3.6) passed 10/10 small tasks and 6/10 real-size ones, so it keeps simple coding hand-offs only.
+
 ## 0.32.3 (2026-11-30)
 
 - **The Claude Agent SDK is updated to 0.3.332** (Claude Code 2.1.332, was 0.3.283).

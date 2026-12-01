@@ -56,13 +56,13 @@ export interface CodexThread {
 }
 
 /** How long a hand-off may run before it is stopped (real tasks on a big project take a while). */
-const HANDOFF_TIMEOUT_MS = 15 * 60_000
+export const HANDOFF_TIMEOUT_MS = 15 * 60_000
 /** A routed hand-off to Cline or the local model with another agent behind it gets this long before it's passed on. */
 const FALLBACK_TIMEOUT_MS = 10 * 60_000
 const ROUTE_AGENT: Record<HelperRoute, HandoffAgent> = { codex: 'Codex', cline: 'Cline', local: 'Local model' }
 
 /** Ahead of every Cline hand-off: what VibeApp expects of it. */
-const CLINE_INSTRUCTIONS = `You are working for Claude inside Starwright, on the user's project in the current folder. Do the task below completely, then check it the way the task says (run the tests it names), and finish with a short report: what you changed, file by file, and how the checks went. Stay inside the project folder. Some things are refused by Starwright (deleting folders, pushing, anything outside the project): if a command comes back "BLOCKED by Starwright", don't try another way, just say in your report what was needed. You share a memory with Claude through the vibe_memory tools: recall searches it, where finds which file holds something, handoffs shows earlier hand-offs. Don't save facts unless the task asks you to.`
+export const CLINE_INSTRUCTIONS = `You are working for Claude inside Starwright, on the user's project in the current folder. Do the task below completely, then check it the way the task says (run the tests it names), and finish with a short report: what you changed, file by file, and how the checks went. Stay inside the project folder. Some things are refused by Starwright (deleting folders, pushing, anything outside the project): if a command comes back "BLOCKED by Starwright", don't try another way, just say in your report what was needed. You share a memory with Claude through the vibe_memory tools: recall searches it, where finds which file holds something, handoffs shows earlier hand-offs. Don't save facts unless the task asks you to.`
 
 /** Most memory context sent with a local-model hand-off (its room is limited). */
 const LOCAL_CONTEXT_CHARS = 6000
