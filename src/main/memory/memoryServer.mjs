@@ -124,7 +124,7 @@ server.registerTool(
   'remember',
   {
     description:
-      'Save a lasting fact about this project (or, with global: true, a preference that applies to all the user\'s projects). One standalone sentence. If a very similar fact already exists it is updated instead of duplicated.',
+      'Save a lasting fact about this project (or, with global: true, a preference that applies to all the user\'s projects, or a tool installed on this computer and the command that runs it). One standalone sentence. If a very similar fact already exists it is updated instead of duplicated.',
     inputSchema: {
       fact: z.string().describe('The fact, as one standalone sentence.'),
       category: z
@@ -134,7 +134,7 @@ server.registerTool(
         .boolean()
         .optional()
         .describe('True for facts needed on almost every request (shown up front in future sessions). Defaults to true for about/setup/preference.'),
-      global: z.boolean().optional().describe('True only for preferences that apply to ALL projects. Defaults to false.')
+      global: z.boolean().optional().describe('True only for preferences that apply to ALL projects, or a tool installed on this computer (where it is, how to run it). Defaults to false.')
     }
   },
   async ({ fact, category, key, global }) => {

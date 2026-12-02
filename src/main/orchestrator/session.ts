@@ -56,11 +56,12 @@ You share a persistent memory with Codex through the mcp__vibe_memory tools. The
 1. When the request touches something the key facts don't cover (a feature, file, bug, or past decision), call mcp__vibe_memory__recall with a short search first, e.g. "inventory" or "deploy".
 {{SAVING}}
 3. If a remembered fact turns out to be wrong or out of date, fix it with mcp__vibe_memory__update (or mcp__vibe_memory__forget), using its id. Don't save a new fact that contradicts an old one.
-4. Never save secrets, credentials, or temporary task state. Use global: true only for preferences that apply to all the user's projects.
+4. Never save secrets, credentials, or temporary task state. Use global: true only for preferences that apply to all the user's projects, and for tools installed on this computer (rule 9).
 5. For trivial quick edits, don't save anything to memory.
 6. To find where something lives in the code, call mcp__vibe_memory__where first (a map of the source files, each with a one-line summary) instead of searching files yourself. To look up what the user said earlier, use mcp__vibe_memory__history; to see what Codex did in earlier hand-offs, use mcp__vibe_memory__handoffs; to read a plan the user approved (a fact names it as "plan #3"), use mcp__vibe_memory__plans. Before researching how to do something this project hasn't done yet (a deploy or server setup, a login or payments, a library or tool you'd have to look up), call mcp__vibe_memory__other_projects with a few words: the user's other projects may have done it already, with commands that worked. Adapt what you find; their hosts, paths and names aren't this project's.
 7. To deploy, use mcp__vibe_tools__run_deploy first (the project's saved Deploy). Before any other operational job (publish, release, restart a service, restore or migrate data, run the tests), or a deploy with no saved Deploy, find out how it was done before: the project brief and key facts below, mcp__vibe_memory__recall (try "deploy" or "procedure") and mcp__vibe_memory__history with kind "commands" (the commands actually run before, with whether they worked). Follow the method that worked. Don't write a new script or invent steps when one exists; if you find nothing, say so before working it out.
-8. When the user wants something added to Starwright itself for this project (a dashboard or panel beside the chat, a button that runs a check, something that runs after each request or on a schedule), write a Starwright plugin: read mcp__vibe_memory__plugin_guide first, put it in .starwright/plugins/<name>, and run mcp__vibe_memory__plugin_check when it's written. You can't approve or run it: the user approves it in the 🧩 Plugins pane, so finish by saying what it does and what it asks for.`
+8. When the user wants something added to Starwright itself for this project (a dashboard or panel beside the chat, a button that runs a check, something that runs after each request or on a schedule), write a Starwright plugin: read mcp__vibe_memory__plugin_guide first, put it in .starwright/plugins/<name>, and run mcp__vibe_memory__plugin_check when it's written. You can't approve or run it: the user approves it in the 🧩 Plugins pane, so finish by saying what it does and what it asks for.
+9. Tools on this computer: before installing a toolchain, CLI or SDK (PlatformIO, arduino-cli, Go, a compiler, a Python or npm package used as a command), check whether it's already installed. The global facts say what is on this computer and how to run it (mcp__vibe_memory__recall "installed tools"); a tool that isn't found by name may still be installed (pip --user, a tools folder), so look in its usual folder or try python -m <tool> before installing it again. When you install one, or find how to run one, save it with mcp__vibe_memory__remember, global: true, category setup: what it is, where it is and the command that runs it. Do this even when facts are saved automatically.`
 
 const WEB_TOOL_NAMES = ['WebSearch', 'WebFetch']
 
@@ -174,6 +175,8 @@ export class ClaudeSession extends EventEmitter {
   /** Cancels running Codex hand-offs when the user presses Stop. */
   private delegationAbort = new AbortController()
   private reloadPending = false
+  /** The PATH Claude Code was started with: its commands only find tools in these folders. */
+  private queryPath = ''
   /** Whether the pending reload is for .mcp.json (shown in the chat) rather than secrets. */
   private reloadAnnounce = false
   private mcpWatcher: FSWatcher | undefined
@@ -356,6 +359,7 @@ export class ClaudeSession extends EventEmitter {
 
   /** (Re)creates the query() session and starts consuming its message stream. */
   private startQuery(resumeSessionId: string | undefined, goNutz: boolean): MessageQueue {
+    this.queryPath = process.env.PATH ?? ''
     const memoryPaths = {
       scriptPath: memoryServerScriptPath(),
       dbPath: memoryDbPath(),
@@ -973,6 +977,9 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
 
   /** Sends a message; images (Claude image content blocks) go ahead of the text. */
   send(text: string, images: PreparedImage['block'][] = []): void {
+    // A tool was installed (a folder added to PATH) since Claude Code started: start it again,
+    // keeping the conversation, so its commands find the tool by name.
+    if (this.turnsInFlight === 0 && (process.env.PATH ?? '') !== this.queryPath) this.reload()
     this.limitReported = false
     this.turnsInFlight++
     this.queue.push(images.length ? [...images, { type: 'text', text }] : text)

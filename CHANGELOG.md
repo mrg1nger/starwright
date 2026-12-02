@@ -2,6 +2,15 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.38.0 (2026-12-02)
+
+- **Tools installed while Starwright is running are found by name from the next request on.** Before, Starwright kept the PATH it started with, so a newly installed tool was "not recognized" until Starwright restarted, and the next project often installed it again. This happened on one computer with arduino-cli, Go and Python.
+  - Starwright now picks up folders newly added to PATH before each request, terminal and Deploy.
+  - It restarts Claude, keeping the conversation, when the PATH has changed.
+- **The agents check before installing a tool for the computer** (PlatformIO, arduino-cli, Go, a compiler, a CLI):
+  - They look in Global memory, the tool's usual folder and `python -m <tool>`. A tool installed with `pip --user` isn't found by name but is still there; PlatformIO was installed twice this way.
+  - When they install one, or find how to run one, they save it to Global memory with where it is and the command that runs it, so every project knows.
+
 ## 0.37.0 (2026-12-02)
 
 - **Claude, Codex and Cline can look at how your other projects did something similar,** so they don't research it again. The new **other_projects** memory tool searches the other projects on the same computer:

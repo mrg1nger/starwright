@@ -31,7 +31,7 @@ import type {
 } from '@shared/types'
 import { checkClaudeStatus } from '../cli/claude'
 import { checkCodexStatus } from '../cli/codex'
-import { findCli, isCliOnPath, refreshPathFromRegistry } from '../cli/execCli'
+import { findCli, isCliOnPath } from '../cli/execCli'
 import { startLoginSession, getLoginSession, disposeLoginSession } from '../pty/loginSession'
 import {
   startInstallSession,
@@ -221,6 +221,7 @@ import { isPlanFile } from '../orchestrator/planGuard'
 import { prepareImages, imagesNote } from '../attachments/images'
 import { listSecrets, setSecret, deleteSecret, maskProjectSecrets } from '../secrets/vault'
 import { trackSummary } from '../delegation/trackReport'
+import { refreshPath } from '../env/freshPath'
 import {
   publishStatus,
   publishToGitHub,
@@ -268,7 +269,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       getSender()?.send('vibe:install:data', session.id, data)
     })
     session.on('exit', async (exitCode: number) => {
-      await refreshPathFromRegistry()
+      refreshPath(true)
       getSender()?.send('vibe:install:exit', session.id, exitCode)
     })
     return session.id
@@ -809,12 +810,14 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     exit: (id: string, exitCode: number) => getSender()?.send('vibe:term:exit', id, exitCode)
   }
   ipc.handle('vibe:term:open', (_event, projectId: string, cols?: number, rows?: number) => {
+    refreshPath()
     const project = getProject(String(projectId))
     if (!project) throw new Error("That project isn't in Starwright.")
     if (!existsSync(project.path)) throw new Error(`The project folder isn't there: ${project.path}`)
     return openTerminal(project.id, project.path, terminalEvents, { cols, rows })
   })
   ipc.handle('vibe:term:restart', (_event, projectId: string, cols?: number, rows?: number) => {
+    refreshPath(true)
     const project = getProject(String(projectId))
     if (!project) throw new Error("That project isn't in Starwright.")
     closeProjectTerminal(project.id)
@@ -1859,6 +1862,8 @@ function trackStarting<R, A extends unknown[]>(
   send: (event: unknown, projectId: string, projectPath: string, text: string, ...rest: A) => Promise<R>
 ): (event: unknown, projectId: string, projectPath: string, text: string, ...rest: A) => Promise<R> {
   return async (event, projectId, projectPath, text, ...rest) => {
+    // Tools installed since the last request (or since Starwright started) are found by name.
+    refreshPath()
     startingRequests.set(projectId, String(text ?? ''))
     try {
       return await send(event, projectId, projectPath, text, ...rest)

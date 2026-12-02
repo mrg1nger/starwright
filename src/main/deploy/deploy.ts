@@ -7,6 +7,7 @@ import type { DeployEvent, DeployRecipe, DeployStep } from '@shared/types'
 import { detectSecrets } from '@shared/secretPatterns'
 import { killTree, trackChild } from '../cli/codexExec'
 import { secretEnv } from '../secrets/vault'
+import { refreshPath } from '../env/freshPath'
 
 // One-click Deploy: each project's own recipe (ordered shell commands, a
 // check that the site came back, and optional steps to undo it), written
@@ -184,6 +185,7 @@ export interface DeployResult {
 
 /** Runs the project's recipe, step by step, reporting each through deployEvents ('event'). */
 export async function runDeploy(projectId: string, projectPath: string): Promise<DeployResult> {
+  refreshPath()
   const recipe = getRecipe(projectId)
   if (!recipe) throw new Error('This project has no deploy recipe yet.')
   if (!recipe.confirmed) throw new Error('Check the deploy recipe and save it before running it.')
