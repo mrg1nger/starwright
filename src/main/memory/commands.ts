@@ -12,6 +12,12 @@ const TRIVIAL = /^(cd|ls|dir|pwd|cat|echo|type|head|tail|git\s+(status|diff|log|
 
 const MAX_COMMAND_CHARS = 600
 
+/** True for a command that only looks around (ls, cat, git status…), in every part of it. */
+export function isTrivialCommand(command: string): boolean {
+  const parts = command.trim().split(/&&|\|\||;|\n/).map((p) => p.trim()).filter(Boolean)
+  return !parts.length || parts.every((p) => TRIVIAL.test(p))
+}
+
 /** True for a command worth showing a note-taker: it does something, not just looks around. */
 export function isNotableCommand(command: string): boolean {
   const first = command.trim()

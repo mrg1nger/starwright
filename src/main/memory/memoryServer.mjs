@@ -23,6 +23,8 @@ import {
   getFact,
   searchMessages,
   recentMessages,
+  searchRuns,
+  recentRuns,
   recentHandoffs,
   getHandoff,
   recentPlans,
@@ -176,22 +178,50 @@ server.registerTool(
   'history',
   {
     description:
-      'Look back at this project\'s conversation: what the user asked for and what was answered. Pass a few words to search ("shop screen", "login"), or nothing for the most recent messages. Useful for the user\'s exact wording, earlier decisions, and details that fell out of your working context.',
+      'Look back at this project\'s past. kind "conversation" (the default): what the user asked for and what was answered. kind "commands": what was actually run, by you or a hand-off (Codex, Cline, the local model): shell and server commands, other programs\' tools, the saved Deploy, each with whether it worked, the start of its output and the request it was for. kind "all": both. Pass a few words to search ("shop screen", "restart nginx", "vm clone"), or nothing for the most recent. Useful for the user\'s exact wording, earlier decisions, and how something was done before (a deploy, a restart, a server fix) instead of working it out again.',
     inputSchema: {
       query: z.string().optional().describe('A few words about what you want to find.'),
-      limit: z.number().int().min(1).max(20).optional().describe('How many messages (default 8).')
+      kind: z.enum(['conversation', 'commands', 'all']).optional().describe('What to look in (default conversation).'),
+      limit: z.number().int().min(1).max(20).optional().describe('How many of each (default 8).')
     }
   },
-  async ({ query, limit }) => {
+  async ({ query, kind, limit }) => {
     const max = limit ?? 8
-    const found = query?.trim() ? searchMessages(db, projectId, query, max) : recentMessages(db, projectId, max)
-    if (!found.length) return text(query?.trim() ? `No past messages match "${query}".` : 'No conversation history yet.')
-    const lines = found.map((m) => {
-      const when = m.createdAt ? ` ${m.createdAt.slice(0, 10)}` : ''
-      const note = m.note ? ` {${oneLine(m.note, 120)}}` : ''
-      return `[${m.role}${when}]${note} ${oneLine(m.text, query?.trim() ? 700 : 500)}`
-    })
-    return text(`${query?.trim() ? `Messages matching "${query}"` : 'Most recent messages'} (oldest first):\n${lines.join('\n')}`)
+    const q = query?.trim()
+    const parts = []
+    if (kind !== 'commands') {
+      const found = q ? searchMessages(db, projectId, q, max) : recentMessages(db, projectId, max)
+      const lines = found.map((m) => {
+        const when = m.createdAt ? ` ${m.createdAt.slice(0, 10)}` : ''
+        const note = m.note ? ` {${oneLine(m.note, 120)}}` : ''
+        return `[${m.role}${when}]${note} ${oneLine(m.text, q ? 700 : 500)}`
+      })
+      parts.push(
+        lines.length
+          ? `${q ? `Messages matching "${q}"` : 'Most recent messages'} (oldest first):\n${lines.join('\n')}`
+          : q
+            ? `No past messages match "${q}".`
+            : 'No conversation history yet.'
+      )
+    }
+    if (kind === 'commands' || kind === 'all') {
+      const runs = q ? searchRuns(db, projectId, q, max) : recentRuns(db, projectId, max)
+      const lines = runs.map((r) => {
+        const when = r.createdAt ? ` ${r.createdAt.slice(0, 10)}` : ''
+        const result = r.ok === null ? '' : r.ok ? ' ok' : ' FAILED'
+        const output = r.output ? `\n    → ${oneLine(r.output, 300)}` : ''
+        const request = r.request ? `\n    (for: "${oneLine(r.request, 120)}")` : ''
+        return `[${r.kind} by ${r.agent}${when}${result}] ${oneLine(r.text, 500)}${output}${request}`
+      })
+      parts.push(
+        lines.length
+          ? `${q ? `Things run matching "${q}"` : 'Most recently run'} (oldest first):\n${lines.join('\n')}`
+          : q
+            ? `Nothing run matches "${q}".`
+            : 'Nothing has been run yet.'
+      )
+    }
+    return text(parts.join('\n\n'))
   }
 )
 

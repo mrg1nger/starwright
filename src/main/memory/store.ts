@@ -272,6 +272,32 @@ CREATE TABLE IF NOT EXISTS memory_misses (
   request TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS memory_misses_at ON memory_misses(at);
+
+-- What was run for each request (a command, a tool of another program, the saved Deploy): what it
+-- was, whether it worked and the start of its output, searchable by the history tool. Commands
+-- live in the chat log too, but agents can't search that. kind: command | server | tool | deploy;
+-- agent: claude | codex | cline | local | hand-off | deploy.
+CREATE TABLE IF NOT EXISTS run_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  text TEXT NOT NULL,
+  ok INTEGER,
+  output TEXT NOT NULL DEFAULT '',
+  request TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS run_log_project ON run_log(project_id, id);
+CREATE VIRTUAL TABLE IF NOT EXISTS run_log_fts USING fts5(
+  text, output, request, content='run_log', content_rowid='id', tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS run_log_ai AFTER INSERT ON run_log BEGIN
+  INSERT INTO run_log_fts(rowid, text, output, request) VALUES (new.id, new.text, new.output, new.request);
+END;
+CREATE TRIGGER IF NOT EXISTS run_log_ad AFTER DELETE ON run_log BEGIN
+  INSERT INTO run_log_fts(run_log_fts, rowid, text, output, request) VALUES ('delete', old.id, old.text, old.output, old.request);
+END;
 `
 
 const databases = new Map<string, DatabaseSync>()
@@ -1370,6 +1396,109 @@ export function countMessages(db: DatabaseSync, projectId: string): number {
   return (db.prepare('SELECT COUNT(*) AS n FROM messages WHERE project_id = ?').get(projectId) as { n: number }).n
 }
 
+// ---- what was run ------------------------------------------------------------------
+
+export type RunKind = 'command' | 'server' | 'tool' | 'deploy'
+
+export interface RunEntry {
+  kind: RunKind
+  /** Who ran it: claude, codex, cline, local, hand-off (a routed one), deploy. */
+  agent: string
+  /** The command, or the tool and its arguments, or the Deploy's name. */
+  text: string
+  /** Whether it worked; null when it isn't known. */
+  ok: boolean | null
+  /** The start of its output. */
+  output: string
+  /** The user's request it was run for. */
+  request: string
+  /** ISO time, or '' for one moved over from an older chat log. */
+  createdAt: string
+}
+
+export interface StoredRun extends RunEntry {
+  id: number
+}
+
+interface RunRow {
+  id: number
+  kind: string
+  agent: string
+  text: string
+  ok: number | null
+  output: string
+  request: string
+  created_at: string
+}
+
+const RUN_TEXT_CHARS = 1500
+const RUN_OUTPUT_CHARS = 800
+const RUN_REQUEST_CHARS = 300
+
+function toRun(row: RunRow): StoredRun {
+  return {
+    id: row.id,
+    kind: row.kind as RunKind,
+    agent: row.agent,
+    text: row.text,
+    ok: row.ok === null ? null : row.ok === 1,
+    output: row.output,
+    request: row.request,
+    createdAt: row.created_at
+  }
+}
+
+export function addRun(db: DatabaseSync, projectId: string, run: Omit<RunEntry, 'createdAt'> & { createdAt?: string }): void {
+  const text = run.text.trim()
+  if (!text) return
+  db.prepare(
+    'INSERT INTO run_log (project_id, kind, agent, text, ok, output, request, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    projectId,
+    run.kind,
+    run.agent,
+    text.slice(0, RUN_TEXT_CHARS),
+    run.ok === null ? null : run.ok ? 1 : 0,
+    run.output.trim().slice(0, RUN_OUTPUT_CHARS),
+    run.request.trim().slice(0, RUN_REQUEST_CHARS),
+    run.createdAt ?? now()
+  )
+}
+
+/** What was run that matches these words (newest last). */
+export function searchRuns(db: DatabaseSync, projectId: string, text: string, limit = 8): StoredRun[] {
+  const match = ftsQuery(text)
+  if (!match) return []
+  const rows = db
+    .prepare(
+      `SELECT run_log.* FROM run_log_fts JOIN run_log ON run_log.id = run_log_fts.rowid
+       WHERE run_log_fts MATCH ? AND run_log.project_id = ?
+       ORDER BY bm25(run_log_fts, 4.0, 1.0, 1.0) LIMIT ?`
+    )
+    // The command itself counts most; its output and the request help find it.
+    .all(match, projectId, limit * 4) as unknown as RunRow[]
+  // The same command run again (a retry, a loop of checks) is shown once: its latest run.
+  const latest = new Map<string, RunRow>()
+  for (const row of rows) {
+    const same = latest.get(row.text)
+    if (!same || row.id > same.id) latest.set(row.text, row)
+  }
+  const best = rows.filter((row) => latest.get(row.text) === row).slice(0, limit)
+  return best.map(toRun).sort((a, b) => a.id - b.id)
+}
+
+/** The latest things run (newest last). */
+export function recentRuns(db: DatabaseSync, projectId: string, limit = 8): StoredRun[] {
+  const rows = db
+    .prepare('SELECT * FROM run_log WHERE project_id = ? ORDER BY id DESC LIMIT ?')
+    .all(projectId, limit) as unknown as RunRow[]
+  return rows.map(toRun).reverse()
+}
+
+export function countRuns(db: DatabaseSync, projectId: string): number {
+  return (db.prepare('SELECT COUNT(*) AS n FROM run_log WHERE project_id = ?').get(projectId) as { n: number }).n
+}
+
 // ---- hand-offs ---------------------------------------------------------------
 
 export interface Handoff {
@@ -2217,8 +2346,10 @@ export function eraseProjectFromMemory(
     count('DELETE FROM todos WHERE project_id = ?')
     count('DELETE FROM notes WHERE project_id = ?')
     count('DELETE FROM fact_links WHERE project_id = ?')
-    db.prepare('DELETE FROM meta WHERE key IN (?, ?, ?, ?)').run(
+    count('DELETE FROM run_log WHERE project_id = ?')
+    db.prepare('DELETE FROM meta WHERE key IN (?, ?, ?, ?, ?)').run(
       `history_imported:${projectId}`,
+      `runs_imported:${projectId}`,
       `tidy:${projectId}`,
       `catchup:${projectId}`,
       `linked_named_files:${projectId}`

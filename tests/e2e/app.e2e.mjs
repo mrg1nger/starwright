@@ -1217,6 +1217,20 @@ try {
 
   // -- asking --
 
+  await step("Claude finds a command run in an earlier request through the history tool, with whether it worked", async () => {
+    const marker = `e2e-run-${Date.now()}`
+    await send(`Run this command and nothing else, then reply with the single word RAN: node -e "console.log('${marker}')"`)
+    await idle(300_000)
+    // Claude still has it in its context; the check below makes sure the answer came through the tool.
+    await send(
+      `Without running anything, use the mcp__vibe_memory__history tool with kind "commands" to find the earlier command whose output contained "${marker}". Reply with that command exactly, then "worked" or "failed".`
+    )
+    await idle(300_000)
+    const reply = await lastReply()
+    if (!reply.includes(marker) || !/worked/i.test(reply)) throw new Error(`the reply didn't name the command and its result: ${reply.slice(0, 300)}`)
+    if (!/Searched what was run|Looked back at what was run/.test(await chatText())) throw new Error('the history tool was not used for commands')
+  })
+
   await step('Ask mode answers without changing anything', async () => {
     await click('Ask', '.chat-mode-switch button')
     await send('What does the sword cost in shop.js?')

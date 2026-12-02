@@ -53,8 +53,10 @@ function friendlyToolLabel(name: string, input: unknown): string {
       return q ? `Looked up where: ${q}` : 'Looked up the code map'
     }
     case 'mcp__vibe_memory__history': {
-      const q = (input as { query?: string })?.query?.trim()
-      return q ? `Searched the conversation: ${q}` : 'Looked back at the conversation'
+      const { query, kind } = (input as { query?: string; kind?: string }) ?? {}
+      const q = query?.trim()
+      const what = kind === 'commands' ? 'what was run' : kind === 'all' ? 'the conversation and what was run' : 'the conversation'
+      return q ? `Searched ${what}: ${q}` : `Looked back at ${what}`
     }
     case 'mcp__vibe_memory__handoffs':
       return 'Checked earlier hand-offs'

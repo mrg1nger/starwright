@@ -71,7 +71,14 @@ import {
 } from '../github/github'
 import { eraseProjectData } from '../projects/erase'
 import { listProjectFiles, readProjectFile, safeProjectPath } from '../files/projectFiles'
-import { appendUserMessage, appendEvent, loadRecentTranscript, loadTranscript } from '../projects/transcript'
+import { appendUserMessage as appendUserMessageToLog, appendEvent, loadRecentTranscript, loadTranscript } from '../projects/transcript'
+import { ensureRunsImported, noteRunRequest, recordRunEvent } from '../memory/runHistory'
+
+/** Saves the user's message in the chat log; what's run from now on is filed under it for the history tool. */
+function appendUserMessage(projectId: string, text: string, extras?: Parameters<typeof appendUserMessageToLog>[2]): void {
+  appendUserMessageToLog(projectId, text, extras)
+  noteRunRequest(projectId, text)
+}
 import {
   ensureRepo,
   hasUncommittedChanges,
@@ -839,9 +846,11 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
 
   ipc.handle('vibe:chat:loadTranscript', (_event, projectId: string) => loadTranscript(projectId))
   // The recent part only: what the chat shows when it opens (0 = everything).
-  ipc.handle('vibe:chat:loadRecent', (_event, projectId: string, requests: number) =>
-    loadRecentTranscript(projectId, Number(requests) || 0)
-  )
+  ipc.handle('vibe:chat:loadRecent', (_event, projectId: string, requests: number) => {
+    // The first open since commands became searchable: move the project's older ones over, once the chat shows.
+    setTimeout(() => ensureRunsImported(String(projectId)), 2000)
+    return loadRecentTranscript(projectId, Number(requests) || 0)
+  })
 
   ipc.on(
     'vibe:chat:confirmationResponse',
@@ -1053,6 +1062,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     if (channel !== 'vibe:chat:event') return
     watchChatEvent(args[0] as string, args[1] as VibeEvent)
     observeRequestLog(args[0] as string, args[1] as VibeEvent)
+    recordRunEvent(args[0] as string, args[1] as VibeEvent)
     if ((args[1] as VibeEvent).type === 'turn_complete') autoBackup(args[0] as string)
   })
   const projectBusy = (projectId: string): boolean =>

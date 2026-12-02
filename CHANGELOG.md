@@ -2,6 +2,19 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.36.0 (2026-12-02)
+
+- **Agents can look up what was actually run before.** Every command run for a request is now kept in searchable history:
+  - commands Claude runs, and those a hand-off runs (Codex, Cline or the local model);
+  - other programs' tools (such as a Hyper-V server's);
+  - the saved Deploy.
+
+  Each one is kept with whether it worked, the start of its output, and the request it was for. Commands that only look around (`ls`, `cat`, `git status`) are left out.
+- The **history** tool has a new `kind` option: `conversation` (as before), `commands` or `all`. So "how did we restart the VM last time?" finds the command that worked instead of working it out again. Claude is told to check it before deploys, restarts and other jobs that were done before.
+- Building an approved plan is filed under the request that led to the plan, not "✅ Approved the plan".
+- **Each project's older chat log is moved over once,** shortly after the project's chat is first opened. On the biggest project on Lazarus (about 2,500 commands) that takes under a second.
+- Secret values stay hidden: the project's secrets are masked as in the chat, and keys that look like secrets are hidden too. Deleting a project deletes its commands as well.
+
 ## 0.35.0 (2026-12-01)
 
 - **Global memory has its own tab at the top**, next to Chat. It shows what Claude, Codex and Cline remember for every project: your preferences, and lessons that aren't about one project. You can add, edit, tidy up and health-check them there without opening a project.
