@@ -1025,6 +1025,18 @@ try {
     if (!/DONE/.test(await lastReply())) throw new Error(`the reply did not arrive on screen: ${(await lastReply()).slice(0, 200)}`)
   })
 
+  await step('a request left at once for the Memory screen (while it is still being got ready) shows with its message, running, on the way back', async () => {
+    const ask = 'Run this command and nothing else, then reply with the single word FINISHED: node -e "setTimeout(() => console.log(42), 20000)"'
+    // Straight away: the Undo copy and Haiku's label take a moment before Claude has the request.
+    await send(ask)
+    await click('🧠 Memory')
+    await click('Back', 'button')
+    await waitFor(`!!document.querySelector('.chat-stop') && !!document.querySelector('.chat-item-thinking')`, 'the running request on screen again', 15_000)
+    if (!(await chatText()).includes('reply with the single word FINISHED')) throw new Error('the message being worked on is missing from the chat')
+    await idle(300_000)
+    if (!/FINISHED/.test(await lastReply())) throw new Error(`the reply did not arrive on screen: ${(await lastReply()).slice(0, 200)}`)
+  })
+
   await step("Cline's command outside the project gets Claude's Allow/Deny prompt, and runs once allowed", async () => {
     const outsideFile = join(tmpdir(), `starwright-e2e-outside-${Date.now()}.txt`)
     const shown = outsideFile.replace(/\\/g, '/')
@@ -2018,18 +2030,38 @@ try {
     rmSync(hub, { recursive: true, force: true })
   })
 
-  await step("the project's Memory screen shows the brief, has All projects, and goes back to the chat", async () => {
-    if (await evaluate(`[...document.querySelectorAll('.app-nav-tabs button')].some((b) => b.textContent.trim() === 'Memory')`)) {
-      throw new Error('Memory is still in the top bar')
+  await step("the project's Memory screen shows only the project's memory and goes back to the chat; Global memory is its own top tab", async () => {
+    // A fact for every project, and one for this project only: each shows on its own screen.
+    const projectId = await evaluate(`window.vibe.project.list().then((l) => l.find((p) => p.name === 'e2e-game')?.id)`)
+    const globalFact = `e2e global fact ${Date.now()}`
+    const projectFact = `e2e project fact ${Date.now()}`
+    await evaluate(`window.vibe.memory.add(${JSON.stringify(projectId)}, 'global', ${JSON.stringify(globalFact)}, 'preference')`)
+    await evaluate(`window.vibe.memory.add(${JSON.stringify(projectId)}, 'project', ${JSON.stringify(projectFact)}, 'other')`)
+    try {
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+      await click('🧠 Memory', '.chat-header-actions button')
+      await waitFor(`/Project brief/.test(document.body.innerText) && document.body.innerText.includes(${JSON.stringify(projectFact)})`, "the brief and the project's fact", 15_000)
+      if ((await evaluate(`document.body.innerText`)).includes(globalFact)) throw new Error("the global fact shows on the project's Memory screen")
+      await click('← Back', '.chat-header button')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat again')
+
+      await click('Global memory', '.app-nav-tabs button')
+      await waitFor(`document.body.innerText.includes(${JSON.stringify(globalFact)})`, 'the global fact on the Global memory tab', 10_000)
+      const text = await evaluate(`document.body.innerText`)
+      if (text.includes(projectFact)) throw new Error('the project fact shows on the Global memory tab')
+      if (/Project brief/.test(text)) throw new Error('the Global memory tab shows a project brief')
+      await click('Check now', '.memory-health button')
+      await waitFor(`!/Checking…/.test(document.querySelector('.memory-health')?.innerText ?? '')`, 'the global health check', 60_000)
+    } finally {
+      const ids = await evaluate(
+        `Promise.all([window.vibe.memory.list(${JSON.stringify(projectId)}, 'global', false), window.vibe.memory.list(${JSON.stringify(projectId)}, 'project', false)]).then((a) => a.flat().filter((f) => f.text.startsWith('e2e global fact') || f.text.startsWith('e2e project fact')).map((f) => f.id))`
+      )
+      for (const id of ids ?? []) await evaluate(`window.vibe.memory.delete(${JSON.stringify(id)})`)
     }
     await click('Projects', '.app-nav-tabs button')
     await click('e2e-game', 'button.project-row')
-    await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
-    await click('🧠 Memory', '.chat-header-actions button')
-    await waitFor(`/Project brief/.test(document.body.innerText)`, 'the brief section', 15_000)
-    await click('All projects', '.memory-scope-tabs button')
-    await waitFor(`!/Project brief/.test(document.body.innerText)`, 'the all-projects memory', 10_000)
-    await click('← Back', '.chat-header button')
     await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat again')
   })
 

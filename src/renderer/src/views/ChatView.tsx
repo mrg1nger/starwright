@@ -895,6 +895,18 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           if (!cancelled) setBusy(running)
         })
         .catch(() => undefined)
+      // Opened again while the request was still being got ready for Claude (its Undo copy, how it's
+      // routed, a compact): its message isn't in the saved chat yet, so it's shown from here.
+      window.vibe.chat
+        .starting(project.id)
+        .then((text) => {
+          if (cancelled || !text) return
+          setItems((prev) => {
+            const last = prev.findLast((item) => item.kind === 'user_text')
+            return last?.kind === 'user_text' && last.text === text ? prev : [...prev, { kind: 'user_text', text }]
+          })
+        })
+        .catch(() => undefined)
     })
     return () => {
       cancelled = true
@@ -1318,7 +1330,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           >
             ⏰ Schedules
           </button>
-          <button onClick={onOpenMemory} title="What Claude and Codex remember about this project, and about all projects">
+          <button onClick={onOpenMemory} title="What Claude, Codex and Cline remember about this project (what applies to every project is on the Global memory tab)">
             🧠 Memory
           </button>
           <button onClick={onOpenHistory}>History</button>

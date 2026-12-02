@@ -19,7 +19,8 @@ const PROPOSED_LABELS: Partial<Record<MemoryHealthIssue['kind'], string>> = {
 }
 
 interface Props {
-  project: ProjectRecord
+  /** None on the Global memory tab: only the suggestions spanning projects. */
+  project?: ProjectRecord
   /** "project": this project's suggestions and those spanning projects that include it; "global": every one spanning projects. */
   scope: 'project' | 'global'
   /** After a fix: the facts (and the brief) have changed. */
@@ -34,6 +35,7 @@ function checkedLine(at: string | null): string {
 }
 
 export default function MemoryHealthCard({ project, scope, onChanged, onError }: Props) {
+  const projectId = project?.id ?? ''
   const [health, setHealth] = useState<Both | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState('')
@@ -42,21 +44,21 @@ export default function MemoryHealthCard({ project, scope, onChanged, onError }:
   const fail = useCallback((err: unknown) => onError?.((err as Error).message), [onError])
 
   useEffect(() => {
-    window.vibe.memory.health(project.id).then(setHealth).catch(() => undefined)
-  }, [project.id])
+    window.vibe.memory.health(projectId).then(setHealth).catch(() => undefined)
+  }, [projectId])
 
   const issues: MemoryHealthIssue[] = !health
     ? []
     : scope === 'global'
       ? health.global.issues
-      : [...health.project.issues, ...health.global.issues.filter((i) => (i.facts ?? []).some((f) => f.project === project.name))]
+      : [...health.project.issues, ...health.global.issues.filter((i) => (i.facts ?? []).some((f) => f.project === project?.name))]
   const checkedAt = scope === 'global' ? health?.global.checkedAt ?? null : health?.project.checkedAt ?? null
 
   const checkNow = async (): Promise<void> => {
     setBusy('check')
     setNote('')
     try {
-      const h = await window.vibe.memory.healthCheck(project.id)
+      const h = await window.vibe.memory.healthCheck(projectId)
       setHealth(h)
       const n = scope === 'global' ? h.global.issues.length : h.project.issues.length
       setNote(n ? '' : 'Nothing to fix.')
@@ -70,13 +72,13 @@ export default function MemoryHealthCard({ project, scope, onChanged, onError }:
   const apply = async (issue: MemoryHealthIssue, action: MemoryHealthAction): Promise<void> => {
     setBusy(issue.id)
     try {
-      const r = await window.vibe.memory.healthApply(project.id, issue.scope, issue.id, action)
+      const r = await window.vibe.memory.healthApply(projectId, issue.scope, issue.id, action)
       setHealth(r.health)
       setNote(r.message)
       onChanged()
     } catch (err) {
       fail(err)
-      window.vibe.memory.health(project.id).then(setHealth).catch(() => undefined)
+      window.vibe.memory.health(projectId).then(setHealth).catch(() => undefined)
     } finally {
       setBusy(null)
     }
@@ -85,7 +87,7 @@ export default function MemoryHealthCard({ project, scope, onChanged, onError }:
   const dismiss = async (issue: MemoryHealthIssue): Promise<void> => {
     setBusy(issue.id)
     try {
-      setHealth(await window.vibe.memory.healthDismiss(project.id, issue.scope, issue.id))
+      setHealth(await window.vibe.memory.healthDismiss(projectId, issue.scope, issue.id))
       setNote('Dismissed: it won\'t be suggested again.')
     } catch (err) {
       fail(err)

@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.35.0 (2026-12-01)
+
+- **Global memory has its own tab at the top**, next to Chat. It shows what Claude, Codex and Cline remember for every project: your preferences, and lessons that aren't about one project. You can add, edit, tidy up and health-check them there without opening a project.
+- **A project's 🧠 Memory now shows only that project's memory.** The "This project / All projects" switch is gone. A link in it opens Global memory.
+- **Fixed: a request could look finished after a visit to Memory.** Before Claude gets a request, Starwright takes a few seconds to get it ready: it saves the Undo copy, sorts the request, and sometimes compacts a long conversation first. If you opened Memory (or Settings, or another project) in those seconds and came back, the chat showed neither your message nor that Claude was working. Now it shows both. Schedules and GitHub backups also wait for a request in that stage, as they already did for a running one.
+
 ## 0.34.0 (2026-11-30)
 
 - **The Cline model menus in Settings show each model's price** next to its test results, for example "$0.25 in / $8.80 out per M" (dollars per million tokens). The prices are Cline's pay-as-you-go rates, from the same public model list Cline itself reads; no key or account is sent.

@@ -19,7 +19,7 @@ import { useCompactWhenCrowded } from './lib/useCompactWhenCrowded'
 import { usePhone } from './lib/usePhone'
 import { applyTheme } from './lib/theme'
 
-type Screen = 'accounts' | 'projects' | 'chat' | 'history' | 'memory' | 'extensions' | 'talk' | 'settings'
+type Screen = 'accounts' | 'projects' | 'chat' | 'history' | 'memory' | 'globalMemory' | 'extensions' | 'talk' | 'settings'
 
 // Logins and installs re-check right away (AccountsView), so this only catches
 // changes made outside the app.
@@ -131,6 +131,13 @@ function App() {
           <button className={screen === 'talk' ? 'active' : ''} onClick={() => setScreen('talk')}>
             Chat
           </button>
+          <button
+            className={screen === 'globalMemory' ? 'active' : ''}
+            onClick={() => setScreen('globalMemory')}
+            title="What's remembered for every project (each project's own memory is under 🧠 Memory in its chat)"
+          >
+            Global memory
+          </button>
           <button className={screen === 'extensions' ? 'active' : ''} onClick={() => setScreen('extensions')}>
             Extensions
           </button>
@@ -205,8 +212,15 @@ function App() {
           />
         )}
         {screen === 'memory' && activeProject && (
-          <MemoryView project={activeProject} onBack={() => setScreen('chat')} onError={showError} />
+          <MemoryView
+            scope="project"
+            project={activeProject}
+            onBack={() => setScreen('chat')}
+            onOpenGlobal={() => setScreen('globalMemory')}
+            onError={showError}
+          />
         )}
+        {screen === 'globalMemory' && <MemoryView scope="global" onError={showError} />}
         {screen === 'talk' && <TalkView onError={showError} />}
         {screen === 'extensions' && <ExtensionsView onError={showError} />}
         {screen === 'settings' && settings && (

@@ -392,7 +392,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
 
   ipc.handle(
     'vibe:chat:send',
-    async (
+    trackStarting(async (
       _event,
       projectId: string,
       projectPath: string,
@@ -676,7 +676,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         prepared.map((p) => p.block)
       )
       return { snapshot, thumbnails }
-    }
+    })
   )
 
   ipc.handle(
@@ -1056,9 +1056,15 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     if ((args[1] as VibeEvent).type === 'turn_complete') autoBackup(args[0] as string)
   })
   const projectBusy = (projectId: string): boolean =>
-    !!getSession(projectId)?.isBusy() || asks.has(projectId) || takeovers.has(projectId) || isDeploying(projectId)
-  // A chat opened again (after Settings, another project, a phone) shows a request still running as running.
-  ipc.handle('vibe:chat:busy', (_event, projectId: string) => !!getSession(projectId)?.isBusy() || asks.has(projectId) || takeovers.has(projectId))
+    !!getSession(projectId)?.isBusy() || asks.has(projectId) || takeovers.has(projectId) || startingRequests.has(projectId) || isDeploying(projectId)
+  // A chat opened again (after Settings, Memory, another project, a phone) shows a request still running as running,
+  // including one still being got ready for Claude.
+  ipc.handle(
+    'vibe:chat:busy',
+    (_event, projectId: string) => !!getSession(projectId)?.isBusy() || asks.has(projectId) || takeovers.has(projectId) || startingRequests.has(projectId)
+  )
+  // The message of a request still being got ready: not in the saved chat yet, so the chat adds it.
+  ipc.handle('vibe:chat:starting', (_event, projectId: string) => startingRequests.get(projectId) ?? null)
   scheduleEvents.on('changed', (projectId: string) => getSender()?.send('vibe:schedules:changed', projectId))
   scheduleEvents.on('ready', (projectId: string, s: Schedule) =>
     scheduleChat(projectId, { type: 'schedule_ready', scheduleId: s.id, name: s.name, summary: summarizeSchedule(s) })
@@ -1831,6 +1837,26 @@ const askTurns = new Map<string, number>()
 const MAX_ASK_TURNS = 6
 /** Running takeovers; aborting one stops Codex. */
 const takeovers = new Map<string, AbortController>()
+/**
+ * Requests being got ready (Undo copy, Haiku's label, maybe a compact) before Claude has them, by
+ * project: the request's text. Seconds, or a minute with a compact, when the chat isn't otherwise
+ * busy and the message isn't in the saved chat yet; a chat opened again then shows it running.
+ */
+const startingRequests = new Map<string, string>()
+
+/** Marks a project's request as starting until the send handler is done getting it ready. */
+function trackStarting<R, A extends unknown[]>(
+  send: (event: unknown, projectId: string, projectPath: string, text: string, ...rest: A) => Promise<R>
+): (event: unknown, projectId: string, projectPath: string, text: string, ...rest: A) => Promise<R> {
+  return async (event, projectId, projectPath, text, ...rest) => {
+    startingRequests.set(projectId, String(text ?? ''))
+    try {
+      return await send(event, projectId, projectPath, text, ...rest)
+    } finally {
+      if (startingRequests.get(projectId) === String(text ?? '')) startingRequests.delete(projectId)
+    }
+  }
+}
 
 /** Answers a question about the project without changing anything (Ask mode, or a plain question sent from Build). */
 function runAsk(

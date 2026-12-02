@@ -13,8 +13,15 @@ import Markdown from '../components/Markdown'
 import MemoryHealthCard from '../components/MemoryHealthCard'
 
 interface MemoryViewProps {
-  project: ProjectRecord
-  onBack: () => void
+  /**
+   * "project": a project's own memory (from its chat). "global": the memory for all projects, on
+   * its own top tab, with no project.
+   */
+  scope: MemoryScope
+  project?: ProjectRecord
+  onBack?: () => void
+  /** A project's memory: opens the Global memory tab. */
+  onOpenGlobal?: () => void
   onError?: (message: string) => void
 }
 
@@ -63,8 +70,7 @@ function searchLine(status: MemorySearchStatus | null): string {
     : `Memory is searched by meaning, on this computer (${status.factsDone} facts and ${status.filesDone} file summaries read).`
 }
 
-function MemoryView({ project, onBack, onError }: MemoryViewProps) {
-  const [scope, setScope] = useState<MemoryScope>('project')
+function MemoryView({ scope, project, onBack, onOpenGlobal, onError }: MemoryViewProps) {
   const [facts, setFacts] = useState<MemoryFact[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -82,8 +88,9 @@ function MemoryView({ project, onBack, onError }: MemoryViewProps) {
   const [plans, setPlans] = useState<ApprovedPlan[]>([])
   const [openPlan, setOpenPlan] = useState<ApprovedPlan | null>(null)
 
-  const effectiveScope = scope
-  const projectId = project.id
+  // The global tab has no project; the memory calls ignore the project for the global scope.
+  const effectiveScope: MemoryScope = project ? scope : 'global'
+  const projectId = project?.id ?? ''
   const fail = useCallback((err: unknown) => onError?.((err as Error).message), [onError])
 
   const refresh = useCallback(() => {
@@ -100,9 +107,10 @@ function MemoryView({ project, onBack, onError }: MemoryViewProps) {
   }, [refresh])
 
   useEffect(() => {
+    if (!project || effectiveScope !== 'project') return
     window.vibe.brief.get(project.id).then(setBrief).catch(() => undefined)
     window.vibe.memory.plans(project.id).then(setPlans).catch(() => undefined)
-  }, [project])
+  }, [project, effectiveScope])
 
   // Asked again every few seconds while facts are still being read (just after starting, or an update).
   useEffect(() => {
@@ -136,6 +144,7 @@ function MemoryView({ project, onBack, onError }: MemoryViewProps) {
   )
 
   const refreshBrief = useCallback(async () => {
+    if (!project) return
     setBriefBusy(true)
     try {
       setBrief(await window.vibe.brief.refresh(project.id, project.path))
@@ -302,20 +311,30 @@ function MemoryView({ project, onBack, onError }: MemoryViewProps) {
   return (
     <div className="memory-view">
       <div className="chat-header">
-        <button onClick={onBack}>&larr; Back</button>
-        <span className="chat-project-name">{project.name} — Memory</span>
+        {onBack && <button onClick={onBack}>&larr; Back</button>}
+        <span className="chat-project-name">{effectiveScope === 'global' || !project ? 'Global memory' : `${project.name} — Memory`}</span>
       </div>
 
-      <div className="memory-scope-tabs">
-        <button className={scope === 'project' ? 'active' : ''} onClick={() => setScope('project')}>
-          This project
-        </button>
-        <button className={scope === 'global' ? 'active' : ''} onClick={() => setScope('global')}>
-          All projects
-        </button>
-      </div>
+      {effectiveScope === 'global' ? (
+        <p className="memory-hint">
+          What Claude, Codex and Cline remember for every project: your preferences and lessons that aren't about one
+          project. Each project's own memory is under 🧠 Memory in its chat.
+        </p>
+      ) : (
+        <p className="memory-hint">
+          What's remembered about this project only.{' '}
+          {onOpenGlobal ? (
+            <button className="memory-link" onClick={onOpenGlobal}>
+              Global memory
+            </button>
+          ) : (
+            'Global memory'
+          )}{' '}
+          holds what applies to every project.
+        </p>
+      )}
 
-      {effectiveScope === 'project' && (
+      {effectiveScope === 'project' && project && (
         <details className="memory-brief" open={!!brief}>
           <summary>
             Project brief{brief ? ` (updated ${new Date(brief.updatedAt).toLocaleString()})` : ' (not written yet)'}
@@ -337,7 +356,7 @@ function MemoryView({ project, onBack, onError }: MemoryViewProps) {
         scope={effectiveScope}
         onChanged={() => {
           refresh()
-          window.vibe.brief.get(project.id).then(setBrief).catch(() => undefined)
+          if (project && effectiveScope === 'project') window.vibe.brief.get(project.id).then(setBrief).catch(() => undefined)
         }}
         onError={onError}
       />

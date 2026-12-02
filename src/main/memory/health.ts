@@ -305,28 +305,37 @@ function store(scope: string, issues: MemoryHealthIssue[]): MemoryHealth {
   return health
 }
 
-/** Checks one project's memory, and the memory for all projects. Returns both. */
+/** Nothing checked: what a check of no project (the Global memory tab's) returns for the project. */
+const NO_PROJECT: MemoryHealth = { checkedAt: null, issues: [] }
+
+/**
+ * Checks one project's memory, and the memory for all projects. Returns both. With no project
+ * (the Global memory tab), only the memory for all projects.
+ */
 export async function checkMemoryHealth(projectId: string): Promise<{ project: MemoryHealth; global: MemoryHealth }> {
-  if (running.has(projectId)) return { project: storedHealth(projectId), global: storedHealth(GLOBAL_SCOPE) }
-  running.add(projectId)
+  const key = projectId || GLOBAL_SCOPE
+  if (running.has(key)) return memoryHealth(projectId)
+  running.add(key)
   try {
     const db = memoryDb()
     const names = new Map(listProjects().map((p) => [p.id, p.name]))
     const all = await allFactVectors(db, null).catch(() => null)
     const vectors = all?.vectors ?? []
     const skip = dismissed()
-    const project = [...(briefIssue(projectId) ? [briefIssue(projectId)!] : []), ...duplicateIssues(projectId, vectors), ...procedureIssues(projectId)]
+    const project = projectId
+      ? [...(briefIssue(projectId) ? [briefIssue(projectId)!] : []), ...duplicateIssues(projectId, vectors), ...procedureIssues(projectId)]
+      : []
     const global = globalIssues(vectors, names)
     await draftWordings([...project, ...global].filter((i) => !skip.has(i.id)))
-    return { project: store(projectId, project), global: store(GLOBAL_SCOPE, global) }
+    return { project: projectId ? store(projectId, project) : NO_PROJECT, global: store(GLOBAL_SCOPE, global) }
   } finally {
-    running.delete(projectId)
+    running.delete(key)
   }
 }
 
 /** The stored check for a project, and the suggestions for all projects (those involving this one first). */
 export function memoryHealth(projectId: string): { project: MemoryHealth; global: MemoryHealth } {
-  return { project: storedHealth(projectId), global: storedHealth(GLOBAL_SCOPE) }
+  return { project: projectId ? storedHealth(projectId) : NO_PROJECT, global: storedHealth(GLOBAL_SCOPE) }
 }
 
 /** Checks in the background when the last check is a day old. Never throws. */

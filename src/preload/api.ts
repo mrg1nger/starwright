@@ -265,6 +265,8 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       contextSize: (projectId: string): Promise<number> => ipcRenderer.invoke('vibe:chat:contextSize', projectId),
       /** Whether a request is still running for the project (Claude's, an Ask, or a takeover). */
       busy: (projectId: string): Promise<boolean> => ipcRenderer.invoke('vibe:chat:busy', projectId),
+      /** The message of a request still being got ready for Claude (not in the saved chat yet), or null. */
+      starting: (projectId: string): Promise<string | null> => ipcRenderer.invoke('vibe:chat:starting', projectId),
       ask: (projectId: string, projectPath: string, text: string): Promise<void> =>
         ipcRenderer.invoke('vibe:chat:ask', projectId, projectPath, text),
       takeover: (projectId: string, projectPath: string): Promise<void> =>
