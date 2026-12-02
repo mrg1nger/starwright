@@ -2,6 +2,23 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.37.0 (2026-12-02)
+
+- **Claude, Codex and Cline can look at how your other projects did something similar,** so they don't research it again. The new **other_projects** memory tool searches the other projects on the same computer:
+  - their remembered facts (setup, procedures, decisions, pitfalls);
+  - the plans you approved there;
+  - the commands that worked there;
+  - what you asked for there.
+
+  Without a search, it lists the other projects and what each one is.
+- Each result names its project. The agents are told to adapt what they find, not copy another project's servers, paths or names.
+- They're told to check it before working out something new, such as a deploy, a server setup, logins or payments.
+- **What's left out:**
+  - a project's own preferences (your general ones are already global);
+  - commands that failed;
+  - projects taken off the Projects list.
+- Each computer has its own memory, so projects on another computer aren't included.
+
 ## 0.36.0 (2026-12-02)
 
 - **Agents can look up what was actually run before.** Every command run for a request is now kept in searchable history:

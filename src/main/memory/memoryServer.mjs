@@ -29,6 +29,12 @@ import {
   getHandoff,
   recentPlans,
   getPlan,
+  searchFactsIn,
+  searchRunsIn,
+  searchRequestsIn,
+  searchPlansIn,
+  getPlanAnywhere,
+  projectSummary,
   searchCode,
   factsByIds,
   codeFilesByPath,
@@ -275,6 +281,77 @@ server.registerTool(
     const items = recentPlans(db, projectId, limit ?? 5)
     if (!items.length) return text('No approved plans yet in this project.')
     return text(items.map((p) => `#${p.id} approved ${p.approvedAt.slice(0, 10)}: ${p.title}`).join('\n'))
+  }
+)
+
+/** The user's other projects on this computer (id → name), from the app's project list next to the database. */
+function otherProjects() {
+  try {
+    const list = JSON.parse(readFileSync(join(dirname(dbPath), 'projects.json'), 'utf-8')).projects ?? []
+    return new Map(list.filter((p) => p?.id && p.id !== projectId).map((p) => [String(p.id), String(p.name || p.id)]))
+  } catch {
+    return new Map()
+  }
+}
+
+server.registerTool(
+  'other_projects',
+  {
+    description:
+      "Look in the user's OTHER projects on this computer for how something similar was done before, so you don't research or work it out again: their remembered facts (setup, procedures, decisions, gotchas), approved plans, commands that worked (deploys, server setup, installs) and what the user asked for there. Use it when starting something this project hasn't done but another may have (a deploy to a VPS, a login system, a Hyper-V or Docker setup, an app with the same stack). Without a query, lists the other projects and what each is. Results name their project: another project's hosts, paths, ports and names are not this project's, so adapt the method, don't copy its details. Pass plan (a number from the results) to read that plan in full.",
+    inputSchema: {
+      query: z.string().optional().describe('A few words about the job, e.g. "deploy vps nginx", "stripe checkout", "hyper-v clone".'),
+      project: z.string().optional().describe("Only this project (its name, or part of it)."),
+      plan: z.number().int().optional().describe('A plan number from the results, to read it in full.')
+    }
+  },
+  async ({ query, project, plan }) => {
+    let others = otherProjects()
+    if (project?.trim()) {
+      const want = project.trim().toLowerCase()
+      const picked = [...others].filter(([, name]) => name.toLowerCase().includes(want))
+      if (!picked.length) return text(`No other project is called "${project}". The others: ${[...others.values()].join(', ') || 'none'}.`)
+      others = new Map(picked)
+    }
+    if (plan !== undefined) {
+      const found = getPlanAnywhere(db, plan)
+      if (!found || !others.has(found.projectId)) return text(`No plan #${plan} in the other projects.`)
+      const p = found.item
+      return text(`[${others.get(found.projectId)}] Plan #${p.id}, approved ${p.approvedAt.slice(0, 10)}: ${p.title}\n\n${p.text}`)
+    }
+    if (!others.size) return text('There are no other projects on this computer.')
+    const ids = [...others.keys()]
+    const label = (id) => `[${others.get(id)}]`
+    const q = query?.trim()
+    if (!q) {
+      return text(
+        `The other projects:\n${ids.map((id) => `- ${others.get(id)}: ${projectSummary(db, id) || '(nothing remembered about it yet)'}`).join('\n')}`
+      )
+    }
+    const facts = searchFactsIn(db, ids, q, 10)
+    const plans = searchPlansIn(db, ids, q, 5)
+    const runs = searchRunsIn(db, ids, q, 8)
+    const asks = searchRequestsIn(db, ids, q, 5)
+    if (!facts.length && !plans.length && !runs.length && !asks.length) return text(`Nothing in the other projects matches "${q}".`)
+    const parts = []
+    const named = new Set([...facts, ...plans, ...runs, ...asks].map((f) => f.projectId))
+    parts.push(`Projects with matches:\n${[...named].map((id) => `- ${others.get(id)}: ${projectSummary(db, id, 200) || '(no summary)'}`).join('\n')}`)
+    if (facts.length) parts.push(`Remembered:\n${facts.map(({ projectId: id, item: f }) => `${label(id)} [${f.category}] ${oneLine(f.text, 500)}`).join('\n')}`)
+    if (plans.length) parts.push(`Approved plans (read one with plan: <number>):\n${plans.map(({ projectId: id, item: p }) => `${label(id)} #${p.id} ${p.approvedAt.slice(0, 10)}: ${oneLine(p.title, 160)}`).join('\n')}`)
+    if (runs.length) {
+      parts.push(
+        `Run there (and didn't fail):\n${runs
+          .map(({ projectId: id, item: r }) => {
+            const output = r.output ? `\n    → ${oneLine(r.output, 200)}` : ''
+            const request = r.request ? `\n    (for: "${oneLine(r.request, 120)}")` : ''
+            return `${label(id)} [${r.kind} by ${r.agent}${r.createdAt ? ` ${r.createdAt.slice(0, 10)}` : ''}] ${oneLine(r.text, 400)}${output}${request}`
+          })
+          .join('\n')}`
+      )
+    }
+    if (asks.length) parts.push(`Asked for there:\n${asks.map(({ projectId: id, item: m }) => `${label(id)}${m.createdAt ? ` ${m.createdAt.slice(0, 10)}` : ''} ${oneLine(m.text, 300)}`).join('\n')}`)
+    parts.push("These are from other projects: adapt the method to this one; don't reuse their hosts, paths or names.")
+    return text(parts.join('\n\n'))
   }
 )
 

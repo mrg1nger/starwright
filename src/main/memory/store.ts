@@ -2752,3 +2752,144 @@ function strongMatch(asked: Set<string>, item: string[], df: Map<string, number>
   const rareLimit = Math.max(2, Math.floor(total * 0.15))
   return shared.some((w) => w.length >= 4 && (df.get(w) ?? 0) <= rareLimit)
 }
+
+// ---- other projects ----------------------------------------------------------------
+// What was learned, planned and run in the user's other projects, so a similar job doesn't
+// start from scratch. Only searched when an agent asks (each result names its project): another
+// project's hosts, paths and commands are a reference, not this project's setup.
+
+export interface FromProject<T> {
+  projectId: string
+  item: T
+}
+
+const placeholders = (n: number): string => Array(n).fill('?').join(', ')
+
+/**
+ * Facts from these projects that match (not their preferences, which are about that project's
+ * look and feel; the user's general ones are global already).
+ */
+export function searchFactsIn(db: DatabaseSync, projectIds: string[], text: string, limit = 10): FromProject<MemoryFact>[] {
+  const match = ftsQuery(text)
+  if (!match || !projectIds.length) return []
+  const rows = db
+    .prepare(
+      `SELECT facts.* FROM facts_fts JOIN facts ON facts.rowid = facts_fts.rowid
+       WHERE facts_fts MATCH ? AND facts.forgotten_at IS NULL AND facts.category != 'preference'
+         AND facts.scope IN (${placeholders(projectIds.length)})
+       ORDER BY bm25(facts_fts) LIMIT ?`
+    )
+    .all(match, ...projectIds, limit) as unknown as FactRow[]
+  return rows.map((row) => ({ projectId: row.scope, item: toFact(row) }))
+}
+
+/** What was run in these projects that matches and didn't fail, each command once (its latest run). */
+export function searchRunsIn(db: DatabaseSync, projectIds: string[], text: string, limit = 8): FromProject<StoredRun>[] {
+  const match = ftsQuery(text)
+  if (!match || !projectIds.length) return []
+  const rows = db
+    .prepare(
+      `SELECT run_log.* FROM run_log_fts JOIN run_log ON run_log.id = run_log_fts.rowid
+       WHERE run_log_fts MATCH ? AND (run_log.ok IS NULL OR run_log.ok = 1)
+         AND run_log.project_id IN (${placeholders(projectIds.length)})
+       ORDER BY bm25(run_log_fts, 4.0, 1.0, 1.0) LIMIT ?`
+    )
+    .all(match, ...projectIds, limit * 4) as unknown as (RunRow & { project_id: string })[]
+  const latest = new Map<string, RunRow & { project_id: string }>()
+  for (const row of rows) {
+    const k = `${row.project_id}\n${row.text}`
+    const same = latest.get(k)
+    if (!same || row.id > same.id) latest.set(k, row)
+  }
+  return rows
+    .filter((row) => latest.get(`${row.project_id}\n${row.text}`) === row)
+    .slice(0, limit)
+    .map((row) => ({ projectId: row.project_id, item: toRun(row) }))
+}
+
+/** What the user asked for in these projects that matches (their requests, not the answers). */
+export function searchRequestsIn(db: DatabaseSync, projectIds: string[], text: string, limit = 6): FromProject<StoredMessage>[] {
+  const match = ftsQuery(text)
+  if (!match || !projectIds.length) return []
+  const rows = db
+    .prepare(
+      `SELECT messages.* FROM messages_fts JOIN messages ON messages.id = messages_fts.rowid
+       WHERE messages_fts MATCH ? AND messages.role = 'user'
+         AND messages.project_id IN (${placeholders(projectIds.length)})
+       ORDER BY bm25(messages_fts) LIMIT ?`
+    )
+    .all(match, ...projectIds, limit) as unknown as (MessageRow & { project_id: string })[]
+  return rows.map((row) => ({ projectId: row.project_id, item: toMessage(row) }))
+}
+
+/**
+ * Approved plans in these projects that match, best first. Plans are few, so they're scored here:
+ * a word in the title counts three times one in the text.
+ */
+export function searchPlansIn(db: DatabaseSync, projectIds: string[], text: string, limit = 5): FromProject<SavedPlan>[] {
+  const asked = new Set(stems(text))
+  if (!asked.size || !projectIds.length) return []
+  const rows = db
+    .prepare(`SELECT * FROM plans WHERE project_id IN (${placeholders(projectIds.length)})`)
+    .all(...projectIds) as unknown as (PlanRow & { project_id: string })[]
+  const scored = rows
+    .map((row) => {
+      const title = new Set(stems(row.title))
+      const body = new Set(stems(row.text))
+      let score = 0
+      let shared = 0
+      for (const w of asked) {
+        if (title.has(w)) score += 3
+        if (body.has(w)) score += 1
+        if (title.has(w) || body.has(w)) shared++
+      }
+      return { row, score, shared }
+    })
+    // Two of the words asked about (or the only one), so a plan isn't found by one common word.
+    .filter((s) => s.shared >= Math.min(2, asked.size))
+    .sort((a, b) => b.score - a.score || b.row.id - a.row.id)
+  return scored.slice(0, limit).map((s) => ({ projectId: s.row.project_id, item: toPlan(s.row) }))
+}
+
+/** A plan of any project, by its number (plan numbers are shared by all projects). */
+export function getPlanAnywhere(db: DatabaseSync, id: number): FromProject<SavedPlan> | null {
+  const row = db.prepare('SELECT * FROM plans WHERE id = ?').get(id) as (PlanRow & { project_id: string }) | undefined
+  return row ? { projectId: row.project_id, item: toPlan(row) } : null
+}
+
+/**
+ * What a project is, in a line or two: the WHAT IT IS part of its brief, or else its "about"
+ * facts. Empty when nothing is known.
+ */
+export function projectSummary(db: DatabaseSync, projectId: string, maxChars = 300): string {
+  let summary = ''
+  try {
+    const raw = getMeta(db, `brief:${projectId}`)
+    const brief = raw ? String((JSON.parse(raw) as { text?: unknown }).text ?? '') : ''
+    const lines = brief.split(/\r?\n/)
+    const start = lines.findIndex((l) => /^\s*WHAT IT IS\b/i.test(l))
+    if (start >= 0) {
+      const rest: string[] = []
+      // The heading may carry the text on the same line ("WHAT IT IS: a ...").
+      const inline = lines[start].replace(/^\s*WHAT IT IS\s*:?\s*/i, '').trim()
+      if (inline) rest.push(inline)
+      for (const line of lines.slice(start + 1)) {
+        if (/^[A-Z][A-Z ,&'/-]+:?\s*$/.test(line.trim())) break
+        if (line.trim()) rest.push(line.trim())
+      }
+      summary = rest.join(' ')
+    }
+  } catch {
+    summary = ''
+  }
+  if (!summary) {
+    const about = db
+      .prepare(
+        "SELECT text FROM facts WHERE scope = ? AND category = 'about' AND forgotten_at IS NULL ORDER BY key DESC, updated_at DESC LIMIT 2"
+      )
+      .all(projectId) as { text: string }[]
+    summary = about.map((a) => a.text).join(' ')
+  }
+  const flat = summary.replace(/\s+/g, ' ').trim()
+  return flat.length > maxChars ? `${flat.slice(0, maxChars - 1)}…` : flat
+}

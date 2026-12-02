@@ -58,6 +58,12 @@ function friendlyToolLabel(name: string, input: unknown): string {
       const what = kind === 'commands' ? 'what was run' : kind === 'all' ? 'the conversation and what was run' : 'the conversation'
       return q ? `Searched ${what}: ${q}` : `Looked back at ${what}`
     }
+    case 'mcp__vibe_memory__other_projects': {
+      const { query, project, plan } = (input as { query?: string; project?: string; plan?: number }) ?? {}
+      if (plan) return `Read plan #${plan} from another project`
+      const where = project?.trim() ? project.trim() : 'other projects'
+      return query?.trim() ? `Searched ${where}: ${query.trim()}` : `Looked over ${where}`
+    }
     case 'mcp__vibe_memory__handoffs':
       return 'Checked earlier hand-offs'
     case 'mcp__vibe_memory__plans':

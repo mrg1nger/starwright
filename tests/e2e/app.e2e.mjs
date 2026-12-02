@@ -1231,6 +1231,33 @@ try {
     if (!/Searched what was run|Looked back at what was run/.test(await chatText())) throw new Error('the history tool was not used for commands')
   })
 
+  await step("Claude finds how another of the user's projects did something through other_projects", async () => {
+    // A second project, as if it were on the list, with a deploy procedure remembered.
+    const OTHER = 'e2e-other-project'
+    const marker = `e2e-other-${Date.now()}`
+    const listFile = join(data, 'projects.json')
+    const withOther = JSON.parse(readFileSync(listFile, 'utf8'))
+    withOther.projects.push({ id: OTHER, path: join(data, 'no-such-folder'), name: 'e2e-weather-site', lastOpened: '2000-01-01T00:00:00.000Z' })
+    writeFileSync(listFile, JSON.stringify(withOther, null, 2))
+    const factId = await evaluate(
+      `window.vibe.memory.add(${JSON.stringify(OTHER)}, 'project', ${JSON.stringify(`Procedure - Deploy the weather site to the zeppelin server: run ${marker} then reload caddy.`)}, 'setup', true).then((f) => f.id)`
+    )
+    try {
+      await send(
+        'Without running anything or reading files, use the mcp__vibe_memory__other_projects tool to find how another of my projects deployed to the zeppelin server. Reply with the name of that project and the exact command it runs first.'
+      )
+      await idle(300_000)
+      const reply = await lastReply()
+      if (!reply.includes(marker) || !reply.includes('e2e-weather-site')) throw new Error(`the reply didn't name the project and its command: ${reply.slice(0, 300)}`)
+      if (!/Searched other projects|Looked over other projects|Searched e2e-weather-site/.test(await chatText())) throw new Error('the other_projects tool was not used')
+    } finally {
+      await evaluate(`window.vibe.memory.delete(${JSON.stringify(factId)})`)
+      const now = JSON.parse(readFileSync(listFile, 'utf8'))
+      now.projects = now.projects.filter((p) => p.id !== OTHER)
+      writeFileSync(listFile, JSON.stringify(now, null, 2))
+    }
+  })
+
   await step('Ask mode answers without changing anything', async () => {
     await click('Ask', '.chat-mode-switch button')
     await send('What does the sword cost in shop.js?')
