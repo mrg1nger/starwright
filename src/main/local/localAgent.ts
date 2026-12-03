@@ -33,6 +33,8 @@ export interface LocalAgentRun {
   goNutz?: boolean
   signal?: AbortSignal
   timeoutMs?: number
+  /** A hand-off: the time limit grows when the model writes slower than the limits were set for (limitForSpeed). */
+  scaleToSpeed?: boolean
   /** Most model turns before it's stopped. */
   maxSteps?: number
   /** Let the model think before each step. Off by default: on the eval (2026-11-14) it scored the same at about half the speed. */
@@ -51,7 +53,8 @@ export interface LocalAgentRun {
   extensions?: ActiveExtension[]
   /** Set by runModel: the running extensions, stopped when the run ends. */
   bridge?: ExtensionBridge
-  /** Set by runLocalAgent: when the run must end, and what its commands left running in the background. */
+  /** Set by runLocalAgent: when the run started and must end, and what its commands left running in the background. */
+  startedAt?: number
   deadline?: number
   leftBehind?: RecordedProcess[]
   /** Reading the context for longer than this, with it more than half full, twice in a row, hands the task over (for tests; SLOW_STEP_MS otherwise). */
@@ -577,9 +580,37 @@ export class ReadTracker {
   }
 }
 
+/**
+ * The writing speed (tokens a second) the hand-off time limits were set for. A model writing slower
+ * gets longer, in proportion: on Lazarus (2026-12-02) the local model wrote at 30-40 tokens a second,
+ * took about 40 s a step, and ran out of time on 6 of 13 hand-offs in one project, nearly all of
+ * them work it was getting right. Stalls and slow reading still end a run early (STALL_MS, SLOW_STEP_MS).
+ */
+export const REFERENCE_WRITE_RATE = 60
+/** However slow it writes, at most this many times the usual limit. */
+export const MAX_TIME_FACTOR = 2.5
+/** A step's writing counts towards the speed only from this many tokens and this long. */
+const MIN_MEASURED_TOKENS = 20
+const MIN_MEASURED_MS = 1000
+/** The writing speed last measured for each model, so the next task starts with the right limit. */
+const writeRates = new Map<string, number>()
+
+/** The time limit for a model writing at this many tokens a second (the base limit when it's unknown or fast enough). */
+export function limitForSpeed(baseMs: number, tokensPerSecond: number | undefined): number {
+  if (!tokensPerSecond || tokensPerSecond >= REFERENCE_WRITE_RATE) return baseMs
+  return Math.round(baseMs * Math.min(MAX_TIME_FACTOR, REFERENCE_WRITE_RATE / tokensPerSecond))
+}
+
+const minutes = (ms: number): string => {
+  if (ms < 60_000) return `${Math.round(ms / 1000)} seconds`
+  const m = Math.round(ms / 60_000)
+  return `${m} minute${m === 1 ? '' : 's'}`
+}
+
 /** Runs one task to the end on LM Studio's model. Never throws: failures come back in the result. */
 export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResult> {
-  const run: LocalAgentRun = { ...task, deadline: Date.now() + (task.timeoutMs ?? 15 * 60_000), leftBehind: [] }
+  const startedAt = Date.now()
+  const run: LocalAgentRun = { ...task, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [] }
   try {
     return await runModel(run)
   } finally {
@@ -596,9 +627,29 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const base = lmStudioBase(settings.lmStudioUrl)
   const usage: TokenCounts = { fresh: 0, cached: 0, output: 0, steps: 0 }
   const blocked: string[] = []
-  const deadline = run.deadline!
+  const startedAt = run.startedAt ?? Date.now()
+  /** The limit it was given, before any allowance for writing slowly. */
+  const baseMs = run.deadline! - startedAt
   const maxSteps = run.maxSteps ?? 60
   const fail = (error: string, steps: number, model?: string, text = ''): LocalAgentResult => ({ ok: false, text, error, model, steps, usage, blocked })
+  /** Tokens a second it writes at (this run's steps, or an earlier task's at first). */
+  let writeRate: number | undefined
+  let toldLonger = false
+  const setSpeed = (rate: number | undefined): void => {
+    writeRate = rate
+    if (!run.scaleToSpeed || !rate) return
+    const limit = limitForSpeed(baseMs, rate)
+    run.deadline = startedAt + limit
+    if (limit > baseMs && !toldLonger) {
+      toldLonger = true
+      emit({ step: 'tool', text: `The local model writes at about ${Math.round(rate)} tokens a second, so it gets ${minutes(limit)} for this task instead of ${minutes(baseMs)}`, ok: true })
+    }
+  }
+  const outOfTime = (steps: number, model?: string): LocalAgentResult => {
+    const limit = run.deadline! - startedAt
+    const why = run.scaleToSpeed && writeRate && limit > baseMs ? `, longer than the usual ${minutes(baseMs)} because it writes at about ${Math.round(writeRate)} tokens a second` : ''
+    return fail(`The local model ran out of time (${minutes(limit)}${why}).`, steps, model)
+  }
 
   const status = await lmStudioStatus(base)
   if (!status.running) return fail(status.error ?? 'LM Studio is not running.', 0)
@@ -616,6 +667,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   }
   // Not unloaded for being idle while this task is using it.
   run.releaseModel = holdModel(model)
+  // Known from an earlier task: the limit fits this model from the start.
+  setSpeed(writeRates.get(model))
   if (ready.loadedNow) {
     emit({ step: 'tool', text: `Loaded ${model} in LM Studio${ready.seconds ? ` in ${Math.round(ready.seconds)} s` : ''} (${(ready.contextLength ?? 0).toLocaleString()} tokens of context)`, ok: true })
   }
@@ -677,8 +730,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
 
   for (let step = 1; step <= maxSteps; step++) {
     if (run.signal?.aborted) return fail('The local model run was cancelled.', step - 1, model)
-    const left = deadline - Date.now()
-    if (left <= 0) return fail('The local model ran out of time.', step - 1, model)
+    const left = run.deadline! - Date.now()
+    if (left <= 0) return outOfTime(step - 1, model)
     // Only a later step with the context more than half full, and nothing trimmed since, is held to the limit.
     const watched = step > 1 && lastFull > 0.5 && !trimmedBefore
     const chars = JSON.stringify(messages).length
@@ -720,7 +773,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       }
       end('Local model step ended')
       if (run.signal?.aborted) return fail('The local model run was cancelled.', step - 1, model)
-      return fail((err as Error).name === 'TimeoutError' ? 'The local model ran out of time.' : `Couldn't reach LM Studio (${(err as Error).message}).`, step - 1, model)
+      if ((err as Error).name === 'TimeoutError') return outOfTime(step - 1, model)
+      return fail(`Couldn't reach LM Studio (${(err as Error).message}).`, step - 1, model)
     }
     const { reply, firstTokenMs, totalMs } = streamed
     const counts = countsFromChatUsage(reply.usage)
@@ -742,6 +796,14 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (firstTokenMs !== undefined && readMs >= 1000 && toRead >= 200) {
       const rate = toRead / (readMs / 1000)
       readRate = readRate ? (readRate + rate) / 2 : rate
+    }
+    // The writing speed, after the first token (the same figure the step's line shows).
+    const writeMs = firstTokenMs === undefined ? 0 : totalMs - firstTokenMs
+    if (counts.output >= MIN_MEASURED_TOKENS && writeMs >= MIN_MEASURED_MS) {
+      const rate = counts.output / (writeMs / 1000)
+      const averaged = writeRate ? (writeRate + rate) / 2 : rate
+      writeRates.set(model, averaged)
+      setSpeed(averaged)
     }
     const full = (counts.fresh + counts.cached) / context
     if (watched) slowReads = readMs > slowLimit ? slowReads + 1 : 0

@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.38.1 (2026-12-02)
+
+- **The local model gets more time when it writes slowly,** instead of running out of time on work it was getting right. In one project it ran out of time on 6 of its 13 hand-offs: it wrote at 30-40 tokens a second and took about 40 s a step.
+  - The usual limits (15 minutes, or 10 for simple work with another agent lined up) assume about 60 tokens a second. A model writing slower gets longer in proportion, up to 2½ times: at 35 tokens a second, 15 minutes becomes about 26.
+  - The speed is measured as it works and remembered for the next hand-off. It never gets less than the usual time.
+  - The hand-off says when it was given longer, and if it still runs out of time, how long it had and why.
+  - A model that stops writing or reads too slowly is still stopped early, as before.
+
 ## 0.38.0 (2026-12-02)
 
 - **Tools installed while Starwright is running are found by name from the next request on.** Before, Starwright kept the PATH it started with, so a newly installed tool was "not recognized" until Starwright restarted, and the next project often installed it again. This happened on one computer with arduino-cli, Go and Python.

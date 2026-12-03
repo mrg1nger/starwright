@@ -408,6 +408,8 @@ export function createCodexDelegationServer(
       goNutz: isGoNutzMode(),
       signal,
       timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
+      // A local model writing slowly gets longer (up to 2½ times), instead of running out of time on work it's getting right.
+      scaleToSpeed: true,
       ask: askAboutCommand ? (command) => askAboutCommand('The local model', command) : undefined,
       onTokens,
       onActivity: (activity) => {
@@ -719,7 +721,7 @@ export function createCodexDelegationServer(
             .array(z.string())
             .optional()
             .describe('The files or folders the agent will need to read, when you know them (paths in the project). Starwright uses their size to pick an agent with room for them.'),
-          timeoutMs: z.number().optional().describe('Optional timeout in milliseconds. Defaults to 15 minutes.')
+          timeoutMs: z.number().optional().describe('Optional timeout in milliseconds. Defaults to 15 minutes; the local model gets up to 2½ times as long when it writes slowly.')
         },
         (args) => oneAtATime(() => routedHandOff(args))
       )

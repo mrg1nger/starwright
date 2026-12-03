@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyEdit, projectPath, runLocalAgent, trimConversation } from '../../src/main/local/localAgent'
+import { applyEdit, limitForSpeed, projectPath, runLocalAgent, trimConversation } from '../../src/main/local/localAgent'
 import { forgetLmStudioStatus } from '../../src/main/cli/lmStudio'
 import { progressNote } from '../../src/main/cli/codexActivity'
 import { updateSettings } from '../../src/main/settings/store'
@@ -17,6 +17,8 @@ type Turn = { calls?: [string, Record<string, unknown>][]; say?: string }
 let script: Turn[] = []
 /** What the stand-in says each prompt cost: raise it to make the conversation look full, so it gets trimmed. */
 let promptTokens = 100
+/** What the stand-in says each reply wrote: raise it, with writeDelayMs, to make it write slowly. */
+let completionTokens = 10
 /** How long the stand-in reads before its first token, each model turn. */
 let replyDelayMs = 0
 /** Streaming: the pause before each piece it writes after the first. */
@@ -38,7 +40,7 @@ const server = createServer((req, res) => {
     const message = turn.calls
       ? { content: '', tool_calls: turn.calls.map(([name, args], i) => ({ id: `c${requests.length}-${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } })) }
       : { content: turn.say }
-    const usage = { prompt_tokens: promptTokens, completion_tokens: 10 }
+    const usage = { prompt_tokens: promptTokens, completion_tokens: completionTokens }
     const asked = requests[requests.length - 1] as { stream?: boolean }
     if (asked.stream && streams) {
       // As LM Studio streams: the tool call's name first, then its arguments in pieces, then the usage.
@@ -509,4 +511,52 @@ test("an extension the user gave the local model: its tools are offered next to 
   assert.deepEqual(toolResults, ['meaning of vibe'])
   assert.ok(activity.some((a) => a.done && a.text === 'Used Dictionary: lookup' && a.ok === true))
   assert.ok(activity.some((a) => a.done && a.text === '1 extension tool ready'))
+})
+
+test('the time limit grows for a model that writes slowly, up to 2½ times', () => {
+  const base = 15 * 60_000
+  assert.equal(limitForSpeed(base, undefined), base, 'speed not known yet')
+  assert.equal(limitForSpeed(base, 90), base, 'fast enough: never shorter')
+  assert.equal(limitForSpeed(base, 60), base)
+  assert.equal(limitForSpeed(base, 30), 2 * base)
+  assert.equal(Math.round(limitForSpeed(base, 35) / 60_000), 26, "Lazarus's local model: about 26 minutes")
+  assert.equal(limitForSpeed(base, 5), 2.5 * base, 'however slow, at most 2½ times')
+})
+
+test('a hand-off to a slow writer runs past the usual limit, says so, and says why when it runs out', async () => {
+  const cwd = project({ 'a.txt': 'x\n' })
+  // Each step writes 25 tokens over about 1.1 s (the call name, then 5 pieces): about 23 tokens a second, so 2½ times the 1.5 s limit.
+  completionTokens = 25
+  writeDelayMs = 220
+  script = Array.from({ length: 12 }, (_, i) => ({ calls: [['read_file', { path: `f${i}.txt` }]] as [string, Record<string, unknown>][] }))
+  requests.length = 0
+  const activity: DelegationActivity[] = []
+  try {
+    const result = await runLocalAgent({ task: 'Read things.', cwd, timeoutMs: 1500, scaleToSpeed: true, onActivity: (a) => activity.push(a) })
+    assert.equal(result.ok, false)
+    assert.match(result.error ?? '', /^The local model ran out of time \(.*longer than the usual .* because it writes at about 2\d tokens a second\)\.$/)
+    assert.ok((result.steps ?? 0) >= 2, `it kept going after the usual 1.5 s (${result.steps} steps)`)
+    assert.ok(activity.some((a) => /writes at about 2\d tokens a second, so it gets/.test(a.text)), 'the hand-off says it was given longer')
+  } finally {
+    completionTokens = 10
+    writeDelayMs = 0
+    script = []
+  }
+})
+
+test('without scaleToSpeed (calibration), the limit stays as given', async () => {
+  const cwd = project({ 'a.txt': 'x\n' })
+  completionTokens = 25
+  writeDelayMs = 220
+  script = Array.from({ length: 12 }, (_, i) => ({ calls: [['read_file', { path: `g${i}.txt` }]] as [string, Record<string, unknown>][] }))
+  try {
+    const result = await runLocalAgent({ task: 'Read things.', cwd, timeoutMs: 1500 })
+    assert.equal(result.ok, false)
+    assert.equal(result.error, 'The local model ran out of time (2 seconds).')
+    assert.ok((result.steps ?? 0) <= 2, `stopped at the limit (${result.steps} steps)`)
+  } finally {
+    completionTokens = 10
+    writeDelayMs = 0
+    script = []
+  }
 })
