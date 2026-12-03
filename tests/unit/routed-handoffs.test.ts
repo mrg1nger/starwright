@@ -165,3 +165,17 @@ test('out of time part-way with files changed: the same agent gets one more go t
   await tryInOrder(['codex'], async (route, _l, carryOn) => (calls.push(`${route}${carryOn ? ' carry on' : ''}`), result(false, 4, 'Codex timed out after 15 minutes')), 'hard feature')
   assert.deepEqual(calls, ['codex'], 'Codex keeps its own behaviour')
 })
+
+test("a second go's result counts from before the first go, so the first go's files and diff aren't lost", async () => {
+  // On Lazarus the first go wrote three files and ran out of time; the second only checked them and
+  // came back "no files changed", with no diff for Claude to review.
+  const { tryInOrder } = await import('../../src/main/delegation/codexTool')
+  const sinces: (string | undefined)[] = []
+  await tryInOrder(['local', 'codex'], async (_route, _last, carryOn, _note, since) => {
+    sinces.push(since)
+    return carryOn
+      ? { content: [{ type: 'text' as const, text: 'Checked; all done.' }], isError: false, outcome: { ok: true, stopped: false, changed: 3, before: 'snap-before-first-go' } }
+      : { content: [{ type: 'text' as const, text: 'The local model ran out of time.' }], isError: true, outcome: { ok: false, stopped: false, changed: 3, before: 'snap-before-first-go' } }
+  }, 'moderate feature')
+  assert.deepEqual(sinces, [undefined, 'snap-before-first-go'])
+})

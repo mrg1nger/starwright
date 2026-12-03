@@ -2,6 +2,11 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.39.1 (2026-12-03)
+
+- **A hand-off that needed a second go reports the work of both goes.** When an agent runs out of time part-way, it gets one more go to finish. The result only listed what changed in the second go: one that only checked the first go's work came back "no files changed", with no diff for Claude to review. The files changed, the diff, the checks and any leftover files now count from before the first go.
+- **Notes about one agent aren't added to another agent's hand-offs.** The remembered conventions Claude checks a change against included notes about Codex (what to do when it times out, a text-encoding bug it makes) on the local model's hand-offs. A note that names only another agent is now left off. General notes, and notes about the agent that did the work, are kept.
+
 ## 0.39.0 (2026-12-02)
 
 - **The local model can search Starwright's memory while it works.** Its new **recall** tool searches this project's memory and what's kept for the whole computer, such as where a tool is installed and how to run it.

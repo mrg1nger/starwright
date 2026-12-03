@@ -17,6 +17,7 @@ import { TRACK_DAYS, applyTrackRecord, assess, moveTag, orderNote, recordText, w
 import { conventionsFor, recallFacts } from '../memory/meaning'
 import { digestDiff } from './diffDigest'
 import { leftoverNote } from './leftovers'
+import { aboutOtherAgent } from './agentNotes'
 import { briefBlock } from '../memory/brief'
 import { HANDOFF_ENDING, NO_BROWSER_RULE, handoffContext } from '../memory/context'
 import { currentHelperTools, helperExtensionNote, helperToolsNote } from './helperTools'
@@ -148,7 +149,8 @@ type HandOffResult = {
  */
 export async function tryInOrder(
   routes: HelperRoute[],
-  attempt: (route: HelperRoute, last: boolean, carryOn?: boolean, note?: string) => Promise<HandOffResult>,
+  /** since: on a second go, the snapshot from before the first, so its result covers both goes. */
+  attempt: (route: HelperRoute, last: boolean, carryOn?: boolean, note?: string, since?: string) => Promise<HandOffResult>,
   task: string,
   options: {
     /** Agents left out before trying, in the header's words ("skipping the local model (…)"). */
@@ -171,7 +173,9 @@ export async function tryInOrder(
     // failures in a week were this, on 17-22 file features, left half-built for Claude).
     if (!result.outcome.ok && !result.outcome.stopped && result.outcome.changed > 0 && routes[i] !== 'codex' && ranOutOfTime(result)) {
       const first = result
-      result = await attempt(routes[i], last, true, note)
+      // Its files changed and diff count from before the first go: on Lazarus a second go that only
+      // checked the first's work came back "no files changed", with no diff for Claude to review.
+      result = await attempt(routes[i], last, true, note, before)
       carried = true
       if (result.outcome.changed === 0 && !result.outcome.ok) result = first // the second go did nothing: report the first
     }
@@ -520,7 +524,7 @@ export function createCodexDelegationServer(
         isError: true
       }
     }
-    return tryInOrder(routes, (route, last, carryOn, note) => {
+    return tryInOrder(routes, (route, last, carryOn, note, since) => {
       const agent = ROUTE_AGENT[route]
       onProgress(carryOn ? `${agentName(agent)} ran out of time part-way: carrying on to finish` : routedNote(agent, args.difficulty, args.kind))
       // A cheaper agent with another behind it gets less time on simple work: a stall shouldn't hold
@@ -532,7 +536,7 @@ export function createCodexDelegationServer(
       const prompt = carryOn ? carryOnPrompt(task) : task
       const work = route === 'codex' ? codexWork(prompt, timeoutMs) : route === 'cline' ? clineWork(prompt, timeoutMs) : localWork(prompt, timeoutMs)
       // The moves are put on the first try's record: the hand-off they changed.
-      return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined })
+      return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined }, since)
     }, `${args.difficulty} ${args.kind}`, {
       skipped,
       undo: async (snapshot) => {
@@ -748,7 +752,9 @@ export function createCodexDelegationServer(
     agent: HandoffAgent,
     prompt: string,
     execute: () => Promise<WorkResult>,
-    task?: { kind: TaskKind; difficulty: TaskDifficulty; order?: string; movedDown?: string }
+    task?: { kind: TaskKind; difficulty: TaskDifficulty; order?: string; movedDown?: string },
+    /** A second go: compare against the snapshot from before the first go, not from now. */
+    since?: string
   ): Promise<HandOffResult> {
     const signal = getStopSignal?.()
     const request = getRequestContext?.()
@@ -762,7 +768,7 @@ export function createCodexDelegationServer(
           })
         )
       : undefined
-    const before = await takeSnapshot(projectPath, 'before hand-off').catch(() => undefined)
+    const before = since ?? (await takeSnapshot(projectPath, 'before hand-off').catch(() => undefined))
 
     interface Outcome {
       changes: FileChange[] | null
@@ -852,7 +858,8 @@ export function createCodexDelegationServer(
       // Remembered conventions that bear on this change, so the review checks against them.
       if (projectId && changes?.length) {
         const text = [request?.text, prompt, ...changes.map((c) => c.path)].filter(Boolean).join(' ')
-        const rules = await attemptLater(() => conventionsFor(memoryDb(), projectId, text))
+        // Notes about a different agent ("when Codex times out…") don't apply to this one's change.
+        const rules = (await attemptLater(() => conventionsFor(memoryDb(), projectId, text, 6)))?.filter((r) => !aboutOtherAgent(r.text, agent)).slice(0, 4)
         if (rules?.length) {
           // Claude judges the change against them, so they're given to Claude.
           noteFactUses(memoryDb(), projectId, rules.map((r) => r.id), 'pushed', 'claude')
