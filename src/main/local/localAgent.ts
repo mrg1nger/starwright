@@ -35,6 +35,8 @@ export interface LocalAgentRun {
   timeoutMs?: number
   /** A hand-off: the time limit grows when the model writes slower than the limits were set for (limitForSpeed). */
   scaleToSpeed?: boolean
+  /** Searches Starwright's memory (this project and the global facts): offered as the recall tool when given. Read-only. */
+  recall?: (query: string) => Promise<string>
   /** Most model turns before it's stopped. */
   maxSteps?: number
   /** Let the model think before each step. Off by default: on the eval (2026-11-14) it scored the same at about half the speed. */
@@ -134,6 +136,22 @@ const TOOLS = [
     }
   }
 ].map((f) => ({ type: 'function' as const, function: f }))
+
+/**
+ * Offered when Starwright's memory is there to search (a hand-off, not calibration). Read-only: it
+ * can't save, since its reports aren't always right. The summary in its task is picked before it
+ * starts; this finds what turns out to matter part-way (how the tests run here, where a tool is
+ * installed, a pitfall), instead of working it out or installing something again.
+ */
+const RECALL_TOOL = {
+  type: 'function' as const,
+  function: {
+    name: 'recall',
+    description:
+      "Search Starwright's memory of this project, and what's kept for the whole computer (where tools are installed and how to run them): how things are done here, decisions, pitfalls. Use it before working something out from scratch or installing a tool. A few words, e.g. \"run tests\", \"platformio\".",
+    parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
+  }
+}
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', 'build', 'release', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'test-results', '.cache'])
 const READ_LINES = 400
@@ -348,6 +366,19 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
     blocked: `${what} outside the project`
   })
   switch (name) {
+    case 'recall': {
+      const query = String(args.query ?? '').trim()
+      if (!run.recall) return { text: 'There is no memory to search in this run.', activity: { step: 'tool', text: 'Recall (no memory)', ok: false } }
+      if (!query) return { text: 'Give a few words to search for.', activity: { step: 'tool', text: 'Recalled (no query)', ok: false } }
+      let found: string
+      try {
+        found = await run.recall(query)
+      } catch (err) {
+        return { text: `Memory search failed (${(err as Error).message}). Carry on without it.`, activity: { step: 'tool', text: `Recall failed: "${query.slice(0, 60)}"`, ok: false } }
+      }
+      const text = maskText(found, Object.entries(run.env ?? {}).map(([n, value]) => ({ name: n, value })))
+      return { text: clip(text, 6000), activity: { step: 'tool', text: `Recalled "${query.slice(0, 60)}"`, detail: clip(text, 2000), ok: true } }
+    }
     case 'list_files': {
       const dir = projectPath(cwd, args.path ?? '.')
       if (!dir) return outside(String(args.path))
@@ -462,7 +493,7 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
       }
     }
     default:
-      return { text: `There is no tool called ${name}. Use list_files, read_file, search, edit_file, write_file or run_command.`, activity: { step: 'tool', text: `Unknown tool ${name}`, ok: false } }
+      return { text: `There is no tool called ${name}. Use list_files, read_file, search, edit_file, write_file or run_command${run.recall ? ' (or recall)' : ''}.`, activity: { step: 'tool', text: `Unknown tool ${name}`, ok: false } }
   }
 }
 
@@ -679,13 +710,14 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   context ??= 8_192
 
   // The user's extensions for the local model: started now, their tools offered next to its own.
-  let tools: (typeof TOOLS[number] | BridgeTool)[] = TOOLS
+  const own: (typeof TOOLS[number] | typeof RECALL_TOOL)[] = run.recall ? [...TOOLS, RECALL_TOOL] : TOOLS
+  let tools: (typeof TOOLS[number] | typeof RECALL_TOOL | BridgeTool)[] = own
   let task = run.task
   if (run.extensions?.length) {
     const names = run.extensions.map((e) => e.name).join(', ')
     emit({ step: 'tool', text: `Starting the extensions: ${names}…` }, false)
     run.bridge = await startExtensionBridge(run.extensions, { cwd: run.cwd, env: run.temp, signal: run.signal })
-    tools = [...TOOLS, ...run.bridge.tools]
+    tools = [...own, ...run.bridge.tools]
     emit({
       step: 'tool',
       text: `${run.bridge.tools.length} extension tool${run.bridge.tools.length === 1 ? '' : 's'} ready${run.bridge.problems.length ? ` (${run.bridge.problems.join('; ')})` : ''}`,

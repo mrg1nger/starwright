@@ -14,14 +14,15 @@ import { memoryDb } from '../memory/paths'
 import { codeSummariesFor, finishHandoff, keyFactsBlock, latestHandoffModel, markReworked, noteFactUses, startHandoff, trackRows } from '../memory/store'
 import { codexRunModel } from '../cli/codexSessions'
 import { TRACK_DAYS, applyTrackRecord, assess, moveTag, orderNote, recordText, whoOf, type Track } from './trackRecord'
-import { conventionsFor } from '../memory/meaning'
+import { conventionsFor, recallFacts } from '../memory/meaning'
 import { digestDiff } from './diffDigest'
+import { leftoverNote } from './leftovers'
 import { briefBlock } from '../memory/brief'
 import { HANDOFF_ENDING, NO_BROWSER_RULE, handoffContext } from '../memory/context'
 import { currentHelperTools, helperExtensionNote, helperToolsNote } from './helperTools'
 import { helperExtensions } from '../extensions/store'
 import { helperTempEnv } from './helperTemp'
-import { changeStats, diffSnapshots, restoreSnapshot, takeSnapshot, type FileChange } from '../git/snapshots'
+import { addedFiles, changeStats, diffSnapshots, restoreSnapshot, takeSnapshot, type FileChange } from '../git/snapshots'
 import { estimateReadTokens, fitsLocalContext } from './taskSize'
 import { DEFAULT_LOAD_CONTEXT } from '../cli/lmStudio'
 import { verifyChanges } from '../review/checks'
@@ -60,6 +61,15 @@ export const HANDOFF_TIMEOUT_MS = 15 * 60_000
 /** A routed hand-off to Cline or the local model with another agent behind it gets this long before it's passed on. */
 const FALLBACK_TIMEOUT_MS = 10 * 60_000
 const ROUTE_AGENT: Record<HelperRoute, HandoffAgent> = { codex: 'Codex', cline: 'Cline', local: 'Local model' }
+
+/** The local model's recall tool: this project's and the global facts that match, listed as Claude's recall lists them. */
+export async function localRecall(projectId: string, query: string): Promise<string> {
+  const found = await recallFacts(memoryDb(), projectId, query, 8)
+  // Counted as looked up by the local model, as the memory tool counts Claude's, Codex's and Cline's.
+  noteFactUses(memoryDb(), projectId, found.map((f) => f.id), 'recalled', 'local')
+  if (!found.length) return `Nothing remembered matches "${query}".`
+  return `Remembered about "${query}":\n${found.map((f) => `- [${f.category}] ${f.text}`).join('\n')}`
+}
 
 /** Ahead of every Cline hand-off: what VibeApp expects of it. */
 export const CLINE_INSTRUCTIONS = `You are working for Claude inside Starwright, on the user's project in the current folder. Do the task below completely, then check it the way the task says (run the tests it names), and finish with a short report: what you changed, file by file, and how the checks went. Stay inside the project folder. Some things are refused by Starwright (deleting folders, pushing, anything outside the project): if a command comes back "BLOCKED by Starwright", don't try another way, just say in your report what was needed. You share a memory with Claude through the vibe_memory tools: recall searches it, where finds which file holds something, handoffs shows earlier hand-offs, other_projects shows how the user's other projects did something similar. Don't save facts unless the task asks you to. Before installing a tool for the computer (a toolchain, CLI or SDK), check with recall "installed tools" and its usual folder whether it's already there; if you do install one, say in your report where it is and the command that runs it.`
@@ -410,6 +420,8 @@ export function createCodexDelegationServer(
       timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
       // A local model writing slowly gets longer (up to 2½ times), instead of running out of time on work it's getting right.
       scaleToSpeed: true,
+      // Read-only memory search, for what turns out to matter part-way (how things run here, where a tool is installed).
+      recall: memory ? (query) => localRecall(memory.projectId, query) : undefined,
       ask: askAboutCommand ? (command) => askAboutCommand('The local model', command) : undefined,
       onTokens,
       onActivity: (activity) => {
@@ -707,7 +719,7 @@ export function createCodexDelegationServer(
       ),
       tool(
         'run_subtask',
-        `Hand a scoped coding subtask to another agent and get its result. Starwright picks the agent from the user's settings, what each plan has left and how hard you say the task is: the local model (free, on this computer) or Cline (on its own plan) for simple, well-specified work, Codex for harder work; if one fails, its changes are undone and the next one gets it, with what the failed one reported. Name the files it must read (files), so a task too big for the local model goes elsewhere. Each is given the user's request, the key facts and relevant memories, and several Codex hand-offs in one request continue the same Codex session, so say what to do, which files are involved, what \"done\" looks like and how to check it (tests to run; for visible changes, what to try in the browser). ${helperToolsNote(attempt(currentHelperTools) ?? { codex: [], cline: [], local: [] })} Split bigger jobs and hand the simple parts off separately. The result says who did it, with its report, the files changed (with a small diff) and the automatic checks (script syntax, JSON, the project's npm test); the full report is available from the handoffs tool. Hand-offs run one at a time (they share the project folder), so asking for several at once doesn't make them faster.`,
+        `Hand a scoped coding subtask to another agent and get its result. Starwright picks the agent from the user's settings, what each plan has left and how hard you say the task is: the local model (free, on this computer) or Cline (on its own plan) for simple, well-specified work, Codex for harder work; if one fails, its changes are undone and the next one gets it, with what the failed one reported. Name the files it must read (files), so a task too big for the local model goes elsewhere. Each is given the user's request, the key facts and relevant memories, and several Codex hand-offs in one request continue the same Codex session, so say what to do, which files are involved, what \"done\" looks like and how to check it (tests to run; for visible changes, what to try in the browser). ${helperToolsNote(attempt(currentHelperTools) ?? { codex: [], cline: [], local: [] })} Split bigger jobs and hand the simple parts off separately. The result says who did it, with its report, the files changed (with a small diff) the automatic checks (script syntax, JSON, the project's npm test) and any new files that look like scratch or backups; the full report is available from the handoffs tool. Hand-offs run one at a time (they share the project folder), so asking for several at once doesn't make them faster.`,
         {
           prompt: z.string().describe('The subtask: what to do, which files, what "done" looks like, and how to check it.'),
           kind: z.enum(['feature', 'bugfix', 'tests', 'refactor', 'boilerplate', 'docs', 'other']).describe('What kind of task it is.'),
@@ -755,11 +767,14 @@ export function createCodexDelegationServer(
     interface Outcome {
       changes: FileChange[] | null
       diff: string
+      /** New files whose names say scratch or backup (leftovers.ts). */
+      leftovers?: string
       checks: string
       checksOk: boolean | null
     }
     const outcome = async (status: 'done' | 'error' | 'stopped', report: string, used?: { model?: string; effort?: string }): Promise<Outcome> => {
       let changes: FileChange[] | null = null
+      let leftovers: string | undefined
       let diff = ''
       let checks = ''
       let checksOk: boolean | null = null
@@ -767,6 +782,7 @@ export function createCodexDelegationServer(
         const after = await takeSnapshot(projectPath, 'after hand-off').catch(() => undefined)
         if (after) {
           changes = await changeStats(projectPath, before, after).catch(() => null)
+          if (changes?.length) leftovers = leftoverNote(await addedFiles(projectPath, before, after).catch(() => []))
           if (changes?.length && status === 'done') {
             diff = await diffSnapshots(projectPath, before, after).catch(() => '')
           }
@@ -799,12 +815,12 @@ export function createCodexDelegationServer(
         const since = request.startedAt
         attempt(() => markReworked(memoryDb(), projectId, changes!.map((c) => c.path), since, handoffId))
       }
-      return { changes, diff, checks, checksOk }
+      return { changes, diff, checks, checksOk, leftovers }
     }
 
     try {
       const { report: full, ok, model, effort } = await execute()
-      const { changes, diff, checks, checksOk } = await outcome(ok ? 'done' : 'error', full, { model, effort })
+      const { changes, diff, checks, checksOk, leftovers } = await outcome(ok ? 'done' : 'error', full, { model, effort })
 
       const summary =
         full.length > SUMMARY_CHARS
@@ -814,6 +830,7 @@ export function createCodexDelegationServer(
       if (changes) parts.push(changes.length ? `files changed: ${describeChanges(changes)}` : 'no files changed')
       const lines = [summary, `[${parts.join(' · ')}]`]
       if (checks) lines.push(`[${checks}]`)
+      if (leftovers) lines.push(leftovers)
       if (diff.trim()) {
         if (diff.length <= DIFF_INLINE_CHARS) {
           lines.push(`Diff:\n${diff.trim()}`)

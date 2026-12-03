@@ -2,6 +2,16 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.39.0 (2026-12-02)
+
+- **The local model can search Starwright's memory while it works.** Its new **recall** tool searches this project's memory and what's kept for the whole computer, such as where a tool is installed and how to run it.
+  - Before, it only had a short summary chosen before it started. Anything else it had to work out again, or install again.
+  - It can't save to memory: saving stays with Claude, since its reports aren't always right.
+  - Secrets in what it finds are hidden, as in a command's output.
+- **A hand-off's result points out files it seems to have left behind.** New files named like scratch or backups (`_debug.mjs`, `physics.js.bak`, `scratch.py`, `main.old.js`) are listed with a note to delete them unless the task wanted them.
+  - Before, they only appeared in the list of changed files. In one project the local model left three behind, and Claude had to notice each one.
+  - It applies to every agent's hand-offs. Files that were already there don't count.
+
 ## 0.38.1 (2026-12-02)
 
 - **The local model gets more time when it writes slowly,** instead of running out of time on work it was getting right. In one project it ran out of time on 6 of its 13 hand-offs: it wrote at 30-40 tokens a second and took about 40 s a step.

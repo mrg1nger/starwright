@@ -114,6 +114,12 @@ export async function changeStats(projectPath: string, from: string, to: string)
     })
 }
 
+/** Files in the second snapshot that weren't in the first. */
+export async function addedFiles(projectPath: string, from: string, to: string): Promise<string[]> {
+  const out = await git(projectPath, ['diff', '--name-only', '--diff-filter=A', from, to, '--', '.'])
+  return out.split('\n').filter(Boolean)
+}
+
 /**
  * What changed in the project since a snapshot, without recording a new one: lines added and
  * removed per file, and the files deleted. Built from a throwaway index, like takeSnapshot.

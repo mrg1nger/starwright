@@ -560,3 +560,27 @@ test('without scaleToSpeed (calibration), the limit stays as given', async () =>
     script = []
   }
 })
+
+test('with memory to search, it gets a read-only recall tool; without, it has no such tool', async () => {
+  const cwd = project({ 'a.txt': 'x\n' })
+  const asked: string[] = []
+  script = [{ calls: [['recall', { query: 'platformio' }]] }, { say: 'Found where it is.' }]
+  requests.length = 0
+  const activity: DelegationActivity[] = []
+  const recall = async (query: string): Promise<string> => (asked.push(query), `Remembered about "${query}":\n- [setup] PlatformIO: run it as python -m platformio (token sk-live-4f9a8b7c6d5e)`)
+  const result = await runLocalAgent({ task: 'Build it.', cwd, recall, env: { API_TOKEN: 'sk-live-4f9a8b7c6d5e' }, onActivity: (a) => activity.push(a) })
+  assert.equal(result.ok, true, result.error)
+  assert.deepEqual(asked, ['platformio'])
+  const offered = (requests[0] as unknown as { tools: { function: { name: string } }[] }).tools.map((t) => t.function.name)
+  assert.ok(offered.includes('recall'), offered.join(', '))
+  const answer = requests.at(-1)!.messages.find((m) => m.role === 'tool')!.content
+  assert.match(answer, /python -m platformio/)
+  assert.doesNotMatch(answer, /sk-live-4f9a8b7c6d5e/, 'secrets are hidden as in command output')
+  assert.ok(activity.some((a) => a.done && a.text === 'Recalled "platformio"' && a.ok === true))
+
+  script = [{ say: 'Done.' }]
+  requests.length = 0
+  await runLocalAgent({ task: 'Build it.', cwd })
+  const plain = (requests[0] as unknown as { tools: { function: { name: string } }[] }).tools.map((t) => t.function.name)
+  assert.ok(!plain.includes('recall'), 'calibration and runs without memory have only the six tools')
+})
