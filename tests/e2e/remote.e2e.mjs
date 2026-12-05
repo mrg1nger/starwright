@@ -241,6 +241,41 @@ try {
     await desktop.evaluate(`window.vibe.settings.update({ remoteReadOnly: false })`)
   })
 
+  await step('a paired device downloads a project file; secrets, paths outside and read-only are refused', async () => {
+    mkdirSync(join(project, 'reports'), { recursive: true })
+    const body = 'Sales report: 12 potions, 3 swords.\n'
+    writeFileSync(join(project, 'reports', 'sales 2026.txt'), body)
+    writeFileSync(join(project, '.env'), 'API_KEY=not-for-download\n')
+    const url = (path) => `/api/download?project=${PROJECT_ID}&path=${encodeURIComponent(path)}`
+    const get = (path, method = 'GET', withToken = true) => fetch(base + url(path), { method, headers: withToken ? { Authorization: `Bearer ${token}` } : {} })
+
+    const file = await get('reports/sales 2026.txt')
+    if (file.status !== 200) throw new Error(`the download answered ${file.status}`)
+    if ((await file.text()) !== body) throw new Error('the downloaded file differs')
+    const disposition = file.headers.get('content-disposition') ?? ''
+    if (!/^attachment;/.test(disposition) || !/filename\*=UTF-8''sales%202026\.txt/.test(disposition)) throw new Error(`Content-Disposition: ${disposition}`)
+    const head = await get('reports/sales 2026.txt', 'HEAD')
+    if (head.status !== 200 || head.headers.get('content-length') !== String(Buffer.byteLength(body))) throw new Error(`HEAD answered ${head.status}, length ${head.headers.get('content-length')}`)
+
+    const secret = await get('.env', 'HEAD')
+    const reason = decodeURIComponent(secret.headers.get('x-starwright-error') ?? '')
+    if (secret.status !== 403 || !/passwords or keys/.test(reason)) throw new Error(`.env answered ${secret.status}: ${reason}`)
+    if ((await get('.env')).status !== 403) throw new Error('.env was downloaded')
+    for (const outside of ['../outside.txt', join(project, 'shop.js'), '.git/config']) {
+      if ((await get(outside)).status !== 403) throw new Error(`${outside} was not refused`)
+    }
+    if ((await get('reports/sales 2026.txt', 'GET', false)).status !== 401) throw new Error('downloaded without pairing')
+
+    await desktop.evaluate(`window.vibe.settings.update({ remoteReadOnly: true })`)
+    try {
+      const readOnly = await get('reports/sales 2026.txt', 'HEAD')
+      const why = decodeURIComponent(readOnly.headers.get('x-starwright-error') ?? '')
+      if (readOnly.status !== 403 || !/read-only[\s\S]*full access/.test(why)) throw new Error(`read-only answered ${readOnly.status}: ${why}`)
+    } finally {
+      await desktop.evaluate(`window.vibe.settings.update({ remoteReadOnly: false })`)
+    }
+  })
+
   // ---- a real browser ----
 
   const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find((p) => existsSync(p))

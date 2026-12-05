@@ -3,7 +3,7 @@ import { createServer as createHttpServer, request as httpRequest, type Incoming
 import { createServer as createHttpsServer, request as httpsRequest, type ServerOptions as HttpsOptions } from 'https'
 import { connect as netConnect, type Socket } from 'net'
 import { connect as tlsConnect } from 'tls'
-import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { copyFileSync, createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { hostname, networkInterfaces } from 'os'
 import { extname, join, normalize, resolve, sep } from 'path'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -11,6 +11,8 @@ import type { RemoteStatus } from '@shared/types'
 import { getSettings } from '../settings/store'
 import { findPreview } from '../preview/preview'
 import { remotePanelResponse } from '../plugins/registry'
+import { getProject } from '../projects/store'
+import { attachmentHeader, downloadableFile } from '../files/projectFiles'
 import { addEventSink, hasChannel, invoke } from './bus'
 import {
   checkRemoteCall,
@@ -337,6 +339,52 @@ function serveFile(res: ServerResponse, file: string): void {
   res.end(readFileSync(file))
 }
 
+// ---- downloads ---------------------------------------------------------------------------
+
+/**
+ * One project file, saved onto the device (the Files pane's Download). The same rule as opening it
+ * there: a read-only device can't (it only sees the names), nor can anyone get a file that usually
+ * holds secrets. Streamed, so a big file isn't held in memory. HEAD answers the same without the
+ * file, so the page can check first and show why it can't, instead of leaving for an error page;
+ * the reason is in X-Starwright-Error.
+ */
+function download(req: IncomingMessage, res: ServerResponse, url: URL, device: Device): void {
+  const refuse = (status: number, message: string): void => {
+    res.writeHead(status, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Starwright-Error': encodeURIComponent(message)
+    })
+    res.end(req.method === 'HEAD' ? undefined : message)
+  }
+  const projectId = url.searchParams.get('project') ?? ''
+  const rel = url.searchParams.get('path') ?? ''
+  const check = checkRemoteCall('vibe:files:read', [projectId, rel], device.readOnly || getSettings().remoteReadOnly)
+  if (!check.allowed) return refuse(403, `${check.reason ?? 'Not allowed.'} Downloading a file needs full access.`)
+  const project = getProject(projectId)
+  if (!project) return refuse(404, "That project isn't in the list any more.")
+  let file: { full: string; name: string; size: number }
+  try {
+    file = downloadableFile(project.path, rel)
+  } catch (err) {
+    return refuse(403, (err as Error).message)
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': String(file.size),
+    'Content-Disposition': attachmentHeader(file.name),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  })
+  if (req.method === 'HEAD') return void res.end()
+  const stream = createReadStream(file.full)
+  stream.on('error', () => res.destroy())
+  req.on('close', () => stream.destroy())
+  stream.pipe(res)
+}
+
 // ---- the API ---------------------------------------------------------------------------
 
 /** Runs one action for a remote caller, with the read-only and desktop-only rules applied. */
@@ -392,6 +440,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, secure: boolean
   if (path === '/api/status') {
     return send(res, 200, { app: 'Starwright', version: app.getVersion(), device: device.name, readOnly: device.readOnly || getSettings().remoteReadOnly })
   }
+
+  if (path === '/api/download' && (req.method === 'GET' || req.method === 'HEAD')) return download(req, res, url, device)
 
   if (path === '/api/invoke' && req.method === 'POST') {
     if (!originOk(req, secure)) return send(res, 403, { error: 'Requests from other sites are not allowed.' })

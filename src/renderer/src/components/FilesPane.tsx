@@ -6,6 +6,26 @@ import Markdown from './Markdown'
 
 const inBrowser = window.vibe.host === 'browser'
 
+/**
+ * Over Remote access: saves the project file onto this device. Checked first (HEAD), so a refusal
+ * shows here with its reason instead of the page leaving for an error; then an ordinary download
+ * link, which the browser streams to disk (no copy held in the page).
+ */
+async function downloadFile(projectId: string, path: string): Promise<void> {
+  const url = `/api/download?project=${encodeURIComponent(projectId)}&path=${encodeURIComponent(path)}`
+  const check = await fetch(url, { method: 'HEAD', credentials: 'same-origin' })
+  if (!check.ok) {
+    const reason = check.headers.get('X-Starwright-Error')
+    throw new Error(reason ? decodeURIComponent(reason) : `Couldn't download it (${check.status}).`)
+  }
+  const link = document.createElement('a')
+  link.href = url
+  link.download = path.split('/').pop() || 'download'
+  document.body.append(link)
+  link.click()
+  link.remove()
+}
+
 /** A path kept left-to-right inside a box that cuts it at the start (direction: rtl), so its slashes stay put. */
 const ltr = (text: string): string => `\u200E${text}\u200E`
 
@@ -109,6 +129,7 @@ export default function FilesPane({ projectId, refreshToken, onMention }: Props)
           onBack={() => setSelected(null)}
           onMention={() => onMention(selected)}
           onOpen={() => window.vibe.files.open(projectId, selected).catch((err: Error) => setContentError(err.message))}
+          onDownload={() => downloadFile(projectId, selected).catch((err: Error) => setContentError(err.message))}
         />
       </div>
     )
@@ -207,7 +228,8 @@ function FileView({
   onShowRaw,
   onBack,
   onMention,
-  onOpen
+  onOpen,
+  onDownload
 }: {
   path: string
   content: ProjectFileContent | null
@@ -218,6 +240,7 @@ function FileView({
   onBack: () => void
   onMention: () => void
   onOpen: () => void
+  onDownload: () => void
 }) {
   const markdown = isMarkdownFile(path) && content?.kind === 'text'
   return (
@@ -244,6 +267,11 @@ function FileView({
         {!inBrowser && (
           <button onClick={onOpen} title="Open it in its own program on this computer">
             Open in editor
+          </button>
+        )}
+        {inBrowser && content && content.kind !== 'secret' && (
+          <button onClick={onDownload} title="Save a copy of this file on this device">
+            ⬇ Download
           </button>
         )}
       </div>

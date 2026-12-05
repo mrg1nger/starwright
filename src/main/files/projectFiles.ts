@@ -116,6 +116,27 @@ export async function listProjectFiles(root: string): Promise<ProjectFileList> {
   return { files: truncated ? files.slice(0, MAX_FILES) : files, changed, truncated }
 }
 
+/**
+ * A project file to download to a Remote access device: the same reach as the Files pane (inside the
+ * project, not .git, no link out), and never a file that usually holds secrets. Throws a message for
+ * the person when it can't be downloaded.
+ */
+export function downloadableFile(root: string, rel: unknown): { full: string; name: string; size: number } {
+  const full = safeProjectPath(root, rel)
+  if (!existsSync(full)) throw new Error("That file isn't there any more.")
+  const stat = statSync(full)
+  if (!stat.isFile()) throw new Error('That is a folder, not a file.')
+  const path = String(rel).replace(/\\/g, '/')
+  if (isSecretFile(path)) throw new Error("This kind of file usually holds passwords or keys, so it can't be downloaded.")
+  return { full, name: path.split('/').pop() || 'download', size: stat.size }
+}
+
+/** The Content-Disposition for a download: the name as it is, with a plain-letters stand-in for old browsers. */
+export function attachmentHeader(name: string): string {
+  const plain = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  return `attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
+}
+
 /** One file to show: its text (the start of a big one), a picture, or only its size (binary or secret). */
 export function readProjectFile(root: string, rel: string): ProjectFileContent {
   const full = safeProjectPath(root, rel)

@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { listProjectFiles, MAX_TEXT_BYTES, parseStatus, readProjectFile, safeProjectPath } from '../../src/main/files/projectFiles'
+import { attachmentHeader, downloadableFile, listProjectFiles, MAX_TEXT_BYTES, parseStatus, readProjectFile, safeProjectPath } from '../../src/main/files/projectFiles'
 import { checkRemoteCall } from '../../src/main/remote/auth'
 import { buildTree, filterFiles, formatSize, languageFor } from '@shared/fileTree'
 
@@ -172,4 +172,28 @@ test("from another device: the list is readable on a read-only connection, a fil
   const open = checkRemoteCall('vibe:files:open', ['p', 'a.js'], false)
   assert.equal(open.allowed, false)
   assert.match(open.reason ?? '', /computer running Starwright/)
+})
+
+test('downloading over Remote access: project files only, never one that holds secrets, under its own name', () => {
+  const dir = project()
+  try {
+    writeFileSync(join(dir, 'build.bin'), Buffer.from([0, 1, 2, 3]))
+    writeFileSync(join(dir, '.env'), 'KEY=1\n')
+    writeFileSync(join(dir, '.env.example'), 'KEY=\n')
+    assert.deepEqual(downloadableFile(dir, 'src/lib/util.js'), { full: join(dir, 'src', 'lib', 'util.js'), name: 'util.js', size: 35 })
+    assert.equal(downloadableFile(dir, 'build.bin').size, 4, 'a binary file downloads too (the pane can only show its size)')
+    assert.equal(downloadableFile(dir, '.env.example').name, '.env.example')
+    assert.throws(() => downloadableFile(dir, '.env'), /passwords or keys/)
+    assert.throws(() => downloadableFile(dir, 'src'), /folder/)
+    assert.throws(() => downloadableFile(dir, 'missing.txt'), /isn't there/)
+    for (const outside of ['../x.txt', join(dir, 'index.html'), '.git/config', '']) assert.throws(() => downloadableFile(dir, outside), /Not a file in this project/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a download keeps its name, with a plain stand-in for browsers that can't read the full one", () => {
+  assert.equal(attachmentHeader('report.txt'), `attachment; filename="report.txt"; filename*=UTF-8''report.txt`)
+  assert.equal(attachmentHeader('sales 2026 (final).txt'), `attachment; filename="sales 2026 (final).txt"; filename*=UTF-8''sales%202026%20%28final%29.txt`)
+  assert.equal(attachmentHeader('café "menu".md'), `attachment; filename="caf_ _menu_.md"; filename*=UTF-8''caf%C3%A9%20%22menu%22.md`)
 })

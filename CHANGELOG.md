@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.40.0 (2026-12-05)
+
+- **Download project files over Remote access.** In the Files tab on a phone or another computer's browser, an open file now has a **Download** button that saves a copy onto that device. It's most useful for files the tab can't show, such as builds, archives and databases.
+  - It needs full access, the same as opening a file there. A read-only device still only sees the names.
+  - Files that usually hold passwords or keys (`.env`, keys, certificates) can't be downloaded, the same as they aren't shown. Nothing outside the project folder or in `.git` can be reached.
+  - Big files go straight to the device's downloads rather than through the page. If a file can't be downloaded, the tab says why.
+  - On the computer itself, where the file is already, the button isn't shown.
+
 ## 0.39.1 (2026-12-03)
 
 - **A hand-off that needed a second go reports the work of both goes.** When an agent runs out of time part-way, it gets one more go to finish. The result only listed what changed in the second go: one that only checked the first go's work came back "no files changed", with no diff for Claude to review. The files changed, the diff, the checks and any leftover files now count from before the first go.
