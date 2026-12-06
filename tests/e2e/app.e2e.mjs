@@ -442,6 +442,8 @@ try {
         10_000
       )
       await shot('files-list')
+      // Downloading is for Remote access devices: on the computer the files are already here.
+      if (await evaluate(`!!document.querySelector('.file-download') || [...document.querySelectorAll('.files-bar button')].some((b) => b.textContent.includes('.zip'))`)) throw new Error('the desktop app shows download buttons')
       // Markdown is shown formatted, with a switch to its text.
       await fill('.files-filter', 'files-e2e')
       await click('files-e2e.md', '.files-tree .file-match')

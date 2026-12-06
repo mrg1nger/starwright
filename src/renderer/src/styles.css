@@ -4762,6 +4762,63 @@ textarea {
   background: var(--surface-raised);
 }
 
+/* A row with its ⬇ (Remote access only): the row takes the room, the button sits at the end. */
+.file-line {
+  display: flex;
+  align-items: center;
+}
+
+.file-line > .file-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-download {
+  flex: 0 0 auto;
+  min-width: 2rem;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.file-download:hover,
+.file-download:focus-visible {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.files-download-note {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0.6rem 0.4rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.files-download-note.failed {
+  color: var(--warning-text);
+}
+
+.files-download-note button {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: none;
+}
+
 .file-icon {
   flex: 0 0 0.8rem;
   color: var(--text-muted);

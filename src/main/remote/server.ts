@@ -12,7 +12,8 @@ import { getSettings } from '../settings/store'
 import { findPreview } from '../preview/preview'
 import { remotePanelResponse } from '../plugins/registry'
 import { getProject } from '../projects/store'
-import { attachmentHeader, downloadableFile } from '../files/projectFiles'
+import { attachmentHeader, downloadableFile, zipOfFolder } from '../files/projectFiles'
+import { writeZip, ZIP_MAX_BYTES, ZIP_MAX_FILES } from '../files/zipStream'
 import { addEventSink, hasChannel, invoke } from './bus'
 import {
   checkRemoteCall,
@@ -348,22 +349,32 @@ function serveFile(res: ServerResponse, file: string): void {
  * file, so the page can check first and show why it can't, instead of leaving for an error page;
  * the reason is in X-Starwright-Error.
  */
-function download(req: IncomingMessage, res: ServerResponse, url: URL, device: Device): void {
-  const refuse = (status: number, message: string): void => {
-    res.writeHead(status, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Starwright-Error': encodeURIComponent(message)
-    })
-    res.end(req.method === 'HEAD' ? undefined : message)
-  }
+/** A download that can't be: the reason as text, and in X-Starwright-Error for a HEAD check. */
+function refuseDownload(req: IncomingMessage, res: ServerResponse, status: number, message: string): void {
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Starwright-Error': encodeURIComponent(message)
+  })
+  res.end(req.method === 'HEAD' ? undefined : message)
+}
+
+/** The project to download from, if this device may: full access, as for opening a file in the pane. */
+function downloadProject(req: IncomingMessage, res: ServerResponse, url: URL, device: Device): { path: string } | undefined {
   const projectId = url.searchParams.get('project') ?? ''
-  const rel = url.searchParams.get('path') ?? ''
-  const check = checkRemoteCall('vibe:files:read', [projectId, rel], device.readOnly || getSettings().remoteReadOnly)
-  if (!check.allowed) return refuse(403, `${check.reason ?? 'Not allowed.'} Downloading a file needs full access.`)
+  const check = checkRemoteCall('vibe:files:read', [projectId, url.searchParams.get('path') ?? ''], device.readOnly || getSettings().remoteReadOnly)
+  if (!check.allowed) return void refuseDownload(req, res, 403, `${check.reason ?? 'Not allowed.'} Downloading needs full access.`)
   const project = getProject(projectId)
-  if (!project) return refuse(404, "That project isn't in the list any more.")
+  if (!project) return void refuseDownload(req, res, 404, "That project isn't in the list any more.")
+  return project
+}
+
+function download(req: IncomingMessage, res: ServerResponse, url: URL, device: Device): void {
+  const refuse = (status: number, message: string): void => refuseDownload(req, res, status, message)
+  const project = downloadProject(req, res, url, device)
+  if (!project) return
+  const rel = url.searchParams.get('path') ?? ''
   let file: { full: string; name: string; size: number }
   try {
     file = downloadableFile(project.path, rel)
@@ -383,6 +394,40 @@ function download(req: IncomingMessage, res: ServerResponse, url: URL, device: D
   stream.on('error', () => res.destroy())
   req.on('close', () => stream.destroy())
   stream.pipe(res)
+}
+
+/**
+ * A folder, or the whole project (no folder), as one .zip: the files the Files pane lists there,
+ * without the ones that usually hold secrets. Written as it's sent (zipStream.ts); its size isn't
+ * known ahead, so there's no Content-Length. HEAD checks it can be (there are files, within the limits).
+ */
+async function downloadZip(req: IncomingMessage, res: ServerResponse, url: URL, device: Device): Promise<void> {
+  const project = downloadProject(req, res, url, device)
+  if (!project) return
+  let zip: Awaited<ReturnType<typeof zipOfFolder>>
+  try {
+    zip = await zipOfFolder(project.path, url.searchParams.get('folder') ?? '', { files: ZIP_MAX_FILES, bytes: ZIP_MAX_BYTES })
+  } catch (err) {
+    return refuseDownload(req, res, 403, (err as Error).message)
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': attachmentHeader(zip.zipName),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    // How many files, and how many were left out for holding secrets (the page says so).
+    'X-Starwright-Files': String(zip.entries.length),
+    'X-Starwright-Left-Out': String(zip.secrets)
+  })
+  if (req.method === 'HEAD') return void res.end()
+  try {
+    await writeZip(zip.entries, res)
+    res.end()
+  } catch {
+    // Closed part-way, or a file went missing: the device sees a failed download, not a broken zip.
+    res.destroy()
+  }
 }
 
 // ---- the API ---------------------------------------------------------------------------
@@ -442,6 +487,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, secure: boolean
   }
 
   if (path === '/api/download' && (req.method === 'GET' || req.method === 'HEAD')) return download(req, res, url, device)
+  if (path === '/api/download-zip' && (req.method === 'GET' || req.method === 'HEAD')) return downloadZip(req, res, url, device)
 
   if (path === '/api/invoke' && req.method === 'POST') {
     if (!originOk(req, secure)) return send(res, 403, { error: 'Requests from other sites are not allowed.' })

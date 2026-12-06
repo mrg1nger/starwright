@@ -2,6 +2,20 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.41.0 (2026-12-05)
+
+- **Download straight from the Files list over Remote access, and whole folders as a .zip.**
+  - Every file and folder in the list has a ⬇ at the end of its row. A file saves onto the device as it is, with no need to open it first. A folder saves as one .zip, and **⬇ .zip** at the top saves the whole project.
+  - A .zip holds what the Files list shows there: no `node_modules` or other ignored folders. Files that usually hold passwords or keys are left out, and the list says how many.
+  - A .zip is written as it's sent, so nothing is held in memory or written to disk first. One download is at most 20,000 files and 2 GB; past that, download a folder inside it.
+  - As before, it needs full access, and the buttons only appear on a phone or another computer's browser.
+- **Starwright notes what it was doing when it stops responding.** On one computer it hung after updating to 0.40.0, and Windows recorded only that it hung. Now, when it stops responding for 5 seconds, it writes to `logs/hangs.log` in its data folder:
+  - which actions were under way;
+  - where it was in its code;
+  - how long the hang lasted, once it's over.
+  
+  Nothing leaves the computer. It can be read over Remote access, so the next freeze can be tracked down.
+
 ## 0.40.0 (2026-12-05)
 
 - **Download project files over Remote access.** In the Files tab on a phone or another computer's browser, an open file now has a **Download** button that saves a copy onto that device. It's most useful for files the tab can't show, such as builds, archives and databases.

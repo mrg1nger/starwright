@@ -1,4 +1,5 @@
 import { ipcMain, type WebContents } from 'electron'
+import { tracked } from '../diagnostics/hangWatch'
 
 // One registry of everything the screens can ask the app to do, shared by the
 // desktop window (Electron IPC) and Remote access (browsers and the API over
@@ -14,12 +15,15 @@ const listeners = new Map<string, Handler>()
 /** Drop-in for ipcMain.handle / ipcMain.on that also makes the channel callable remotely. */
 export const ipc = {
   handle(channel: string, handler: Handler): void {
-    ipcMain.handle(channel, handler)
-    invokers.set(channel, handler)
+    // Noted while under way, so a hang's log says what the screens were waiting for (hangWatch.ts).
+    const watched: Handler = (event, ...args) => tracked(channel, () => handler(event, ...args))
+    ipcMain.handle(channel, watched)
+    invokers.set(channel, watched)
   },
   on(channel: string, handler: Handler): void {
-    ipcMain.on(channel, handler)
-    listeners.set(channel, handler)
+    const watched: Handler = (event, ...args) => tracked(channel, () => handler(event, ...args))
+    ipcMain.on(channel, watched)
+    listeners.set(channel, watched)
   }
 }
 

@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'fs'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { simpleGit } from 'simple-git'
 import type { FileChange, ProjectFileContent, ProjectFileList } from '@shared/types'
 
@@ -129,6 +129,51 @@ export function downloadableFile(root: string, rel: unknown): { full: string; na
   const path = String(rel).replace(/\\/g, '/')
   if (isSecretFile(path)) throw new Error("This kind of file usually holds passwords or keys, so it can't be downloaded.")
   return { full, name: path.split('/').pop() || 'download', size: stat.size }
+}
+
+/**
+ * The files of a folder ('' for the whole project) to download as one .zip: the files the Files pane
+ * lists there (as .gitignore leaves them, so no node_modules or build output), minus the ones that
+ * usually hold secrets. Names in the zip start inside the folder ("src/a.js" from the project, "a.js"
+ * from src). Throws a message for the person when there's nothing to download or it's too big.
+ */
+export async function zipOfFolder(
+  root: string,
+  folder: unknown,
+  limits: { files: number; bytes: number }
+): Promise<{ entries: { name: string; full: string; mtime: Date }[]; bytes: number; secrets: number; zipName: string }> {
+  const dir = typeof folder === 'string' ? folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : ''
+  if (dir) {
+    const full = safeProjectPath(root, dir)
+    if (!existsSync(full) || !statSync(full).isDirectory()) throw new Error("That folder isn't there any more.")
+  }
+  const { files } = await listProjectFiles(root)
+  const prefix = dir ? `${dir}/` : ''
+  const inside = files.filter((f) => f.startsWith(prefix))
+  const entries: { name: string; full: string; mtime: Date }[] = []
+  let bytes = 0
+  let secrets = 0
+  for (const rel of inside) {
+    if (isSecretFile(rel)) {
+      secrets++
+      continue
+    }
+    let full: string
+    try {
+      full = safeProjectPath(root, rel)
+    } catch {
+      continue // a link out of the project: left out, as in the pane
+    }
+    const stat = statSync(full, { throwIfNoEntry: false })
+    if (!stat?.isFile()) continue
+    bytes += stat.size
+    entries.push({ name: rel.slice(prefix.length), full, mtime: stat.mtime })
+  }
+  if (!entries.length) throw new Error(secrets ? 'Everything there usually holds passwords or keys, so there is nothing to download.' : 'There are no files there to download.')
+  if (entries.length > limits.files) throw new Error(`That's ${entries.length.toLocaleString()} files, more than ${limits.files.toLocaleString()} in one download. Download a folder inside it instead.`)
+  if (bytes > limits.bytes) throw new Error(`That's ${Math.round(bytes / 1024 ** 2).toLocaleString()} MB, more than ${Math.round(limits.bytes / 1024 ** 2).toLocaleString()} MB in one download. Download a folder inside it instead.`)
+  const base = (dir ? dir.split('/').pop() : basename(resolve(root))) || 'project'
+  return { entries, bytes, secrets, zipName: `${base}.zip` }
 }
 
 /** The Content-Disposition for a download: the name as it is, with a plain-letters stand-in for old browsers. */

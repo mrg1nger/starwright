@@ -11,7 +11,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -266,8 +266,26 @@ try {
     }
     if ((await get('reports/sales 2026.txt', 'GET', false)).status !== 401) throw new Error('downloaded without pairing')
 
+    // A folder, and the whole project, as a .zip (without the .env).
+    const zipUrl = (folder) => `/api/download-zip?project=${PROJECT_ID}&folder=${encodeURIComponent(folder)}`
+    const folderZip = await fetch(base + zipUrl('reports'), { headers: { Authorization: `Bearer ${token}` } })
+    const zipBytes = Buffer.from(await folderZip.arrayBuffer())
+    if (folderZip.status !== 200 || zipBytes.readUInt32LE(0) !== 0x04034b50) throw new Error(`the folder zip answered ${folderZip.status}`)
+    if (!/filename="reports\.zip"/.test(folderZip.headers.get('content-disposition') ?? '')) throw new Error(`zip name: ${folderZip.headers.get('content-disposition')}`)
+    if (!zipBytes.includes(Buffer.from('sales 2026.txt'))) throw new Error('the zip lacks the file')
+    const whole = await fetch(base + zipUrl(''), { method: 'HEAD', headers: { Authorization: `Bearer ${token}` } })
+    if (whole.status !== 200 || whole.headers.get('x-starwright-left-out') !== '1') throw new Error(`whole project: ${whole.status}, left out ${whole.headers.get('x-starwright-left-out')}`)
+    const wholeBytes = Buffer.from(await (await fetch(base + zipUrl(''), { headers: { Authorization: `Bearer ${token}` } })).arrayBuffer())
+    if (wholeBytes.includes(Buffer.from('not-for-download')) || wholeBytes.includes(Buffer.from('.env'))) throw new Error('the .env went into the zip')
+    if ((await fetch(base + zipUrl('../'), { headers: { Authorization: `Bearer ${token}` } })).status !== 403) throw new Error('a folder outside was zipped')
+
+    // The hang log is there to read, and empty on a healthy start.
+    const hangs = await api('/api/invoke', { method: 'POST', token, body: { channel: 'vibe:diagnostics:hangs', args: [] } })
+    if (hangs.status !== 200 || !Array.isArray(hangs.json?.result)) throw new Error(`hang log: ${hangs.status} ${JSON.stringify(hangs.json)}`)
+
     await desktop.evaluate(`window.vibe.settings.update({ remoteReadOnly: true })`)
     try {
+      if ((await fetch(base + zipUrl(''), { method: 'HEAD', headers: { Authorization: `Bearer ${token}` } })).status !== 403) throw new Error('a read-only device got a zip')
       const readOnly = await get('reports/sales 2026.txt', 'HEAD')
       const why = decodeURIComponent(readOnly.headers.get('x-starwright-error') ?? '')
       if (readOnly.status !== 403 || !/read-only[\s\S]*full access/.test(why)) throw new Error(`read-only answered ${readOnly.status}: ${why}`)
@@ -375,6 +393,25 @@ try {
       return targets.some((t) => t.type === 'iframe' && /^http:\/\/localhost:\d+\/$/.test(t.url)) || (await browser.evaluate(`!!document.querySelector('iframe.preview-frame')?.src`))
     }, 'the relayed preview', 20_000)
     void frame
+  }, browser)
+
+  await step('in the browser, the Files pane has a ⬇ on each file and folder and one for the whole project, and a file downloads from its row', async () => {
+    const downloads = mkdtempSync(join(tmpdir(), 'vibeapp-remote-downloads-'))
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true }).catch(() =>
+      browser.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+    )
+    await browser.evaluate(`[...document.querySelectorAll('.chat-header button')].find((b) => b.textContent.trim().endsWith('Files'))?.click()`)
+    await waitFor(browser, `[...document.querySelectorAll('.files-tree .file-line')].some((l) => l.textContent.includes('shop.js') && l.querySelector('.file-download'))`, 'a ⬇ on the file rows', 15_000)
+    await waitFor(browser, `[...document.querySelectorAll('.files-tree .file-line')].some((l) => l.querySelector('.file-folder') && l.textContent.includes('reports') && l.querySelector('.file-download'))`, 'a ⬇ on the folder rows', 5000)
+    if (!(await browser.evaluate(`[...document.querySelectorAll('.files-bar button')].some((b) => b.textContent.includes('.zip'))`))) throw new Error('no whole-project .zip button')
+    await browser.evaluate(`[...document.querySelectorAll('.files-tree .file-line')].find((l) => l.textContent.includes('shop.js')).querySelector('.file-download').click()`)
+    await until(async () => existsSync(join(downloads, 'shop.js')) && readFileSync(join(downloads, 'shop.js'), 'utf8').includes('potion costs 25 gold'), 'shop.js saved by the browser', 15_000)
+    await browser.evaluate(`[...document.querySelectorAll('.files-bar button')].find((b) => b.textContent.includes('.zip')).click()`)
+    await waitFor(browser, `/Downloading \\d+ files as a \\.zip \\(1 left out/.test(document.querySelector('.files-download-note')?.textContent ?? '')`, 'the zip note', 15_000)
+    await until(async () => readdirSync(downloads).some((f) => f.endsWith('.zip') && !f.endsWith('.crdownload')), 'the project zip saved by the browser', 20_000)
+    // Back to the preview, for the steps after.
+    await browser.evaluate(`[...document.querySelectorAll('.chat-header button')].find((b) => b.textContent.trim().endsWith('Preview'))?.click()`)
+    await waitFor(browser, `!!document.querySelector('iframe.preview-frame')`, 'the preview again', 20_000)
   }, browser)
 
   await step('Point works in the relayed preview', async () => {

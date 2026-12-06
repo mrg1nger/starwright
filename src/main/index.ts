@@ -2,7 +2,8 @@ import { app, shell, BrowserWindow, protocol } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpcHandlers } from './ipc/handlers'
-import { broadcaster } from './remote/bus'
+import { broadcaster, ipc } from './remote/bus'
+import { recentHangs, startHangWatch, stopHangWatch } from './diagnostics/hangWatch'
 import { registerRemoteHandlers } from './remote/ipc'
 import { registerPluginHandlers } from './plugins/ipc'
 import { PANEL_SCHEME, panelResponse } from './plugins/registry'
@@ -143,6 +144,11 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
+  // What Starwright was doing if it stops responding, in logs/hangs.log (read with vibe:diagnostics:hangs).
+  const hangLog = join(app.getPath('userData'), 'logs', 'hangs.log')
+  startHangWatch(hangLog, app.getVersion())
+  ipc.handle('vibe:diagnostics:hangs', () => recentHangs(hangLog))
+
   // A restore chosen last time goes in place before anything opens the data.
   applyPendingRestore()
   // LM Studio models Starwright loaded: unloaded again once unused for a while.
@@ -220,6 +226,7 @@ app.on('will-quit', () => {
   stopAllChildren()
   closeAllTerminals()
   stopMemorySearch()
+  stopHangWatch()
   void stopRemote()
   requestClassifier.dispose()
 })
