@@ -1594,6 +1594,37 @@ try {
     if (!(after > 0 && after < before)) throw new Error(`the chat didn't shrink: ${before} -> ${after}`)
   })
 
+  await step('a message typed while a request runs waits in line, can be changed, holds after Stop, and goes on Resume', async () => {
+    await send('Run this command and wait for it, then reply with just DONE: node -e "setTimeout(() => console.log(1), 60000)"')
+    // The box stays open while it runs: Enter puts the message in line.
+    await type('Reply with just the word QUEUED-ONE.')
+    await waitFor(`document.querySelector('.queue-list')?.innerText.includes('QUEUED-ONE')`, 'the message to wait in line')
+    if (!/1 waiting/.test(await evaluate(`document.querySelector('.queue-list').innerText`))) throw new Error('the line does not say 1 waiting')
+    // Changed while it waits.
+    await click('✎', '.queue-icon')
+    await fill('.queue-edit textarea', 'Reply with just the word QUEUED-TWO.')
+    await click('Save', '.queue-edit button')
+    await waitFor(`document.querySelector('.queue-list')?.innerText.includes('QUEUED-TWO')`, 'the changed message')
+    await shot('queue-waiting')
+    // Stop holds the line (the user may want to change course) until Resume.
+    await click('Stop', 'button.chat-stop')
+    await idle(60_000)
+    await waitFor(`/pressed Stop/.test(document.querySelector('.queue-list')?.innerText ?? '')`, 'the line to say it is paused')
+    await shot('queue-paused')
+    await sleep(2500)
+    if (/QUEUED-TWO/.test(await lastReply())) throw new Error('the queued message went after Stop')
+    await click('Resume', '.queue-list button')
+    await waitFor(`!document.querySelector('.queue-list')`, 'the line to empty', 30_000)
+    await waitFor(
+      `/QUEUED-TWO/.test([...document.querySelectorAll('.chat-item-assistant_text')].at(-1)?.innerText ?? '')`,
+      'the queued message to be answered',
+      180_000
+    )
+    await idle(180_000)
+    // It shows in the chat as an ordinary message of the user's.
+    if (!(await chatText()).includes('Reply with just the word QUEUED-TWO.')) throw new Error('the queued message is not in the chat')
+  })
+
   await step('Stop ends a running request', async () => {
     await send('Write a 400-line file big.js with many small, fully commented utility functions. Do it yourself.')
     await sleep(6000)

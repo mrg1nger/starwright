@@ -96,6 +96,8 @@ export type VibeEvent =
   | { type: 'deploy_recipe_ready'; name: string; steps: number }
   /** A schedule started (a request's own message follows in the chat as usual). */
   | { type: 'scheduled_run'; scheduleId: string; name: string; what: string; text?: string }
+  /** A message that waited in line started (its own message follows in the chat as usual). */
+  | { type: 'queued_run'; text: string; mode: QueuedMessage['mode']; images: number; pointedAt: boolean; left: number }
   /** A message sent the cheap question way turned out to need a command run (a server's state, say): it goes on as a build request. */
   | { type: 'ask_rerouted'; text: string }
   /** A schedule ran something with no AI (Deploy, a site check) or was skipped: a line in the chat. */
@@ -263,6 +265,31 @@ export interface ImageAttachment {
   mediaType: string
   /** Base64, no data: prefix. */
   data: string
+}
+
+/** A message typed while a request was running, waiting to go after it. */
+export interface QueuedMessage {
+  id: string
+  text: string
+  /** As it was when typed: Build, Plan or Ask. */
+  mode: 'build' | 'plan' | 'ask'
+  addedAt: string
+  images?: ImageAttachment[]
+  picked?: PickedElement
+  /** For the screens, which get the counts and not the pictures themselves. */
+  pictures?: number
+  pointedAt?: boolean
+}
+
+/** Why the line isn't moving: 'waiting' carries on by itself once the user answers; the others need Resume. */
+export interface QueuePause {
+  reason: 'stopped' | 'error' | 'restart' | 'failed' | 'waiting'
+  text: string
+}
+
+export interface QueueState {
+  items: QueuedMessage[]
+  paused: QueuePause | null
 }
 
 /** An element the user pointed at in the live preview. */

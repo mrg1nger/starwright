@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { applyRemoteSettings } from '../remote/server'
+import { addToQueue, editQueued, getQueue, initQueue, moveQueued, removeQueued, resumeQueue, sendQueuedNow, watchQueueEvent, type QueueInput } from '../chat/queue'
 import type {
   AppSettings,
   CliName,
@@ -1067,6 +1068,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     observeRequestLog(args[0] as string, args[1] as VibeEvent)
     recordRunEvent(args[0] as string, args[1] as VibeEvent)
     if ((args[1] as VibeEvent).type === 'turn_complete') autoBackup(args[0] as string)
+    watchQueueEvent(args[0] as string, args[1] as VibeEvent)
   })
   const projectBusy = (projectId: string): boolean =>
     !!getSession(projectId)?.isBusy() || asks.has(projectId) || takeovers.has(projectId) || startingRequests.has(projectId) || isDeploying(projectId)
@@ -1078,6 +1080,43 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   )
   // The message of a request still being got ready: not in the saved chat yet, so the chat adds it.
   ipc.handle('vibe:chat:starting', (_event, projectId: string) => startingRequests.get(projectId) ?? null)
+  // Messages typed while a request runs wait in line and go one at a time once the project is free.
+  initQueue({
+    busy: projectBusy,
+    start: async (projectId, message) => {
+      const path = getProject(projectId)?.path
+      if (!path) throw new Error("This project isn't in Starwright any more.")
+      if (message.mode === 'ask') {
+        await invoke('vibe:chat:ask', [projectId, path, message.text])
+        return
+      }
+      // As if typed now: Plan goes as a plan; Build may still be answered as a quick question or offered a plan first.
+      const planning = message.mode === 'plan'
+      return (await invoke('vibe:chat:send', [
+        projectId,
+        path,
+        message.text,
+        message.picked,
+        message.images,
+        planning,
+        planning ? { mode: 'plan' } : undefined
+      ])) as { snapshot?: string; thumbnails?: string[] } | undefined
+    },
+    chatEvent: scheduleChat,
+    changed: (projectId, state) => getSender()?.send('vibe:queue:changed', projectId, state),
+    sent: (projectId, text, result) => getSender()?.send('vibe:queue:sent', projectId, text, result),
+    file: join(app.getPath('userData'), 'queued-messages.json')
+  })
+  ipc.handle('vibe:queue:list', (_event, projectId: string) => getQueue(String(projectId)))
+  ipc.handle('vibe:queue:add', (_event, projectId: string, input: QueueInput) => {
+    if (!getProject(String(projectId))) throw new Error("That project isn't in Starwright.")
+    return addToQueue(String(projectId), input)
+  })
+  ipc.handle('vibe:queue:edit', (_event, projectId: string, id: string, text: string) => editQueued(String(projectId), String(id), String(text ?? '')))
+  ipc.handle('vibe:queue:remove', (_event, projectId: string, id: string) => removeQueued(String(projectId), String(id)))
+  ipc.handle('vibe:queue:move', (_event, projectId: string, id: string, by: number) => moveQueued(String(projectId), String(id), by < 0 ? -1 : 1))
+  ipc.handle('vibe:queue:resume', (_event, projectId: string) => resumeQueue(String(projectId)))
+  ipc.handle('vibe:queue:sendNow', (_event, projectId: string, id: string) => sendQueuedNow(String(projectId), String(id)))
   scheduleEvents.on('changed', (projectId: string) => getSender()?.send('vibe:schedules:changed', projectId))
   scheduleEvents.on('ready', (projectId: string, s: Schedule) =>
     scheduleChat(projectId, { type: 'schedule_ready', scheduleId: s.id, name: s.name, summary: summarizeSchedule(s) })

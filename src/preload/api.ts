@@ -28,6 +28,8 @@ import type {
   RouteWork,
   WorkRoute,
   PickedElement,
+  QueuedMessage,
+  QueueState,
   PreviewProblem,
   PreviewState,
   ProjectRecord,
@@ -423,6 +425,32 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
         const listener = (_event: unknown, projectId: string): void => cb(projectId)
         ipcRenderer.on('vibe:deploy:changed', listener)
         return () => ipcRenderer.removeListener('vibe:deploy:changed', listener)
+      }
+    },
+
+    /** Messages typed while a request runs, waiting to go after it (one line per project, shared by every screen). */
+    queue: {
+      list: (projectId: string): Promise<QueueState> => ipcRenderer.invoke('vibe:queue:list', projectId),
+      add: (
+        projectId: string,
+        input: { text: string; mode: QueuedMessage['mode']; images?: ImageAttachment[]; picked?: PickedElement }
+      ): Promise<QueuedMessage> => ipcRenderer.invoke('vibe:queue:add', projectId, input),
+      edit: (projectId: string, id: string, text: string): Promise<void> => ipcRenderer.invoke('vibe:queue:edit', projectId, id, text),
+      remove: (projectId: string, id: string): Promise<void> => ipcRenderer.invoke('vibe:queue:remove', projectId, id),
+      move: (projectId: string, id: string, by: -1 | 1): Promise<void> => ipcRenderer.invoke('vibe:queue:move', projectId, id, by),
+      resume: (projectId: string): Promise<void> => ipcRenderer.invoke('vibe:queue:resume', projectId),
+      sendNow: (projectId: string, id: string): Promise<void> => ipcRenderer.invoke('vibe:queue:sendNow', projectId, id),
+      onChanged: (cb: (projectId: string, state: QueueState) => void): (() => void) => {
+        const listener = (_event: unknown, projectId: string, state: QueueState): void => cb(projectId, state)
+        ipcRenderer.on('vibe:queue:changed', listener)
+        return () => ipcRenderer.removeListener('vibe:queue:changed', listener)
+      },
+      /** A queued message started: its Undo point and picture thumbnails, for the message the chat shows. */
+      onSent: (cb: (projectId: string, text: string, result: { snapshot?: string; thumbnails?: string[] }) => void): (() => void) => {
+        const listener = (_event: unknown, projectId: string, text: string, result: { snapshot?: string; thumbnails?: string[] }): void =>
+          cb(projectId, text, result)
+        ipcRenderer.on('vibe:queue:sent', listener)
+        return () => ipcRenderer.removeListener('vibe:queue:sent', listener)
       }
     },
 

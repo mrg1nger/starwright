@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.42.0 (2026-12-08)
+
+- **Queue your next message while a request is running.** The message box stays open while Starwright works. Type the next thing and press Enter (or **⏳ Queue**): it waits in line above the box and goes by itself as soon as the request before it is done.
+  - Each waiting message can be changed (✎), moved up or down, or removed (✕) before it goes. Several can wait, and they go one at a time, in order, as Build, Plan or Ask (whichever was picked when you typed it). Pictures and a part you pointed at go with it.
+  - The line waits for you instead of carrying on when the request before needs you: after **Stop** or a problem it pauses until you press **▶ Resume**; while a plan waits for approval, or Starwright asks how to go on (plan it first? let Codex do it?), it carries on once that's answered.
+  - It's kept by Starwright itself, not the window: it keeps going while you look at another project or Settings, a phone over Remote access sees and changes the same line, and it survives a restart (paused then, so nothing starts on its own).
+  - Each message still gets its own Undo, so undo, preview and the review work as they always have.
+
 ## 0.41.0 (2026-12-05)
 
 - **Download straight from the Files list over Remote access, and whole folders as a .zip.**

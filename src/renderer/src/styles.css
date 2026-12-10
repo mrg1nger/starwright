@@ -5428,3 +5428,107 @@ textarea {
 .eq-cal-suggest li span {
   color: var(--text-muted);
 }
+
+/* Messages waiting to go after the request that's running. */
+.queue-list {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.queue-list.paused {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.queue-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.queue-status {
+  opacity: 0.85;
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-items {
+  margin: 4px 0 0;
+  padding: 0 0 0 1.4em;
+  max-height: 9.5em;
+  overflow-y: auto;
+}
+
+.queue-item {
+  padding: 2px 0;
+}
+
+.queue-item > .queue-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.queue-item:not(:has(.queue-edit)) {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.queue-item:not(:has(.queue-edit)) > .queue-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-mode {
+  margin-right: 0.4em;
+  font-weight: 600;
+}
+
+.queue-extra {
+  opacity: 0.75;
+}
+
+.queue-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.queue-icon {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.queue-icon:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.queue-icon:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.queue-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  resize: vertical;
+}
+
+.chat-input-row button.chat-queue {
+  white-space: nowrap;
+}

@@ -4,6 +4,7 @@ import { elapsedText, liveSummary } from '@shared/live'
 import { likelyHelper } from '@shared/balance'
 import { SUBTASK_TOOL_NAME, agentOfRoutedNote } from '@shared/handoff'
 import type {
+  QueueState,
   ConfirmationRequest,
   DelegationActivity,
   LiveTokens,
@@ -39,6 +40,7 @@ import { detectSecrets, type DetectedSecret } from '@shared/secretPatterns'
 import { usePhone } from '../lib/usePhone'
 import { useCompactWhenCrowded } from '../lib/useCompactWhenCrowded'
 import PlanCard from '../components/PlanCard'
+import QueueList from '../components/QueueList'
 
 interface ChatViewProps {
   project: ProjectRecord
@@ -294,6 +296,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
   const [items, setItems] = useState<ChatItem[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
+  /** Messages typed while a request runs, waiting to go after it (kept by the main process, shared by every screen). */
+  const [queue, setQueue] = useState<QueueState>({ items: [], paused: null })
   /** When the request now running started (as seen here), and Claude's live token counts per turn. */
   const [busySince, setBusySince] = useState(0)
   const [liveTurns, setLiveTurns] = useState<Record<number, LiveTokens>>({})
@@ -707,6 +711,18 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             setBusy(true)
             return [...prev, notice, { kind: 'user_text', text: event.text }]
           }
+          case 'queued_run':
+            // Reopened, the message itself follows from the history; live, it's added here.
+            if (isReplay) return prev
+            setBusy(true)
+            return [
+              ...prev,
+              {
+                kind: 'user_text',
+                text: event.text,
+                attachment: event.pointedAt ? 'the part you pointed at' : undefined
+              }
+            ]
           case 'ask_rerouted':
             // The build request that follows is running now (live); reopened, it follows from the history.
             if (!isReplay) setBusy(true)
@@ -1017,6 +1033,60 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
     [project, onError, askMode, mode]
   )
 
+  // The line of waiting messages: loaded when the chat opens, then kept up to date from every screen.
+  useEffect(() => {
+    let cancelled = false
+    setQueue({ items: [], paused: null })
+    window.vibe.queue
+      .list(project.id)
+      .then((state) => {
+        if (!cancelled) setQueue(state)
+      })
+      .catch(() => undefined)
+    const unsubChanged = window.vibe.queue.onChanged((projectId, state) => {
+      if (projectId === project.id) setQueue(state)
+    })
+    // A queued message started: give the message the chat shows its Undo point and picture thumbnails.
+    const unsubSent = window.vibe.queue.onSent((projectId, text, result) => {
+      if (projectId !== project.id) return
+      setItems((prev) => {
+        const at = prev.findLastIndex((item) => item.kind === 'user_text' && item.text === text && !item.snapshot)
+        if (at === -1) return prev
+        return prev.map((item, i) =>
+          i === at && item.kind === 'user_text'
+            ? { ...item, snapshot: result.snapshot, images: result.thumbnails?.length ? result.thumbnails : item.images }
+            : item
+        )
+      })
+    })
+    return () => {
+      cancelled = true
+      unsubChanged()
+      unsubSent()
+    }
+  }, [project.id])
+
+  /** Puts a message in line behind the request that's running (as Build, Plan or Ask, as chosen now). */
+  const queueMessage = useCallback(
+    async (text: string, element?: PickedElement, images: PendingImage[] = []) => {
+      const queuedMode = askMode && !element && images.length === 0 ? 'ask' : mode === 'plan' ? 'plan' : 'build'
+      try {
+        await window.vibe.queue.add(project.id, { text, mode: queuedMode, images: images.map(toAttachment), picked: element })
+      } catch (err) {
+        onError(`Couldn't queue that: ${(err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+        // Nothing lost: it goes back in the box.
+        setInput((now) => now || text)
+      }
+    },
+    [project.id, askMode, mode, onError]
+  )
+
+  const queueAction = useCallback(
+    (what: string, run: () => Promise<void>) =>
+      run().catch((err: Error) => onError(`Couldn't ${what}: ${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)),
+    [onError]
+  )
+
   // Moves this chat into a new Claude session seeded with a summary, so it stops re-reading everything.
   // Shrinks the conversation in place (after saving what only it knows).
   const handleCompact = useCallback(async () => {
@@ -1057,7 +1127,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
   const handleSend = useCallback(() => {
     const images = pendingImages
     const text = input.trim() || (images.length ? 'Take a look at this.' : '')
-    if (!text || busy) return
+    if (!text) return
     setInput('')
     setPendingImages([])
     const element = picked ?? undefined
@@ -1069,8 +1139,10 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
       setPendingSecret({ text, element, images, found: found.map((f) => ({ ...f, saveAs: f.name })) })
       return
     }
-    sendMessage(text, element, images)
-  }, [input, busy, picked, pendingImages, sendMessage])
+    // While a request runs, it waits in line and goes after it.
+    if (busy) void queueMessage(text, element, images)
+    else sendMessage(text, element, images)
+  }, [input, busy, picked, pendingImages, sendMessage, queueMessage])
 
   const addImageFiles = useCallback(
     async (files: File[]) => {
@@ -1114,8 +1186,9 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
       return
     }
     setPendingSecret(null)
-    sendMessage(text, pendingSecret.element, pendingSecret.images)
-  }, [pendingSecret, project.id, sendMessage, onError])
+    if (busyRef.current) void queueMessage(text, pendingSecret.element, pendingSecret.images)
+    else sendMessage(text, pendingSecret.element, pendingSecret.images)
+  }, [pendingSecret, project.id, sendMessage, queueMessage, onError])
 
   const handleFixLeaks = useCallback(
     (message: string) => {
@@ -1785,6 +1858,16 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             </div>
           )}
 
+          <QueueList
+            queue={queue}
+            busy={busy}
+            onEdit={(id, text) => queueAction('change it', () => window.vibe.queue.edit(project.id, id, text))}
+            onRemove={(id) => void queueAction('remove it', () => window.vibe.queue.remove(project.id, id))}
+            onMove={(id, by) => void queueAction('move it', () => window.vibe.queue.move(project.id, id, by))}
+            onResume={() => void queueAction('resume', () => window.vibe.queue.resume(project.id))}
+            onSendNow={(id) => void queueAction('send it', () => window.vibe.queue.sendNow(project.id, id))}
+          />
+
           {!askMode &&
             !busy &&
             contextTokens >= noteThreshold() &&
@@ -1819,7 +1902,6 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           <div className="chat-mode-switch" role="group" aria-label="Message type">
             <button
               className={mode === 'build' ? 'active' : ''}
-              disabled={busy}
               title="Build: Claude and Codex work on your project"
               onClick={() => setMode('build')}
             >
@@ -1827,7 +1909,6 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             </button>
             <button
               className={mode === 'plan' ? 'active' : ''}
-              disabled={busy}
               title="Plan: Claude looks around and proposes a plan; nothing changes until you approve it"
               onClick={() => setMode('plan')}
             >
@@ -1835,7 +1916,6 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             </button>
             <button
               className={mode === 'ask' ? 'active' : ''}
-              disabled={busy}
               title="Ask: get an answer about your project without changing any files"
               onClick={() => setMode('ask')}
             >
@@ -1861,7 +1941,6 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             <button
               className="chat-attach"
               onClick={() => fileInputRef.current?.click()}
-              disabled={busy}
               title="Attach images (you can also paste or drag them in)"
             >
               📎
@@ -1899,7 +1978,9 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 }
               }}
               placeholder={
-                askMode
+                busy
+                  ? 'Type your next message: it waits in line and goes when this one is done…'
+                  : askMode
                   ? 'Ask a question about your project…'
                   : mode === 'plan'
                   ? 'What do you want to build? Claude will plan it first…'
@@ -1909,18 +1990,32 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                     ? 'What should Claude do with this?'
                     : 'Tell Starwright what to build…'
               }
-              title="Enter to send · Shift+Enter for a new line · paste or drop images · drag the edge to resize"
-              disabled={busy}
+              title={
+                busy
+                  ? 'Enter to put it in line (it goes when this request is done) · Shift+Enter for a new line'
+                  : 'Enter to send · Shift+Enter for a new line · paste or drop images · drag the edge to resize'
+              }
             />
             {busy ? (
-              <button
-                className="chat-stop"
-                onClick={handleStop}
-                disabled={stopping}
-                title="Stop Claude (and any Codex work) right now"
-              >
-                {stopping ? 'Stopping…' : '■ Stop'}
-              </button>
+              <>
+                {(input.trim() || pendingImages.length > 0) && (
+                  <button className="chat-queue" onClick={handleSend} title="Put it in line: it goes when this request is done">
+                    ⏳ Queue
+                  </button>
+                )}
+                <button
+                  className="chat-stop"
+                  onClick={handleStop}
+                  disabled={stopping}
+                  title={
+                    queue.items.length
+                      ? 'Stop Claude (and any Codex work) right now. The waiting messages stay, paused until you Resume.'
+                      : 'Stop Claude (and any Codex work) right now'
+                  }
+                >
+                  {stopping ? 'Stopping…' : '■ Stop'}
+                </button>
+              </>
             ) : (
               <button onClick={handleSend} disabled={!input.trim() && pendingImages.length === 0}>
                 Send
