@@ -45,6 +45,11 @@ export interface BackgroundDeps {
   chooseAgent: () => Promise<BackgroundAgent | string>
   /** Runs the helper in the copy. */
   run: (job: HelperRun) => Promise<{ ok: boolean; report: string }>
+  /**
+   * Reviews the finished work (the diff from where it started): what to say about it, and what the helper
+   * should fix first when the review found real problems. Left out: not reviewed.
+   */
+  review?: (job: HelperRun, diff: string) => Promise<{ note: string; fix?: string }>
   chatEvent: (projectId: string, event: VibeEvent) => void
   /** Saves the message the result comes in as, with its Undo point. */
   userMessage: (projectId: string, text: string, snapshot: string) => void
@@ -62,6 +67,8 @@ interface Job extends BackgroundJob {
   base: string
   after?: string
   report?: string
+  /** What the review said, for the message it comes in with. */
+  review?: string
   abort: AbortController
 }
 
@@ -168,9 +175,46 @@ async function work(job: Job): Promise<void> {
     // Half-done work isn't brought in: the to-do stays on the list for another go.
     return finish(job, { phase: 'failed', report: result.report, message: 'It changed some files but did not finish, so none of it was brought in.' })
   }
+  if (deps.review) {
+    const reviewed = await reviewFirst(job)
+    if (reviewed === 'stopped') return finish(job, { phase: 'stopped' })
+  }
   job.status = 'ready'
   changed(job)
   await tryBringIn(job)
+}
+
+/** The review, in the copy, before the work comes in; real problems go back to the helper for one round. */
+async function reviewFirst(job: Job): Promise<'stopped' | void> {
+  if (!deps?.review || !job.after) return
+  job.status = 'reviewing'
+  changed(job)
+  const helper = (text: string): HelperRun => ({
+    projectId: job.projectId,
+    projectPath: job.projectPath,
+    folder: job.folder,
+    text,
+    agent: job.agent,
+    signal: job.abort.signal
+  })
+  const diff = await git(job.projectPath, ['diff', '--no-color', job.base, job.after]).catch(() => '')
+  const verdict = await deps.review(helper(job.text), diff).catch((err: Error) => ({ note: `Not reviewed: ${err.message}`, fix: undefined }))
+  if (jobs.get(job.projectId) !== job || job.abort.signal.aborted) return 'stopped'
+  job.review = verdict.note
+  if (!verdict.fix) return
+  const who = job.agent === 'cline' ? 'Cline' : 'Codex'
+  job.status = 'fixing'
+  changed(job)
+  let again: { ok: boolean; report: string }
+  try {
+    again = await deps.run(helper(verdict.fix))
+  } catch (err) {
+    again = { ok: false, report: (err as Error).message }
+  }
+  if (jobs.get(job.projectId) !== job || job.abort.signal.aborted) return 'stopped'
+  job.after = await takeSnapshot(job.folder, `background fixed: ${job.text}`).catch(() => job.after)
+  job.review += again.ok ? ` ${who} fixed them before it came in.` : ` ${who} couldn't fix them, so check its work (or Undo).`
+  job.report = `${job.report ?? ''}\n\nAfter the review:\n${again.report}`.trim()
 }
 
 /** Brings a finished job's work in once the project is free (checked again every few seconds). */
@@ -190,7 +234,7 @@ async function tryBringIn(job: Job, choice?: 'theirs' | 'ours'): Promise<void> {
       job.clash = merged.clash
       changed(job)
       if (choice) throw new Error(`Even so, ${merged.clash.join(', ')} couldn't be merged (a file one side deleted and the other changed).`)
-      deps.chatEvent(job.projectId, { type: 'background', phase: 'clash', id: job.id, text: job.text, agent: job.agent, clash: merged.clash, report: job.report })
+      deps.chatEvent(job.projectId, { type: 'background', phase: 'clash', id: job.id, text: job.text, agent: job.agent, clash: merged.clash, report: job.report, review: job.review })
       return
     }
     const oursTree = await git(job.projectPath, ['rev-parse', `${ours}^{tree}`])
@@ -210,7 +254,7 @@ async function tryBringIn(job: Job, choice?: 'theirs' | 'ours'): Promise<void> {
     await restoreSnapshot(job.projectPath, commit)
     const files = await changeStats(job.projectPath, ours, commit).catch(() => [])
     if (job.todoId) deps.todoDone(job.projectId, job.todoId)
-    finish(job, { phase: 'applied', snapshot: ours, files, report: job.report, message })
+    finish(job, { phase: 'applied', snapshot: ours, files, report: job.report, review: job.review, message })
   } catch (err) {
     if (jobs.get(job.projectId) !== job) return
     if (job.status === 'bringing') {
@@ -261,7 +305,7 @@ export function stopBackground(projectId: string): void {
   finish(job, { phase: 'stopped' })
 }
 
-function finish(job: Job, outcome: { phase: 'applied' | 'nothing' | 'failed' | 'stopped' | 'discarded'; report?: string; message?: string; snapshot?: string; files?: { path: string; added: number; removed: number }[] }): void {
+function finish(job: Job, outcome: { phase: 'applied' | 'nothing' | 'failed' | 'stopped' | 'discarded'; report?: string; review?: string; message?: string; snapshot?: string; files?: { path: string; added: number; removed: number }[] }): void {
   if (jobs.get(job.projectId) !== job) return
   jobs.delete(job.projectId)
   changed(job, true)

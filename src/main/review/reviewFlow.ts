@@ -90,7 +90,7 @@ function projectRelative(projectPath: string, input: unknown): string | null {
 }
 
 /** Why Codex can't review right now, or null when it can. */
-function reviewBlocked(): string | null {
+export function reviewBlocked(): string | null {
   if (!getSettings().codexReview) return 'skipped: reviews switched off'
   const codex = peekUsage('codex')
   if (codex?.status === 'error') return "skipped: Codex not available" // not installed or not logged in

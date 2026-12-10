@@ -36,11 +36,11 @@ export interface ReviewResult {
   findings: ReviewFinding[]
 }
 
-export function reviewPrompt(request: string, diff: string): string {
+export function reviewPrompt(request: string, diff: string, who = 'Claude'): string {
   const truncated = diff.length > MAX_DIFF_CHARS
-  return `You are reviewing code changes that another AI coding agent (Claude) just made in this project. You're in a read-only sandbox: read any files you need for context, but don't change anything.
+  return `You are reviewing code changes that another AI coding agent (${who}) just made in this project. You're in a read-only sandbox: read any files you need for context, but don't change anything.
 
-What the user asked Claude for:
+What the user asked ${who} for:
 ${request.slice(0, 2000)}
 
 The changes${truncated ? ' (diff truncated; read the files for the rest)' : ''}:
@@ -64,11 +64,13 @@ export async function reviewChanges(
   diff: string,
   request: string,
   signal?: AbortSignal,
-  projectId?: string
+  projectId?: string,
+  /** Who made the changes (the prompt names them). */
+  who?: string
 ): Promise<ReviewResult> {
   const result = await runCodexExec({
     signal,
-    prompt: reviewPrompt(request, diff),
+    prompt: reviewPrompt(request, diff, who),
     cwd: projectPath,
     readOnly: true,
     ephemeral: true,

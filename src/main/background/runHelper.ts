@@ -12,7 +12,9 @@ import { agentSecretEnv, helperSecretsNote, maskProjectSecrets } from '../secret
 import { chooseRoutes, helperAvailability, recentHandoffUse } from '../orchestrator/routing'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { fadersOf, workModeOf } from '@shared/balance'
-import type { BackgroundAgent } from '@shared/types'
+import type { BackgroundAgent, ReviewFinding } from '@shared/types'
+import { reviewChanges } from '../review/codexReview'
+import { reviewBlocked } from '../review/reviewFlow'
 import type { HelperRun } from './backgroundJobs'
 
 /** Longest a background to-do may run. */
@@ -103,4 +105,31 @@ export async function runBackgroundHelper(job: HelperRun): Promise<{ ok: boolean
   recordUsage(projectId, 'handoff', 'cline', result.usage)
   const report = result.text || result.error || '(Cline finished with no final message.)'
   return { ok: result.ok, report: maskProjectSecrets(projectId, report) }
+}
+
+/** One line per finding, for the message and the helper. */
+function findingLines(findings: ReviewFinding[]): string {
+  return findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ''}: ${f.title}. ${f.detail}`).join('\n')
+}
+
+/**
+ * Codex reviews a background to-do's work in the copy, as it reviews Claude's: never its own (Codex's
+ * background work isn't reviewed), and not when reviews are off or Codex's plan is nearly used up. Real
+ * problems (high or medium) go back to the helper for one round before the work comes in.
+ */
+export async function reviewBackground(job: HelperRun, diff: string): Promise<{ note: string; fix?: string }> {
+  if (job.agent === 'codex') return { note: 'Not reviewed: Codex did it, and no agent reviews its own work.' }
+  const blocked = reviewBlocked()
+  if (blocked) return { note: `Not reviewed (${blocked.replace(/^skipped: /, '')}).` }
+  if (!diff.trim()) return { note: 'Nothing to review.' }
+  const result = await reviewChanges(job.folder, diff, job.text, job.signal, job.projectId, 'Cline')
+  const serious = result.findings.filter((f) => f.severity === 'high' || f.severity === 'medium')
+  const count = result.findings.length
+  const found = count ? `\nFound ${count} issue${count === 1 ? '' : 's'}:\n${findingLines(result.findings)}` : ''
+  const note = `Codex reviewed it: ${result.summary}${found}`
+  if (!serious.length) return { note }
+  return {
+    note,
+    fix: `Codex reviewed what you just did for the to-do "${job.text}" and flagged the problems below. Check each against the code: fix the real ones, and for any you believe are false alarms, say so in one line with the reason. Then report briefly what you changed. The same rules as before apply (no installs, no commits).\n\n${findingLines(serious)}`
+  }
 }

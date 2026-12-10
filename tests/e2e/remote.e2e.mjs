@@ -366,20 +366,29 @@ try {
     await until(async () => (await desktop.evaluate(`window.vibe.remote.status()`)).devices.some((d) => d.online && d.name === 'Main browser'), 'the device to show as online', 15_000)
   })
 
-  await step('moving the Claude/Codex slider in the browser shows on the desktop app too, and back', async () => {
-    const label = (on) => on.evaluate(`document.querySelector('.balance button')?.textContent ?? ''`)
-    // Drag the browser's slider one step in from an end. On Auto it may already sit at
-    // "Leaning Codex" (it follows plan usage), and moving it to where it is does nothing.
-    const at = await browser.evaluate(`Number(document.querySelector('.balance input[type=range]').value)`)
-    const [to, expected] = at === 3 ? ['1', 'Leaning Claude'] : ['3', 'Leaning Codex']
-    await browser.evaluate(
-      `(() => { const r = document.querySelector('.balance input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '${to}'); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })) })()`
-    )
-    await until(async () => (await label(browser)) === expected, "the browser's slider to move", 5000)
-    await until(async () => (await label(desktop)) === expected, 'the desktop app to show the same', 5000)
-    // And the other way: the desktop puts it back on Auto, and the browser follows.
-    await desktop.evaluate(`window.vibe.settings.update({ agentBalance: 'auto' })`)
-    await until(async () => (await label(browser)) === 'Auto', 'the browser to follow', 5000)
+  await step('changing the equalizer in the browser shows on the desktop app too, and back', async () => {
+    const label = (on) => on.evaluate(`document.querySelector('.eq-label')?.textContent ?? ''`)
+    const before = await desktop.evaluate(`window.vibe.settings.get()`)
+    try {
+      // Start from Auto, so the preset is a change whatever this computer's settings are.
+      await desktop.evaluate(`window.vibe.settings.update({ workMode: 'auto' })`)
+      await until(async () => (await label(browser)) === 'Auto', 'the browser to show Auto', 5000)
+      await browser.evaluate(`document.querySelector('.eq-toggle').click()`)
+      await waitFor(browser, `!!document.querySelector('.eq-panel')`, "the browser's equalizer panel")
+      await browser.evaluate(`[...document.querySelectorAll('.eq-presets button')].find((b) => b.textContent.includes('Save Claude')).click()`)
+      await until(async () => (await label(browser)) === 'Save Claude', "the browser's equalizer to change", 5000)
+      await until(async () => (await label(desktop)) === 'Save Claude', 'the desktop app to show the same', 5000)
+      const saved = await desktop.evaluate(`window.vibe.settings.get()`)
+      if (saved.workMode !== 'manual' || saved.workFaders?.claude !== 1) throw new Error(`saved: ${saved.workMode} ${JSON.stringify(saved.workFaders)}`)
+      await browser.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+      // And the other way: the desktop puts it back on Auto, and the browser follows.
+      await desktop.evaluate(`window.vibe.settings.update({ workMode: 'auto' })`)
+      await until(async () => (await label(browser)) === 'Auto', 'the browser to follow', 5000)
+    } finally {
+      await desktop
+        .evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`)
+        .catch(() => undefined)
+    }
   })
 
   await step('the browser opens the project and shows its live preview', async () => {

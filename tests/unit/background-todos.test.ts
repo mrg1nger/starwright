@@ -222,3 +222,53 @@ test('a project with no commit yet, or nobody to take it, is refused with why', 
   await assert.rejects(startBackground(P, proj, { text: 'x' }), /Neither Codex nor Cline/)
   assert.equal(getBackground(P), null)
 })
+
+test('the work is reviewed before it comes in, and real problems go back to the helper for one round first', async () => {
+  const dir = makeProject({ 'shop.js': 'price = 10\n' })
+  const runs: string[] = []
+  // The harness gives the folder and the events; the helper and the review are set below.
+  const h = harness(async () => ({ ok: true, report: '' }))
+  let reviewedDiff = ''
+  initBackground({
+    ...quietDeps(h.root),
+    run: async (job) => {
+      runs.push(job.text)
+      writeFileSync(join(job.folder, 'shop.js'), runs.length === 1 ? 'price = -5\n' : 'price = 5\n')
+      return { ok: true, report: runs.length === 1 ? 'Set the price.' : 'Fixed the negative price.' }
+    },
+    review: async (_job, diff) => {
+      reviewedDiff = diff
+      return { note: 'Codex reviewed it: the price is negative.\nFound 1 issue', fix: 'Fix: the price must not be negative.' }
+    },
+    chatEvent: (_p, e) => {
+      if (e.type === 'background') h.events.push(e)
+    }
+  })
+  await startBackground(P, dir, { text: 'lower the price' })
+  const applied = await h.until('applied')
+  assert.match(reviewedDiff, /price = -5/, 'the review saw the work from where it started')
+  assert.deepEqual(runs, ['lower the price', 'Fix: the price must not be negative.'])
+  assert.equal(readFileSync(join(dir, 'shop.js'), 'utf-8'), 'price = 5\n', 'what came in is the fixed version')
+  assert.match(applied.review ?? '', /^Codex reviewed it: the price is negative\.[\s\S]*fixed them before it came in\.$/)
+  assert.match(applied.report ?? '', /Set the price\.[\s\S]*After the review:\nFixed the negative price\./)
+
+  // A clean review (or none) brings it in as it is, with what the review said.
+  const dir2 = makeProject({ 'a.js': 'v1\n' })
+  const fixes: string[] = []
+  const h2 = harness(async () => ({ ok: true, report: '' }))
+  initBackground({
+    ...quietDeps(h2.root),
+    run: async (job) => {
+      fixes.push(job.text)
+      writeFileSync(join(job.folder, 'a.js'), 'v2\n')
+      return { ok: true, report: 'ok' }
+    },
+    review: async () => ({ note: 'Not reviewed: Codex did it, and no agent reviews its own work.' }),
+    chatEvent: (_p, e) => {
+      if (e.type === 'background') h2.events.push(e)
+    }
+  })
+  await startBackground(P, dir2, { text: 'bump a' })
+  assert.match((await h2.until('applied')).review ?? '', /Not reviewed/)
+  assert.deepEqual(fixes, ['bump a'], 'no fix round')
+})

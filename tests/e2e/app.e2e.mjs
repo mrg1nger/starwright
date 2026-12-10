@@ -977,7 +977,7 @@ try {
     if (readFileSync(join(project, 'shop.js'), 'utf-8') !== originalShop) throw new Error('shop.js changed')
   })
 
-  await step('a to-do done in the background comes in merged with what Claude changed meanwhile, with its own Undo', async () => {
+  await step('a to-do done in the background comes in merged with what changed meanwhile, with its own Undo', async () => {
     const note = join(project, 'NOTES-BG.md')
     await fill('.todo-add input', 'Create a file named NOTES-BG.md containing exactly one line: background was here')
     await click('Add', '.todo-add button')
@@ -987,16 +987,16 @@ try {
     await waitFor(`/is on it/.test(${row}?.textContent ?? '')`, 'the "on it" badge', 30_000)
     await waitFor(`!!document.querySelector('.background-strip')`, 'the background strip', 10_000)
     await shot('background-working')
-    // Meanwhile Claude changes another file in the real project.
-    await send('Add the comment line "// shop open" as the very first line of shop.js. Change nothing else.')
-    await idle(600_000)
-    if (!readFileSync(join(project, 'shop.js'), 'utf-8').startsWith('// shop open')) throw new Error("Claude's change is missing")
+    // Meanwhile the user changes another file in the real project (written directly: Claude's way of
+    // editing varies, and once a command of its own hung for the whole step).
+    writeFileSync(join(project, 'shop.js'), `// shop open\n${originalShop}`)
     await waitFor(`/finished "Create a file named NOTES-BG/.test(document.querySelector('.chat-log').innerText)`, 'the background result', 900_000)
     await shot('background-done')
     const log = await evaluate(`document.querySelector('.chat-log').innerText`)
     if (!/it's in/.test(log)) throw new Error(`not brought in: ${log.slice(-600)}`)
+    if (!/Not reviewed: Codex did it|Codex reviewed it/.test(log)) throw new Error(`no review line: ${log.slice(-600)}`)
     if (!existsSync(note) || !/background was here/.test(readFileSync(note, 'utf-8'))) throw new Error('NOTES-BG.md is missing')
-    if (!readFileSync(join(project, 'shop.js'), 'utf-8').startsWith('// shop open')) throw new Error("Claude's change was lost in the merge")
+    if (!readFileSync(join(project, 'shop.js'), 'utf-8').startsWith('// shop open')) throw new Error('the change made meanwhile was lost in the merge')
     await waitFor(
       `window.vibe.todos.list(${JSON.stringify(PROJECT_ID)}).then((l) => l.find((t) => /NOTES-BG/.test(t.text))?.done === true)`,
       'the to-do to be ticked off',
@@ -1009,7 +1009,7 @@ try {
       if (i > 40) throw new Error('NOTES-BG.md was not undone')
       await sleep(500)
     }
-    if (!readFileSync(join(project, 'shop.js'), 'utf-8').startsWith('// shop open')) throw new Error("Undo took out Claude's change too")
+    if (!readFileSync(join(project, 'shop.js'), 'utf-8').startsWith('// shop open')) throw new Error('Undo took out the change made meanwhile too')
     writeFileSync(join(project, 'shop.js'), originalShop)
   })
 

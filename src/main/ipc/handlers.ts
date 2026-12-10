@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { applyRemoteSettings } from '../remote/server'
 import { backgroundBringingIn, getBackground, initBackground, resolveBackground, startBackground, stopBackground } from '../background/backgroundJobs'
-import { chooseBackgroundAgent, runBackgroundHelper } from '../background/runHelper'
+import { chooseBackgroundAgent, reviewBackground, runBackgroundHelper } from '../background/runHelper'
 import type { BackgroundChoice } from '@shared/types'
 import { addToQueue, editQueued, getQueue, initQueue, moveQueued, removeQueued, resumeQueue, sendQueuedNow, watchQueueEvent, type QueueInput } from '../chat/queue'
 import type {
@@ -1138,6 +1138,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     busy: requestRunning,
     chooseAgent: chooseBackgroundAgent,
     run: runBackgroundHelper,
+    review: reviewBackground,
     chatEvent: scheduleChat,
     userMessage: (projectId, text, snapshot) => {
       appendUserMessage(projectId, text, { snapshot })

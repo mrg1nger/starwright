@@ -108,6 +108,8 @@ export type VibeEvent =
       files?: { path: string; added: number; removed: number }[]
       /** The helper's own report. */
       report?: string
+      /** What the review said (or why there wasn't one). */
+      review?: string
       clash?: string[]
       message?: string
     }
@@ -594,8 +596,11 @@ export interface BackgroundJob {
   text: string
   todoId?: string
   agent: BackgroundAgent
-  /** working: the helper is at it; ready: done, waiting for the project to be free; bringing: merging in; clash: waiting for a choice. */
-  status: 'working' | 'ready' | 'bringing' | 'clash'
+  /**
+   * working: the helper is at it; reviewing: Codex is checking it; fixing: the helper is fixing what the review
+   * found; ready: done, waiting for the project to be free; bringing: merging in; clash: waiting for a choice.
+   */
+  status: 'working' | 'reviewing' | 'fixing' | 'ready' | 'bringing' | 'clash'
   startedAt: string
   /** The files both changed, when status is clash. */
   clash?: string[]

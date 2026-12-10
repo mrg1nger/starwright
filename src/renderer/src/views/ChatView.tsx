@@ -718,7 +718,10 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           }
           case 'background': {
             const who = event.agent === 'cline' ? 'Cline' : 'Codex'
-            const report = event.report?.trim() ? { details: event.report, detailsLabel: `${who}'s report` } : {}
+            // The review's verdict leads (its first line in the message, its findings with the report).
+            const reviewLine = event.review ? ` ${event.review.split('\n')[0]}` : ''
+            const fullReport = [event.review, event.report?.trim() ? `${who}'s report:\n${event.report.trim()}` : ''].filter(Boolean).join('\n\n')
+            const report = fullReport ? { details: fullReport, detailsLabel: event.review ? `The review and ${who}'s report` : `${who}'s report` } : {}
             switch (event.phase) {
               case 'started':
                 return [
@@ -730,7 +733,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 const list = files.slice(0, 6).map((f) => f.path).join(', ') + (files.length > 6 ? ` and ${files.length - 6} more` : '')
                 const notice: ChatItem = {
                   kind: 'notice',
-                  text: `🌙 ${who} finished "${event.text}" in the background and it's in: ${files.length} file${files.length === 1 ? '' : 's'} changed${list ? ` (${list})` : ''}. Undo on the message above takes out only this.`,
+                  text: `🌙 ${who} finished "${event.text}" in the background and it's in: ${files.length} file${files.length === 1 ? '' : 's'} changed${list ? ` (${list})` : ''}. Undo on the message above takes out only this.${reviewLine}`,
                   ...report
                 }
                 // Reopened, the message (with its Undo) comes from the history; live, it's added here.
@@ -1950,6 +1953,10 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 🌙 {background.agent === 'cline' ? 'Cline' : 'Codex'}{' '}
                 {background.status === 'working'
                   ? `is doing "${background.text}" in the background.`
+                  : background.status === 'reviewing'
+                    ? `finished "${background.text}"; Codex is reviewing it.`
+                    : background.status === 'fixing'
+                      ? `is fixing what Codex's review found in "${background.text}".`
                   : background.status === 'clash'
                     ? `finished "${background.text}": it clashes with your changes, so choose above.`
                     : background.status === 'bringing'
@@ -1959,10 +1966,10 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               {background.status !== 'bringing' && (
                 <button
                   className="chat-inline-action"
-                  title={background.status === 'working' ? 'Stop it and drop its work' : 'Drop its work'}
+                  title={['working', 'reviewing', 'fixing'].includes(background.status) ? 'Stop it and drop its work' : 'Drop its work'}
                   onClick={() => window.vibe.background.stop(project.id).catch((err: Error) => onError(err.message))}
                 >
-                  {background.status === 'working' ? '⏹ Stop' : 'Drop it'}
+                  {['working', 'reviewing', 'fixing'].includes(background.status) ? '⏹ Stop' : 'Drop it'}
                 </button>
               )}
             </div>

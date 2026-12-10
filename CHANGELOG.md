@@ -2,6 +2,11 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.43.1 (2026-12-10)
+
+- **Background to-dos are reviewed before they come in.** When Cline did the to-do, Codex reviews its work in the copy first, as it reviews Claude's. If Codex finds real problems, Cline gets one go at fixing them there, so what comes in is the fixed version. The review's verdict shows with the message, and its findings show with the report. Codex's own background work isn't reviewed (no agent reviews its own work), and the message says so. Reviews switched off in Settings, or a nearly used-up Codex plan, skip it as usual.
+- The Remote access test checks the equalizer instead of the old Claude/Codex slider, which the equalizer replaced in 0.15.0.
+
 ## 0.43.0 (2026-12-10)
 
 - **Background to-dos: Codex or Cline does a to-do while you carry on with Claude.** Each to-do in the Notes tab has **🌙 In the background**. Starwright makes a copy of the project as it is right now, unsaved work included, and Codex or Cline (whichever the equalizer picks) does the to-do there. Your chat and your files carry on as normal meanwhile.
