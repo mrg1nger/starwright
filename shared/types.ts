@@ -138,6 +138,12 @@ export type VibeEvent =
   | { type: 'review_result'; ok: boolean; summary: string; findings: ReviewFinding[]; fixing: boolean }
   /** A secret key was written into a project file. */
   | { type: 'secret_leak'; leaks: SecretLeak[] }
+  /** Starwright's automatic checks on Claude's own changes: running, then how they went (fixing: Claude was asked to fix them). */
+  | { type: 'checks'; phase: 'running' | 'done'; ok?: boolean | null; summary?: string; fixing?: boolean; afterFix?: boolean }
+  /** A hand-off failed with nobody left to take over and left changes: the chat offers to remove them. */
+  | { type: 'handoff_left'; id: string; agent: string; before: string; after: string; files: string[] }
+  /** The user removed a failed hand-off's changes, or put them back. */
+  | { type: 'handoff_cleanup'; id: string; action: 'removed' | 'restored'; undone: string[]; kept: string[] }
 
 /** A browser or tool that has been paired for Remote access. */
 export interface RemoteDevice {
@@ -840,6 +846,8 @@ export interface AppSettings {
   stepUpForComplex: boolean
   /** Have Codex review Claude's code changes after each request. */
   codexReview: boolean
+  /** Run the automatic checks (script syntax, JSON, npm test) after Claude changes code itself, and have Claude fix a failure. */
+  checkClaude: boolean
   /** Claude may hand straightforward work to Cline (when it's installed and signed in to ClinePass). */
   clineHandoffs: boolean
   /** VibeApp's background jobs (saving memory, tidy-up, brief, summaries) run on Cline instead of Haiku, when Cline is there. */

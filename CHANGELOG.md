@@ -2,6 +2,11 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.44.0 (2026-12-10)
+
+- **Claude's own changes are checked too.** After Claude changes code itself, Starwright now runs the same quick checks it runs after every hand-off: script syntax, JSON files, and the project's `npm test`. A line in the chat says how they went. If they fail, Claude is told what failed and fixes it once, in the same request, before Codex's review; the checks then run again and the chat says whether the fix held. Claude is told to leave a failure alone (and say so) if it was there before the request. Changes to docs or pictures only don't run them. **Check Claude's changes** in Settings turns this off; a slow test suite adds its time (up to 90 seconds).
+- **Remove what a failed hand-off left behind.** When the last agent that could take a hand-off fails or is stopped part-way, its half-done changes used to stay in the project. Now the chat shows them with **Remove its changes**: files still as it left them go back to how they were before it started (files it made are removed, files it deleted come back), and any file that changed again since (Claude carried on with it, you edited it) is left alone and listed. **Put them back** reverses it. Claude is told either way with your next message. It works once the request has finished.
+
 ## 0.43.1 (2026-12-10)
 
 - **Background to-dos are reviewed before they come in.** When Cline did the to-do, Codex reviews its work in the copy first, as it reviews Claude's. If Codex finds real problems, Cline gets one go at fixing them there, so what comes in is the fixed version. The review's verdict shows with the message, and its findings show with the report. Codex's own background work isn't reviewed (no agent reviews its own work), and the message says so. Reviews switched off in Settings, or a nearly used-up Codex plan, skip it as usual.

@@ -247,6 +247,13 @@ To build it call approve_plan; to change it call send_message with mode "plan" a
       case 'review_result':
         lines.push(`(Codex review: ${event.summary})`)
         break
+      case 'checks':
+        if (event.phase === 'done' && event.ok !== null && event.ok !== undefined)
+          lines.push(`(Starwright's checks on Claude's changes: ${event.summary}${event.fixing ? '; Claude is fixing it' : ''})`)
+        break
+      case 'handoff_left':
+        lines.push(`(${event.agent} couldn't finish and left half-done changes in ${event.files.slice(0, 8).join(', ')}; the user can remove them with a button in the app.)`)
+        break
       case 'takeover_started':
         lines.push('(Claude is out of plan: Codex is handling this directly.)')
         break

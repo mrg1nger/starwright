@@ -38,6 +38,7 @@ const DEFAULTS: AppSettings = {
   exportAgentsFile: false,
   stepUpForComplex: false,
   codexReview: true,
+  checkClaude: true,
   clineHandoffs: true,
   clineHelpers: true,
   clineModel: null,

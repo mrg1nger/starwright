@@ -471,6 +471,14 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       }
     },
 
+    /** A failed hand-off's half-done changes: remove them (file by file), or put them back. */
+    handoff: {
+      cleanup: (
+        projectId: string,
+        input: { id: string; agent: string; before: string; after: string; action: 'removed' | 'restored' }
+      ): Promise<{ undone: string[]; kept: string[] }> => ipcRenderer.invoke('vibe:handoff:cleanup', projectId, input)
+    },
+
     schedules: {
       list: (projectId: string): Promise<Schedule[]> => ipcRenderer.invoke('vibe:schedules:list', projectId),
       /** Every project's, with the project's name (Settings). */

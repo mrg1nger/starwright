@@ -137,7 +137,15 @@ type HandOffResult = {
   content: { type: 'text'; text: string }[]
   isError: boolean
   /** before: the snapshot taken just before the hand-off, so a failed one's changes can be undone. */
-  outcome: { ok: boolean; stopped: boolean; changed: number; before?: string }
+  outcome: { ok: boolean; stopped: boolean; changed: number; before?: string; after?: string; files?: string[] }
+}
+
+/** A hand-off that failed with nobody left to take over, and the changes it left in the project. */
+export interface LeftBehind {
+  agent: string
+  before: string
+  after: string
+  files: string[]
 }
 
 /**
@@ -157,6 +165,8 @@ export async function tryInOrder(
     skipped?: string[]
     /** Puts the project back to a snapshot; true when it did. */
     undo?: (snapshot: string) => Promise<boolean>
+    /** The last one failed or was stopped and left changes: the user is offered to remove them. */
+    leftBehind?: (left: LeftBehind) => void
   } = {}
 ): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
   const passedOn: string[] = [...(options.skipped ?? [])]
@@ -190,8 +200,13 @@ export async function tryInOrder(
       continue
     }
     if (ok || stopped || changed > 0 || last) {
+      const { after, files } = result.outcome
+      // Nobody else takes it over: its half-done changes stay, and the user can remove them with one button.
+      const offered = !ok && changed > 0 && !!before && !!after && !!files?.length && !!options.leftBehind
+      if (offered) options.leftBehind!({ agent: agentName(agent), before: before!, after: after!, files: files! })
+      const offer = offered ? ` [The user can remove ${agentName(agent)}'s half-done changes with a button in the chat. If you carry on from them instead, say so.]` : ''
       const header = `[Starwright gave this ${task} task to ${agentName(agent)}${passedOn.length ? ` after ${passedOn.join('; ')}` : ''}${carried ? '; it ran out of time part-way and was given one more go to finish' : ''}.]`
-      return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}` }], isError: result.isError }
+      return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}${offer}` }], isError: result.isError }
     }
     passedOn.push(`${agentName(agent)} couldn't do it (${why})`)
   }
@@ -230,7 +245,9 @@ export function createCodexDelegationServer(
   /** Asks the user (Allow/Deny) about a helper's command that may reach outside the project, as for Claude's. */
   askAboutCommand?: (agent: string, command: string) => Promise<boolean>,
   /** The running hand-off's tokens so far, for its card. */
-  onTokens?: (tokens: LiveTokens) => void
+  onTokens?: (tokens: LiveTokens) => void,
+  /** A failed hand-off left changes nobody took over: the chat offers to remove them. */
+  onLeftBehind?: (left: LeftBehind) => void
 ): ReturnType<typeof createSdkMcpServer> {
   // Hand-offs share the project folder and the request's Codex session, and each one's
   // "files changed" comes from before/after snapshots, so two at once would edit the same
@@ -539,6 +556,7 @@ export function createCodexDelegationServer(
       return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined }, since)
     }, `${args.difficulty} ${args.kind}`, {
       skipped,
+      leftBehind: onLeftBehind,
       undo: async (snapshot) => {
         await restoreSnapshot(projectPath, snapshot)
         onProgress('Undid the half-done changes before the next agent starts')
@@ -777,6 +795,7 @@ export function createCodexDelegationServer(
       leftovers?: string
       checks: string
       checksOk: boolean | null
+      after?: string
     }
     const outcome = async (status: 'done' | 'error' | 'stopped', report: string, used?: { model?: string; effort?: string }): Promise<Outcome> => {
       let changes: FileChange[] | null = null
@@ -784,8 +803,9 @@ export function createCodexDelegationServer(
       let diff = ''
       let checks = ''
       let checksOk: boolean | null = null
+      let after: string | undefined
       if (before) {
-        const after = await takeSnapshot(projectPath, 'after hand-off').catch(() => undefined)
+        after = await takeSnapshot(projectPath, 'after hand-off').catch(() => undefined)
         if (after) {
           changes = await changeStats(projectPath, before, after).catch(() => null)
           if (changes?.length) leftovers = leftoverNote(await addedFiles(projectPath, before, after).catch(() => []))
@@ -821,12 +841,12 @@ export function createCodexDelegationServer(
         const since = request.startedAt
         attempt(() => markReworked(memoryDb(), projectId, changes!.map((c) => c.path), since, handoffId))
       }
-      return { changes, diff, checks, checksOk, leftovers }
+      return { changes, diff, checks, checksOk, leftovers, after }
     }
 
     try {
       const { report: full, ok, model, effort } = await execute()
-      const { changes, diff, checks, checksOk, leftovers } = await outcome(ok ? 'done' : 'error', full, { model, effort })
+      const { changes, diff, checks, checksOk, leftovers, after } = await outcome(ok ? 'done' : 'error', full, { model, effort })
 
       const summary =
         full.length > SUMMARY_CHARS
@@ -873,7 +893,7 @@ export function createCodexDelegationServer(
       return {
         content: [{ type: 'text' as const, text: lines.join('\n\n') }],
         isError: !ok || checksOk === false,
-        outcome: { ok, stopped: false, changed: changes?.length ?? 0, before }
+        outcome: { ok, stopped: false, changed: changes?.length ?? 0, before, after, files: changes?.map((c) => c.path) }
       }
     } catch (err) {
       const message = (err as Error).message
@@ -887,7 +907,14 @@ export function createCodexDelegationServer(
       return {
         content: [{ type: 'text' as const, text: `${agentName(agent)} couldn't finish: ${message}${touched}` }],
         isError: true,
-        outcome: { ok: false, stopped: !!signal?.aborted, changed: partial?.changes?.length ?? 0, before }
+        outcome: {
+          ok: false,
+          stopped: !!signal?.aborted,
+          changed: partial?.changes?.length ?? 0,
+          before,
+          after: partial?.after,
+          files: partial?.changes?.map((c) => c.path)
+        }
       }
     }
   }

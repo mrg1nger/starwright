@@ -411,6 +411,22 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
             </small>
           </span>
         </label>
+
+        <label className="settings-toggle">
+          <input
+            type="checkbox"
+            checked={settings.checkClaude !== false}
+            onChange={(e) => onSettingsChange({ checkClaude: e.target.checked }).catch(() => undefined)}
+          />
+          <span>
+            Check Claude's changes
+            <small>
+              After Claude changes code itself, Starwright runs the same quick checks it runs after a hand-off (script
+              syntax, JSON, the project's npm test). If they fail, Claude fixes it once before it's done. No AI plan is
+              used; a slow test suite adds its time (up to 90 seconds).
+            </small>
+          </span>
+        </label>
       </section>
 
       <ClineSettings settings={settings} onSettingsChange={onSettingsChange} />

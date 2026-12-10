@@ -197,3 +197,32 @@ export async function restoreSnapshot(projectPath: string, snapshot: string): Pr
   await git(projectPath, ['reset', '-q']).catch(() => undefined)
   return { redoSnapshot, changedFiles }
 }
+
+/**
+ * Undoes one change between two snapshots (before -> after) file by file, leaving the rest of the
+ * project alone: a file that changed again since `after` (Claude carried on with it, the user edited
+ * it) is kept as it is now and listed. A file the change created is removed; one it deleted comes back.
+ * Swapping the two snapshots puts the change back the same way.
+ */
+export async function undoChange(
+  projectPath: string,
+  before: string,
+  after: string
+): Promise<{ undone: string[]; kept: string[] }> {
+  for (const id of [before, after]) if (!/^[0-9a-f]{40,64}$/.test(id)) throw new Error('Invalid snapshot id.')
+  const list = async (args: string[]): Promise<string[]> => (await git(projectPath, args)).split('\n').filter(Boolean)
+  const files = await list(['diff', '--name-only', '--no-renames', before, after, '--', '.'])
+  if (!files.length) return { undone: [], kept: [] }
+  const now = await takeSnapshot(projectPath, 'before undoing a change')
+  const since = new Set(await list(['diff', '--name-only', '--no-renames', after, now, '--', '.']))
+  const kept = files.filter((f) => since.has(f))
+  const undone = files.filter((f) => !since.has(f))
+  const created = new Set(await list(['diff', '--name-only', '--no-renames', '--diff-filter=A', before, after, '--', '.']))
+  const back = undone.filter((f) => !created.has(f))
+  for (let i = 0; i < back.length; i += 100) {
+    const chunk = back.slice(i, i + 100).map((f) => `:(literal)${f}`)
+    await git(projectPath, ['restore', `--source=${before}`, '--worktree', '--', ...chunk])
+  }
+  for (const f of undone.filter((f) => created.has(f))) rmSync(join(projectPath, f), { force: true })
+  return { undone, kept }
+}

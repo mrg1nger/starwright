@@ -754,6 +754,9 @@ try {
     const review = await evaluate(`[...document.querySelectorAll('.review-card')].map((c) => c.innerText).join(' | ')`)
     if (/couldn't review/i.test(review)) throw new Error(`review failed: ${review}`)
     if (!/double-checked|found \d+ issue/i.test(review)) throw new Error(`no review result: ${review}`)
+    // Starwright's own checks ran on Claude's change too (shop.js is a script; the project has an npm test).
+    const log = await evaluate(`document.querySelector('.chat-log').innerText`)
+    if (!/Checks on Claude's changes passed: .*syntax OK/.test(log)) throw new Error(`no checks line: ${log.slice(-1500)}`)
   })
 
   await step('Undo puts the file back', async () => {

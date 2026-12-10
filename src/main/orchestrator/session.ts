@@ -408,7 +408,11 @@ export class ClaudeSession extends EventEmitter {
       () => this.deployRunner?.() ?? Promise.resolve({ ok: false, text: 'Deploy is not available here.' }),
       (what, why) => this.askToLeavePlan(what, why),
       (agent, command) => this.askAboutCommand(agent, command),
-      (tokens) => this.emit('live', { kind: 'handoff', ...tokens } satisfies LiveUsageUpdate)
+      (tokens) => this.emit('live', { kind: 'handoff', ...tokens } satisfies LiveUsageUpdate),
+      (left) => {
+        const event: VibeEvent = { type: 'handoff_left', id: randomUUID(), ...left }
+        this.emit('event', event)
+      }
     )
 
     const memoryServer = {

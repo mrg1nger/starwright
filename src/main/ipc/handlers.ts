@@ -177,7 +177,7 @@ import { clineModelFor, listClineModels } from '../cli/clineAcp'
 import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
 import type { CalibrateOptions } from '@shared/calibrate'
 import { checkLmStudio, forgetLmStudioStatus, lmStudioStatus } from '../cli/lmStudio'
-import { takeSnapshot, restoreSnapshot } from '../git/snapshots'
+import { takeSnapshot, restoreSnapshot, undoChange } from '../git/snapshots'
 import { routeMessage } from '../orchestrator/routing'
 import { approvedPlanNote,codexPlanBuildNote, looksBig, matchTodosToSteps, parsePlanSteps, PLAN_INSTRUCTIONS, progressMarkers } from '@shared/plan'
 import { briefBlock } from '../memory/brief'
@@ -1163,6 +1163,34 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   ipc.handle('vibe:background:stop', (_event, projectId: string) => stopBackground(String(projectId)))
   ipc.handle('vibe:background:resolve', (_event, projectId: string, id: string, choice: BackgroundChoice) =>
     resolveBackground(String(projectId), String(id), choice === 'background' || choice === 'mine' ? choice : 'discard')
+  )
+  // A failed hand-off's half-done changes: removed with the user's OK (file by file, leaving any that changed
+  // again since), or put back the same way.
+  ipc.handle(
+    'vibe:handoff:cleanup',
+    async (_event, projectId: string, input: { id: string; agent: string; before: string; after: string; action: 'removed' | 'restored' }) => {
+      const project = getProject(String(projectId))
+      if (!project) throw new Error("That project isn't in Starwright.")
+      if (projectBusy(project.id)) throw new Error('Wait until the current request has finished.')
+      const removing = input.action !== 'restored'
+      const { undone, kept } = removing
+        ? await undoChange(project.path, String(input.before), String(input.after))
+        : await undoChange(project.path, String(input.after), String(input.before))
+      const event: VibeEvent = { type: 'handoff_cleanup', id: String(input.id), action: removing ? 'removed' : 'restored', undone, kept }
+      postChatEvent(project.id, event, getSender)
+      if (undone.length) {
+        const agent = String(input.agent).slice(0, 40)
+        const list = undone.slice(0, 15).join(', ')
+        const notes = undoNotes.get(project.id) ?? []
+        notes.push(
+          removing
+            ? `The user removed the half-done changes ${agent} left when its hand-off failed (${list}); those files are as they were before that hand-off.`
+            : `The user put back the half-done changes ${agent} left when its hand-off failed (${list}).`
+        )
+        undoNotes.set(project.id, notes)
+      }
+      return { undone, kept }
+    }
   )
   scheduleEvents.on('changed', (projectId: string) => getSender()?.send('vibe:schedules:changed', projectId))
   scheduleEvents.on('ready', (projectId: string, s: Schedule) =>

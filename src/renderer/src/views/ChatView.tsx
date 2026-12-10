@@ -75,7 +75,19 @@ type ChatItem =
       startedAt?: number
     }
   | { kind: 'error'; message: string }
-  | { kind: 'notice'; text: string; details?: string; detailsLabel?: string }
+  | { kind: 'notice'; text: string; details?: string; detailsLabel?: string; checks?: boolean }
+  | {
+      kind: 'handoff_left'
+      id: string
+      agent: string
+      before: string
+      after: string
+      files: string[]
+      /** What the user did with it: removed its changes, or put them back after removing. */
+      state?: 'removed' | 'restored'
+      kept?: string[]
+      working?: boolean
+    }
   | { kind: 'background_clash'; id: string; text: string; agent: string; clash: string[] }
   | { kind: 'deploy_ready'; name: string; steps: number }
   | { kind: 'schedule_ready'; scheduleId: string; name: string; summary: string }
@@ -660,6 +672,25 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             return prev
           case 'review_started':
             return [...prev, { kind: 'review', status: 'running' }]
+          case 'checks': {
+            const running = prev.findLastIndex((item) => item.kind === 'notice' && item.checks && item.text.startsWith('🧪 Checking'))
+            const rest = running === -1 ? prev : prev.filter((_, i) => i !== running)
+            if (event.phase === 'running') return [...rest, { kind: 'notice', checks: true, text: "🧪 Checking Claude's changes (script syntax, JSON, the project's tests)…" }]
+            if (event.ok === null || event.ok === undefined) return rest
+            const what = (event.summary ?? '').replace(/^checks (passed|FAILED): /, '')
+            const text = event.ok
+              ? `🧪 ${event.afterFix ? "After Claude's fix the checks pass" : "Checks on Claude's changes passed"}: ${what}.`
+              : event.fixing
+                ? "🧪 The checks failed after Claude's changes, so Claude is fixing it."
+                : `🧪 The checks still fail after Claude's fix. Have a look, or ask Claude to.`
+            return [...rest, { kind: 'notice', checks: true, text, ...(event.ok ? {} : { details: what, detailsLabel: 'What failed' }) }]
+          }
+          case 'handoff_left':
+            return [...prev, { kind: 'handoff_left', id: event.id, agent: event.agent, before: event.before, after: event.after, files: event.files }]
+          case 'handoff_cleanup':
+            return prev.map((item) =>
+              item.kind === 'handoff_left' && item.id === event.id ? { ...item, state: event.action, kept: event.kept, working: false } : item
+            )
           case 'review_result': {
             const result: ChatItem = {
               kind: 'review',
@@ -1133,6 +1164,24 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
         .catch((err: Error) => onError(`Couldn't bring it in: ${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`))
     },
     [project.id, onError]
+  )
+
+  /** Removes a failed hand-off's half-done changes, or puts them back. */
+  const cleanUpHandoff = useCallback(
+    (item: { id: string; agent: string; before: string; after: string }, action: 'removed' | 'restored') => {
+      setItems((prev) => prev.map((it) => (it.kind === 'handoff_left' && it.id === item.id ? { ...it, working: true } : it)))
+      window.vibe.handoff
+        .cleanup(project.id, { id: item.id, agent: item.agent, before: item.before, after: item.after, action })
+        .then(() => {
+          refreshHasChanges()
+          setRefreshToken((t) => t + 1)
+        })
+        .catch((err: Error) => {
+          setItems((prev) => prev.map((it) => (it.kind === 'handoff_left' && it.id === item.id ? { ...it, working: false } : it)))
+          onError(`Couldn't do that: ${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+        })
+    },
+    [project.id, onError, refreshHasChanges]
   )
 
   /** Puts a message in line behind the request that's running (as Build, Plan or Ask, as chosen now). */
@@ -1709,6 +1758,31 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                     ) : (
                       <small className="settings-hint">Already dealt with.</small>
                     )}
+                  </div>
+                )}
+                {item.kind === 'handoff_left' && (
+                  <div className="plan-suggestion handoff-left">
+                    <p>
+                      ⚠ <strong>{item.agent} couldn't finish and left half-done changes</strong> in {item.files.slice(0, 8).join(', ')}
+                      {item.files.length > 8 ? ` and ${item.files.length - 8} more` : ''}.{' '}
+                      {item.state === 'removed'
+                        ? `Removed: those files are as they were before it started.${item.kept?.length ? ` Left alone, because they changed again since: ${item.kept.join(', ')}.` : ''}`
+                        : item.state === 'restored'
+                          ? `Put back.${item.kept?.length ? ` Left alone, because they changed again since: ${item.kept.join(', ')}.` : ''}`
+                          : 'Remove them? Only files still as it left them are put back; anything changed since is left alone.'}
+                    </p>
+                    <div className="plan-actions">
+                      {item.state === 'removed' ? (
+                        <button disabled={item.working || busy} onClick={() => cleanUpHandoff(item, 'restored')}>
+                          Put them back
+                        </button>
+                      ) : (
+                        <button className="plan-approve" disabled={item.working || busy} onClick={() => cleanUpHandoff(item, 'removed')}>
+                          {item.state === 'restored' ? 'Remove them again' : 'Remove its changes'}
+                        </button>
+                      )}
+                      {busy && !item.working && <small className="settings-hint">Once the request has finished.</small>}
+                    </div>
                   </div>
                 )}
                 {item.kind === 'schedule_ready' && (

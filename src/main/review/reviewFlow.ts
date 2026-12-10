@@ -22,7 +22,13 @@ interface TurnContext {
   /** Why there's no snapshot, when taking it failed. */
   snapshotError?: string
   skipReview: boolean
-  phase: 'main' | 'reviewing' | 'fixing'
+  phase: 'main' | 'checking' | 'reviewing' | 'fixing'
+  /** The automatic checks ran on Claude's own changes (and failed, so Claude had a go at fixing them; and ran again after). */
+  checked?: boolean
+  checksFailed?: boolean
+  rechecked?: boolean
+  /** The files the first checks looked at (the fix may have put some back as they were). */
+  checkedFiles?: string[]
   hadError: boolean
   /** Claude edited files itself (with its own editing tools). */
   claudeEdited: boolean
@@ -36,6 +42,39 @@ interface TurnContext {
 }
 
 const turns = new Map<string, TurnContext>()
+
+/** Files the automatic checks are worth running for: code and config, not docs or pictures. */
+const CODE_FILE = /\.(m?[jt]sx?|c[jt]s|json|vue|svelte|astro|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|dart|lua|sh|ps1|html?|css|scss|sass|less|toml|ya?ml)$/i
+
+/** Starwright's note to Claude when the checks fail after its own changes. */
+export function checksFixPrompt(failed: string): string {
+  return `[Starwright note: this message is automatic, not from the user. Starwright ran its automatic checks after your changes and they failed:
+${failed.replace(/^checks FAILED: /, '')}
+
+Fix what your changes broke. If a failure was already there before this request and has nothing to do with it, don't fix it: say so in one line. Then briefly tell the user what you changed.]`
+}
+
+/**
+ * The automatic checks (script syntax, JSON, the project's npm test) on what a request changed, when
+ * a code file is among them. Says it's running, then how it went. Returns the failure to hand Claude,
+ * or null.
+ */
+async function checkClaudesWork(
+  turn: TurnContext,
+  forward: (event: VibeEvent) => void,
+  canFix: boolean
+): Promise<string | null> {
+  const after = await takeSnapshot(turn.projectPath, `checks: ${turn.request}`)
+  const changed = (await changeStats(turn.projectPath, turn.snapshot!, after)).map((c) => c.path)
+  const files = [...new Set([...(turn.checkedFiles ?? []), ...changed])]
+  if (!files.some((f) => CODE_FILE.test(f))) return null
+  turn.checkedFiles = files
+  forward({ type: 'checks', phase: 'running' })
+  const verdict = await verifyChanges(turn.projectPath, files).catch(() => ({ ok: null as boolean | null, summary: '' }))
+  const fixing = verdict.ok === false && canFix
+  forward({ type: 'checks', phase: 'done', ok: verdict.ok, summary: verdict.summary, fixing, afterFix: !!turn.checksFailed })
+  return fixing ? verdict.summary : null
+}
 
 /** Claude's own file-editing tools (as opposed to work done through a Codex hand-off). */
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
@@ -128,7 +167,7 @@ export function handleSessionEvent(
     }
   }
 
-  if (event.type !== 'turn_complete' || !turn || turn.phase === 'reviewing') {
+  if (event.type !== 'turn_complete' || !turn || turn.phase === 'reviewing' || turn.phase === 'checking') {
     forward(event)
     return
   }
@@ -136,6 +175,48 @@ export function handleSessionEvent(
     turns.delete(projectId)
     reviewNotes.set(projectId, turn.snapshotError ? `skipped: no snapshot (${turn.snapshotError})` : 'skipped: no snapshot')
     forward(event)
+    return
+  }
+  // Claude changed code itself: the automatic checks run, as they do after every hand-off. A failure
+  // goes back to Claude once (in the same turn, before the review); after that fix they run again and
+  // just report.
+  const recheck = turn.checksFailed && !turn.rechecked
+  if (
+    turn.phase === 'main' &&
+    turn.claudeEdited &&
+    (!turn.checked || recheck) &&
+    !turn.hadError &&
+    !session.isDead() &&
+    getSettings().checkClaude !== false
+  ) {
+    turn.checked = true
+    if (recheck) turn.rechecked = true
+    turn.phase = 'checking'
+    let done = false
+    const carryOn = (failed: string | null): void => {
+      if (done || turns.get(projectId) !== turn) return
+      done = true
+      turn.phase = 'main'
+      turn.finishNow = undefined
+      if (failed && !session.isDead()) {
+        turn.checksFailed = true
+        session.send(checksFixPrompt(failed))
+        return
+      }
+      handleSessionEvent(projectId, session, event, forward)
+    }
+    // "Skip review" while the checks run: finish now, without the checks or a review.
+    turn.finishNow = () => {
+      if (done) return
+      done = true
+      if (turns.get(projectId) === turn) turns.delete(projectId)
+      reviewNotes.set(projectId, 'skipped by the user')
+      forward({ type: 'checks', phase: 'done', ok: null })
+      forward({ type: 'turn_complete' })
+    }
+    void checkClaudesWork(turn, forward, !recheck)
+      .then(carryOn)
+      .catch(() => carryOn(null))
     return
   }
   // Codex built it all (Claude changed nothing itself, nobody else helped): Codex reviewing its
