@@ -253,6 +253,7 @@ const READ_CHANNELS = new Set([
   'vibe:chat:busy',
   'vibe:chat:starting',
   'vibe:queue:list',
+  'vibe:background:get',
   'vibe:git:hasChanges',
   'vibe:git:history',
   'vibe:memory:list',

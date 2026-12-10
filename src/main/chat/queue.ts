@@ -122,6 +122,7 @@ function stateOf(projectId: string): QueueState {
 export interface QueueInput {
   text: string
   mode?: QueuedMessage['mode']
+  forceBuild?: boolean
   images?: ImageAttachment[]
   picked?: PickedElement
 }
@@ -139,6 +140,7 @@ export function addToQueue(projectId: string, input: QueueInput): QueuedMessage 
     text: text || 'Take a look at this.',
     // A picture or a pointed-at part needs the full request: Ask can't take them.
     mode: mode === 'ask' && (images.length || input?.picked) ? 'build' : mode,
+    ...(mode === 'build' && input?.forceBuild === true ? { forceBuild: true } : {}),
     addedAt: new Date().toISOString(),
     ...(images.length ? { images } : {}),
     ...(input?.picked ? { picked: input.picked } : {})
@@ -288,6 +290,7 @@ async function startNext(projectId: string): Promise<void> {
   const left = state.items.length
   deps.chatEvent(projectId, {
     type: 'queued_run',
+    id: message.id,
     text: message.text,
     mode: message.mode,
     images: message.images?.length ?? 0,

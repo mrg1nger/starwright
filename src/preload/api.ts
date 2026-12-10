@@ -29,6 +29,8 @@ import type {
   WorkRoute,
   PickedElement,
   QueuedMessage,
+  BackgroundJob,
+  BackgroundChoice,
   QueueState,
   PreviewProblem,
   PreviewState,
@@ -451,6 +453,21 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
           cb(projectId, text, result)
         ipcRenderer.on('vibe:queue:sent', listener)
         return () => ipcRenderer.removeListener('vibe:queue:sent', listener)
+      }
+    },
+
+    /** A to-do done by Codex or Cline in a copy of the project, merged in when it's done (one per project). */
+    background: {
+      get: (projectId: string): Promise<BackgroundJob | null> => ipcRenderer.invoke('vibe:background:get', projectId),
+      start: (projectId: string, input: { text: string; todoId?: string }): Promise<BackgroundJob> =>
+        ipcRenderer.invoke('vibe:background:start', projectId, input),
+      stop: (projectId: string): Promise<void> => ipcRenderer.invoke('vibe:background:stop', projectId),
+      resolve: (projectId: string, id: string, choice: BackgroundChoice): Promise<void> =>
+        ipcRenderer.invoke('vibe:background:resolve', projectId, id, choice),
+      onChanged: (cb: (projectId: string, job: BackgroundJob | null) => void): (() => void) => {
+        const listener = (_event: unknown, projectId: string, job: BackgroundJob | null): void => cb(projectId, job)
+        ipcRenderer.on('vibe:background:changed', listener)
+        return () => ipcRenderer.removeListener('vibe:background:changed', listener)
       }
     },
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { TodoItem } from '@shared/types'
+import type { BackgroundJob, TodoItem } from '@shared/types'
 import { detectSecrets } from '@shared/secretPatterns'
 import Markdown from './Markdown'
 
@@ -22,6 +22,8 @@ function NotesPane({ projectId, busy, onBuild, onOpenSecrets, onError }: NotesPa
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [showDone, setShowDone] = useState(false)
+  // A to-do being done in the background, in a copy of the project (one per project).
+  const [background, setBackground] = useState<BackgroundJob | null>(null)
 
   const [notes, setNotes] = useState('')
   const [notesLoaded, setNotesLoaded] = useState(false)
@@ -45,6 +47,21 @@ function NotesPane({ projectId, busy, onBuild, onOpenSecrets, onError }: NotesPa
       if (id === projectId) loadTodos()
     })
   }, [projectId, loadTodos])
+
+  useEffect(() => {
+    setBackground(null)
+    window.vibe.background.get(projectId).then(setBackground).catch(() => undefined)
+    return window.vibe.background.onChanged((id, job) => {
+      if (id === projectId) setBackground(job)
+    })
+  }, [projectId])
+
+  const startBackground = (todo: TodoItem): void => {
+    window.vibe.background
+      .start(projectId, { text: todo.text, todoId: todo.id })
+      .then(setBackground)
+      .catch((err: Error) => onError(err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+  }
 
   // Notes: loaded once, saved as you type; another window's change is picked up when not editing here.
   useEffect(() => {
@@ -206,14 +223,34 @@ function NotesPane({ projectId, busy, onBuild, onOpenSecrets, onError }: NotesPa
                   )}
                 </span>
               )}
-              <button
-                className="todo-build"
-                disabled={busy}
-                title={busy ? 'Waiting for the current request to finish' : 'Send this to the chat (Shift-click: plan it first)'}
-                onClick={(e) => onBuild(todo, e.shiftKey)}
-              >
-                ▶ Build this
-              </button>
+              {background?.todoId === todo.id ? (
+                <span className="todo-background-badge" title="Being done in a copy of the project; it comes into the chat when it's done">
+                  🌙 {background.agent === 'cline' ? 'Cline' : 'Codex'} is on it
+                </span>
+              ) : (
+                <>
+                  <button
+                    className="todo-build"
+                    disabled={busy}
+                    title={busy ? 'Waiting for the current request to finish' : 'Send this to the chat (Shift-click: plan it first)'}
+                    onClick={(e) => onBuild(todo, e.shiftKey)}
+                  >
+                    ▶ Build this
+                  </button>
+                  <button
+                    className="chat-inline-action todo-background"
+                    disabled={!!background}
+                    title={
+                      background
+                        ? 'A background to-do is already running in this project (one at a time)'
+                        : 'Codex or Cline does it in a copy of the project while you carry on; it comes into the chat, with Undo, when it is done'
+                    }
+                    onClick={() => startBackground(todo)}
+                  >
+                    🌙 In the background
+                  </button>
+                </>
+              )}
               <button
                 className="chat-inline-action todo-remove"
                 title="Delete"

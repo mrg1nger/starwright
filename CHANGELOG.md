@@ -2,6 +2,15 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.43.0 (2026-12-10)
+
+- **Background to-dos: Codex or Cline does a to-do while you carry on with Claude.** Each to-do in the Notes tab has **🌙 In the background**. Starwright makes a copy of the project as it is right now, unsaved work included, and Codex or Cline (whichever the equalizer picks) does the to-do there. Your chat and your files carry on as normal meanwhile.
+  - When it's done, and no request is running, its work is merged with whatever you and Claude changed in the meantime. It comes into the chat as one message with its own **Undo**, the helper's report is beside it, and the to-do is ticked off. Claude is told about it with your next message.
+  - If you both changed the same lines, it waits for you to choose: use the helper's version there, keep yours, or drop it all. Everything that doesn't clash comes in either way.
+  - One background to-do per project at a time. A strip above the message box shows it, with **⏹ Stop** to drop it. If it fails or changes nothing, nothing comes in and the to-do stays on the list.
+  - The copy shares the project's installed packages instead of copying them, so the helper is told not to install any. A background to-do running when Starwright closes is dropped, and the to-do stays on the list.
+- **Messages from Claude Code wait in line too.** A message sent through Starwright's MCP server (`send_message`) while a request is running in that project now joins the same line as one typed in the app, instead of being sent straight in while the other one is still working. The reply that comes back is for that message only. If the line is paused (Stop, a problem, a plan waiting for approval), it says so and why instead of waiting silently, and `wait_for_reply` picks up where it left off.
+
 ## 0.42.0 (2026-12-08)
 
 - **Queue your next message while a request is running.** The message box stays open while Starwright works. Type the next thing and press Enter (or **⏳ Queue**): it waits in line above the box and goes by itself as soon as the request before it is done.

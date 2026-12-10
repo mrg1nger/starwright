@@ -471,6 +471,24 @@ try {
     if (!/claude:/.test(usage) || !/codex:/.test(usage)) throw new Error(usage)
   })
 
+  await step('a message sent through the MCP server while a request runs waits in line, and the reply is its own', async () => {
+    const text = (r) => r.content.map((c) => c.text).join('\n')
+    const first = 'Run this command: node -e "setTimeout(() => {}, 20000)" (it waits 20 seconds; run it in the foreground and wait for it, not in the background). Then reply with the single word SLEPT.'
+    await desktop.evaluate(`void window.vibe.chat.send(${JSON.stringify(PROJECT_ID)}, ${JSON.stringify(project)}, ${JSON.stringify(first)}, undefined, undefined, true); 1`)
+    await until(() => desktop.evaluate(`window.vibe.chat.busy(${JSON.stringify(PROJECT_ID)})`), 'the first request to start', 60_000)
+    const reply = text(
+      await mcp.callTool({ name: 'send_message', arguments: { project: 'remote-game', message: 'How much does the sword cost in shop.js? Number only.', mode: 'ask', timeout_seconds: 300 } })
+    )
+    if (!/waited in line/.test(reply) || !/140/.test(reply) || !/Finished/.test(reply)) {
+      const recent = await desktop.evaluate(`window.vibe.chat.loadRecent(${JSON.stringify(PROJECT_ID)}, 4)`)
+      const trail = recent.entries.map((e) => (e.direction === 'user' ? `USER ${e.text?.slice(0, 40)}` : `${e.event?.type} ${(e.event?.text ?? e.event?.label ?? '').slice(0, 40)}`))
+      throw new Error(`${reply}\n--- the chat's last events:\n${trail.join('\n')}`)
+    }
+    if (/SLEPT/.test(reply)) throw new Error(`the reply includes the request before it:\n${reply}`)
+    const chat = text(await mcp.callTool({ name: 'read_chat', arguments: { project: 'remote-game', last: 20 } }))
+    if (chat.indexOf('SLEPT') === -1 || chat.indexOf('SLEPT') > chat.lastIndexOf('sword cost')) throw new Error(`not in order:\n${chat}`)
+  })
+
   await step('disconnecting the browser in the desktop app sends it back to pairing', async () => {
     const status = await desktop.evaluate(`window.vibe.remote.status()`)
     const device = status.devices.find((d) => d.name === 'Main browser')

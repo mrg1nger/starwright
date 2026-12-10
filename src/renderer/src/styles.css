@@ -5532,3 +5532,38 @@ textarea {
 .chat-input-row button.chat-queue {
   white-space: nowrap;
 }
+
+/* A to-do being done in the background, in a copy of the project. */
+.background-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.background-strip > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.background-strip.clash {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.todo-background {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+
+.todo-background-badge {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  opacity: 0.8;
+}

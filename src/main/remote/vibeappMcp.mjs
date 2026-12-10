@@ -136,6 +136,80 @@ async function collect(projectId, timeoutMs) {
   }
 }
 
+/** Waits for an event for the project, or ms, whichever comes first. */
+function nap(ms) {
+  return new Promise((r) => {
+    const t = setTimeout(r, ms)
+    waiters.push(() => {
+      clearTimeout(t)
+      r()
+    })
+  })
+}
+
+// ---- messages sent while a request runs wait in Starwright's line -----------------------------
+
+const inLine = new Map() // projectId -> the queued message send_message is waiting on
+
+/** Whether a message sent now should wait in line: a request is running, or others are already waiting to go. */
+async function shouldQueue(projectId) {
+  if (await invoke('vibe:chat:busy', projectId)) return true
+  try {
+    const q = await invoke('vibe:queue:list', projectId)
+    return q.items.length > 0 && !q.paused
+  } catch {
+    return false // a Starwright from before the queue
+  }
+}
+
+/**
+ * Waits until the queued message has its turn, then for its reply. Events from the request(s) before it are
+ * left out. Comes back early when the line stops (Stop, a problem, a question someone has to answer in the app).
+ */
+async function waitInLine(projectId, item, timeoutMs) {
+  const end = Date.now() + timeoutMs
+  let goneSince = 0
+  for (;;) {
+    const buf = buffers.get(projectId) ?? []
+    const at = buf.findIndex(
+      (e) => e.event?.type === 'queued_run' && (e.event.id ? e.event.id === item.id : e.event.text === item.text)
+    )
+    if (at !== -1) {
+      buffers.set(projectId, buf.slice(at + 1))
+      inLine.delete(projectId)
+      const result = await collect(projectId, Math.max(1000, end - Date.now()))
+      return `(It waited in line behind the request that was running, and has started now.)\n${describe(result)}`
+    }
+    buffers.set(projectId, [])
+    const q = await invoke('vibe:queue:list', projectId)
+    const position = q.items.findIndex((m) => m.id === item.id)
+    if (position === -1) {
+      // Gone from the line: starting (its queued_run is on the way), or removed in the app.
+      goneSince ||= Date.now()
+      if (Date.now() - goneSince > 15_000) {
+        inLine.delete(projectId)
+        return 'Your message was removed from the line in Starwright, so it was not sent.'
+      }
+    } else {
+      goneSince = 0
+      const where = `Your message is number ${position + 1} of ${q.items.length} in the line`
+      if (q.paused) {
+        return q.paused.reason === 'waiting'
+          ? `${where}. The request before it is waiting for an answer in Starwright (a plan to approve, or a question); it goes after that. Call wait_for_reply to keep waiting.`
+          : `${where}, and the line is paused: ${q.paused.text} It goes when someone presses Resume in Starwright; then call wait_for_reply.`
+      }
+    }
+    const left = end - Date.now()
+    if (left <= 0) {
+      return position === -1
+        ? 'Your message is starting. Call wait_for_reply for its reply.'
+        : `Your message is number ${position + 1} of ${q.items.length} in the line, waiting for the request before it to finish. Call wait_for_reply to keep waiting.`
+    }
+    await nap(Math.min(left, 5000))
+    waiters = []
+  }
+}
+
 function describe(result) {
   const lines = []
   for (const { event, prompt } of result.seen) {
@@ -237,7 +311,7 @@ server.registerTool(
   'send_message',
   {
     description:
-      "Send a message to a project's chat in Starwright, as if typed there, and wait for the reply. Starwright's Claude (working with Codex) does the work in that project; the desktop window shows it live. mode: 'build' (make changes), 'plan' (Claude proposes a plan and changes nothing; then call approve_plan to build it), 'ask' (answer only, change nothing) or 'auto' (Starwright decides; plain questions are answered as Ask).",
+      "Send a message to a project's chat in Starwright, as if typed there, and wait for the reply. Starwright's Claude (working with Codex) does the work in that project; the desktop window shows it live. If a request is already running there, the message waits in Starwright's line and goes when that one finishes (the reply is for this message only). mode: 'build' (make changes), 'plan' (Claude proposes a plan and changes nothing; then call approve_plan to build it), 'ask' (answer only, change nothing) or 'auto' (Starwright decides; plain questions are answered as Ask).",
     inputSchema: {
       project: z.string().describe('Project name or id'),
       message: z.string(),
@@ -249,6 +323,16 @@ server.registerTool(
     const p = await findProject(project)
     await ensureStream()
     buffers.set(p.id, [])
+    if (await shouldQueue(p.id)) {
+      const item = await invoke('vibe:queue:add', p.id, {
+        text: message,
+        mode: mode === 'ask' || mode === 'plan' ? mode : 'build',
+        forceBuild: mode === 'build'
+      })
+      inLine.set(p.id, item)
+      return text(await waitInLine(p.id, item, timeout_seconds * 1000))
+    }
+    inLine.delete(p.id)
     if (mode === 'ask') await invoke('vibe:chat:ask', p.id, p.path, message)
     else if (mode === 'plan') await invoke('vibe:chat:send', p.id, p.path, message, undefined, undefined, true, { mode: 'plan' })
     else await invoke('vibe:chat:send', p.id, p.path, message, undefined, undefined, mode === 'build')
@@ -265,6 +349,8 @@ server.registerTool(
   guard(async ({ project, timeout_seconds = 600 }) => {
     const p = await findProject(project)
     await ensureStream()
+    const queued = inLine.get(p.id)
+    if (queued) return text(await waitInLine(p.id, queued, timeout_seconds * 1000))
     return text(describe(await collect(p.id, timeout_seconds * 1000)))
   })
 )

@@ -56,7 +56,7 @@ function harness(opts: { file?: string; failStart?: string } = {}) {
 
 test('queued messages wait for the request, then go one at a time in order, with their Undo point', async () => {
   const h = harness()
-  addToQueue(P, { text: 'first', mode: 'build' })
+  const first = addToQueue(P, { text: 'first', mode: 'build' })
   addToQueue(P, { text: 'second', mode: 'plan' })
   await wait(40)
   assert.equal(h.started.length, 0, 'nothing goes while a request runs')
@@ -65,13 +65,21 @@ test('queued messages wait for the request, then go one at a time in order, with
   await h.finish()
   assert.deepEqual(h.started.map((m) => [m.text, m.mode]), [['first', 'build']])
   const run = h.events.find((e) => e.type === 'queued_run')
-  assert.deepEqual(run, { type: 'queued_run', text: 'first', mode: 'build', images: 0, pointedAt: false, left: 1 })
+  assert.deepEqual(run, { type: 'queued_run', id: first.id, text: 'first', mode: 'build', images: 0, pointedAt: false, left: 1 })
   assert.deepEqual(h.sent, [{ text: 'first', snapshot: 'snap-1' }])
   assert.deepEqual(getQueue(P).items.map((m) => m.text), ['second'])
 
   await h.finish()
   assert.deepEqual(h.started.map((m) => [m.text, m.mode]), [['first', 'build'], ['second', 'plan']])
   assert.equal(getQueue(P).items.length, 0)
+  assert.equal(h.started[0].forceBuild, undefined, 'typed in Build: may still be answered as a question')
+
+  // send_message with mode 'build' (over the MCP server) is built whatever it reads like; only Build keeps the flag.
+  addToQueue(P, { text: 'what does the sword cost?', mode: 'build', forceBuild: true })
+  addToQueue(P, { text: 'and the shield?', mode: 'ask', forceBuild: true })
+  await h.finish()
+  await h.finish()
+  assert.deepEqual(h.started.slice(2).map((m) => [m.mode, m.forceBuild]), [['build', true], ['ask', undefined]])
 })
 
 test('Stop pauses the line until Resume; a problem pauses it too', async () => {

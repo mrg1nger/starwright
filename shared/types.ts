@@ -97,7 +97,21 @@ export type VibeEvent =
   /** A schedule started (a request's own message follows in the chat as usual). */
   | { type: 'scheduled_run'; scheduleId: string; name: string; what: string; text?: string }
   /** A message that waited in line started (its own message follows in the chat as usual). */
-  | { type: 'queued_run'; text: string; mode: QueuedMessage['mode']; images: number; pointedAt: boolean; left: number }
+  | {
+      type: 'background'
+      phase: 'started' | 'applied' | 'clash' | 'nothing' | 'failed' | 'stopped' | 'discarded'
+      id: string
+      text: string
+      agent: BackgroundAgent
+      /** applied: the Undo point (the project just before it came in) and what changed. */
+      snapshot?: string
+      files?: { path: string; added: number; removed: number }[]
+      /** The helper's own report. */
+      report?: string
+      clash?: string[]
+      message?: string
+    }
+  | { type: 'queued_run'; id?: string; text: string; mode: QueuedMessage['mode']; images: number; pointedAt: boolean; left: number }
   /** A message sent the cheap question way turned out to need a command run (a server's state, say): it goes on as a build request. */
   | { type: 'ask_rerouted'; text: string }
   /** A schedule ran something with no AI (Deploy, a site check) or was skipped: a line in the chat. */
@@ -273,6 +287,8 @@ export interface QueuedMessage {
   text: string
   /** As it was when typed: Build, Plan or Ask. */
   mode: 'build' | 'plan' | 'ask'
+  /** Build as a full request even if it reads like a question (send_message with mode 'build'). */
+  forceBuild?: boolean
   addedAt: string
   images?: ImageAttachment[]
   picked?: PickedElement
@@ -566,6 +582,25 @@ export interface Schedule {
 }
 
 /** One item on a project's to-do list. */
+/** Who does a background to-do. */
+export type BackgroundAgent = 'codex' | 'cline'
+/** A clash's answer: the background version wins the clashing lines, the user's do, or it's dropped. */
+export type BackgroundChoice = 'background' | 'mine' | 'discard'
+
+/** A to-do being done in the background, in a copy of the project (one per project). */
+export interface BackgroundJob {
+  id: string
+  projectId: string
+  text: string
+  todoId?: string
+  agent: BackgroundAgent
+  /** working: the helper is at it; ready: done, waiting for the project to be free; bringing: merging in; clash: waiting for a choice. */
+  status: 'working' | 'ready' | 'bringing' | 'clash'
+  startedAt: string
+  /** The files both changed, when status is clash. */
+  clash?: string[]
+}
+
 export interface TodoItem {
   id: string
   text: string

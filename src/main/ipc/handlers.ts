@@ -4,6 +4,9 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { applyRemoteSettings } from '../remote/server'
+import { backgroundBringingIn, getBackground, initBackground, resolveBackground, startBackground, stopBackground } from '../background/backgroundJobs'
+import { chooseBackgroundAgent, runBackgroundHelper } from '../background/runHelper'
+import type { BackgroundChoice } from '@shared/types'
 import { addToQueue, editQueued, getQueue, initQueue, moveQueued, removeQueued, resumeQueue, sendQueuedNow, watchQueueEvent, type QueueInput } from '../chat/queue'
 import type {
   AppSettings,
@@ -1069,9 +1072,21 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     recordRunEvent(args[0] as string, args[1] as VibeEvent)
     if ((args[1] as VibeEvent).type === 'turn_complete') autoBackup(args[0] as string)
     watchQueueEvent(args[0] as string, args[1] as VibeEvent)
+    const event = args[1] as VibeEvent
+    if (event.type === 'background' && event.phase === 'applied') {
+      // Claude's conversation didn't see it happen: told with the next request, like an Undo.
+      const projectId = args[0] as string
+      const files = (event.files ?? []).map((f) => f.path).slice(0, 15).join(', ') || 'some files'
+      const what = `While you were working, ${event.agent === 'cline' ? 'Cline' : 'Codex'} did the user's to-do "${event.text.slice(0, 160)}" in the background, and its changes to ${files} were merged into the project.`
+      recordUserMessage(projectId, `[${what}]`, 'background')
+      undoNotes.set(projectId, [...(undoNotes.get(projectId) ?? []), what])
+    }
   })
-  const projectBusy = (projectId: string): boolean =>
+  // A request, a question, a takeover or a deploy is running (what a background to-do waits for before it comes in).
+  const requestRunning = (projectId: string): boolean =>
     !!getSession(projectId)?.isBusy() || asks.has(projectId) || takeovers.has(projectId) || startingRequests.has(projectId) || isDeploying(projectId)
+  // ...or a finished background to-do is being merged into the files.
+  const projectBusy = (projectId: string): boolean => requestRunning(projectId) || backgroundBringingIn(projectId)
   // A chat opened again (after Settings, Memory, another project, a phone) shows a request still running as running,
   // including one still being got ready for Claude.
   ipc.handle(
@@ -1098,7 +1113,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         message.text,
         message.picked,
         message.images,
-        planning,
+        planning || message.forceBuild === true,
         planning ? { mode: 'plan' } : undefined
       ])) as { snapshot?: string; thumbnails?: string[] } | undefined
     },
@@ -1117,6 +1132,37 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   ipc.handle('vibe:queue:move', (_event, projectId: string, id: string, by: number) => moveQueued(String(projectId), String(id), by < 0 ? -1 : 1))
   ipc.handle('vibe:queue:resume', (_event, projectId: string) => resumeQueue(String(projectId)))
   ipc.handle('vibe:queue:sendNow', (_event, projectId: string, id: string) => sendQueuedNow(String(projectId), String(id)))
+
+  // A to-do done by Codex or Cline in a copy of the project while the user carries on; merged in when it's done.
+  initBackground({
+    busy: requestRunning,
+    chooseAgent: chooseBackgroundAgent,
+    run: runBackgroundHelper,
+    chatEvent: scheduleChat,
+    userMessage: (projectId, text, snapshot) => {
+      appendUserMessage(projectId, text, { snapshot })
+    },
+    changed: (projectId, job) => getSender()?.send('vibe:background:changed', projectId, job),
+    todoDone: (projectId, todoId) => {
+      try {
+        updateTodo(memoryDb(), projectId, todoId, { done: true })
+        todosChanged(projectId)
+      } catch {
+        // the to-do was removed meanwhile
+      }
+    },
+    root: join(tmpdir(), 'starwright-background')
+  })
+  ipc.handle('vibe:background:get', (_event, projectId: string) => getBackground(String(projectId)))
+  ipc.handle('vibe:background:start', (_event, projectId: string, input: { text: string; todoId?: string }) => {
+    const project = getProject(String(projectId))
+    if (!project) throw new Error("That project isn't in Starwright.")
+    return startBackground(project.id, project.path, input)
+  })
+  ipc.handle('vibe:background:stop', (_event, projectId: string) => stopBackground(String(projectId)))
+  ipc.handle('vibe:background:resolve', (_event, projectId: string, id: string, choice: BackgroundChoice) =>
+    resolveBackground(String(projectId), String(id), choice === 'background' || choice === 'mine' ? choice : 'discard')
+  )
   scheduleEvents.on('changed', (projectId: string) => getSender()?.send('vibe:schedules:changed', projectId))
   scheduleEvents.on('ready', (projectId: string, s: Schedule) =>
     scheduleChat(projectId, { type: 'schedule_ready', scheduleId: s.id, name: s.name, summary: summarizeSchedule(s) })

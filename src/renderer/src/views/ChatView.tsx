@@ -5,6 +5,8 @@ import { likelyHelper } from '@shared/balance'
 import { SUBTASK_TOOL_NAME, agentOfRoutedNote } from '@shared/handoff'
 import type {
   QueueState,
+  BackgroundChoice,
+  BackgroundJob,
   ConfirmationRequest,
   DelegationActivity,
   LiveTokens,
@@ -73,7 +75,8 @@ type ChatItem =
       startedAt?: number
     }
   | { kind: 'error'; message: string }
-  | { kind: 'notice'; text: string; details?: string }
+  | { kind: 'notice'; text: string; details?: string; detailsLabel?: string }
+  | { kind: 'background_clash'; id: string; text: string; agent: string; clash: string[] }
   | { kind: 'deploy_ready'; name: string; steps: number }
   | { kind: 'schedule_ready'; scheduleId: string; name: string; summary: string }
   | { kind: 'route'; label: string; reason: string; detail?: string }
@@ -298,6 +301,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
   const [busy, setBusy] = useState(false)
   /** Messages typed while a request runs, waiting to go after it (kept by the main process, shared by every screen). */
   const [queue, setQueue] = useState<QueueState>({ items: [], paused: null })
+  /** A to-do being done in the background, in a copy of the project (one per project). */
+  const [background, setBackground] = useState<BackgroundJob | null>(null)
   /** When the request now running started (as seen here), and Claude's live token counts per turn. */
   const [busySince, setBusySince] = useState(0)
   const [liveTurns, setLiveTurns] = useState<Record<number, LiveTokens>>({})
@@ -711,6 +716,50 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             setBusy(true)
             return [...prev, notice, { kind: 'user_text', text: event.text }]
           }
+          case 'background': {
+            const who = event.agent === 'cline' ? 'Cline' : 'Codex'
+            const report = event.report?.trim() ? { details: event.report, detailsLabel: `${who}'s report` } : {}
+            switch (event.phase) {
+              case 'started':
+                return [
+                  ...prev,
+                  { kind: 'notice', text: `🌙 ${who} is doing "${event.text}" in the background, in a copy of the project. Carry on; it comes in here when it's done.` }
+                ]
+              case 'applied': {
+                const files = event.files ?? []
+                const list = files.slice(0, 6).map((f) => f.path).join(', ') + (files.length > 6 ? ` and ${files.length - 6} more` : '')
+                const notice: ChatItem = {
+                  kind: 'notice',
+                  text: `🌙 ${who} finished "${event.text}" in the background and it's in: ${files.length} file${files.length === 1 ? '' : 's'} changed${list ? ` (${list})` : ''}. Undo on the message above takes out only this.`,
+                  ...report
+                }
+                // Reopened, the message (with its Undo) comes from the history; live, it's added here.
+                if (isReplay) return [...prev, notice]
+                refreshHasChanges()
+                setRefreshToken((t) => t + 1)
+                return [...prev, { kind: 'user_text', text: event.message ?? `🌙 ${event.text}`, snapshot: event.snapshot }, notice]
+              }
+              case 'clash':
+                return [...prev, { kind: 'background_clash', id: event.id, text: event.text, agent: who, clash: event.clash ?? [] }]
+              case 'nothing':
+                return [...prev, { kind: 'notice', text: `🌙 ${who} finished "${event.text}" with nothing to change.${event.message ? ` ${event.message}` : ''}`, ...report }]
+              case 'failed':
+                return [
+                  ...prev,
+                  {
+                    kind: 'notice',
+                    text: `🌙 ${who} couldn't finish "${event.text}" in the background, so nothing was brought in and the to-do is still on the list.${event.message ? ` ${event.message}` : ''}`,
+                    ...report
+                  }
+                ]
+              case 'stopped':
+                return [...prev, { kind: 'notice', text: `🌙 Stopped "${event.text}" in the background; its work was dropped.` }]
+              case 'discarded':
+                return [...prev, { kind: 'notice', text: `🌙 Dropped what ${who} did for "${event.text}"; nothing was brought in.`, ...report }]
+              default:
+                return prev
+            }
+          }
           case 'queued_run':
             // Reopened, the message itself follows from the history; live, it's added here.
             if (isReplay) return prev
@@ -1065,6 +1114,23 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
       unsubSent()
     }
   }, [project.id])
+
+  useEffect(() => {
+    setBackground(null)
+    window.vibe.background.get(project.id).then(setBackground).catch(() => undefined)
+    return window.vibe.background.onChanged((projectId, job) => {
+      if (projectId === project.id) setBackground(job)
+    })
+  }, [project.id])
+
+  const resolveBackground = useCallback(
+    (id: string, choice: BackgroundChoice) => {
+      window.vibe.background
+        .resolve(project.id, id, choice)
+        .catch((err: Error) => onError(`Couldn't bring it in: ${err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`))
+    },
+    [project.id, onError]
+  )
 
   /** Puts a message in line behind the request that's running (as Build, Plan or Ask, as chosen now). */
   const queueMessage = useCallback(
@@ -1622,6 +1688,26 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                     </div>
                   </div>
                 )}
+                {item.kind === 'background_clash' && (
+                  <div className="plan-suggestion">
+                    <p>
+                      🌙 <strong>{item.agent} finished "{item.text}", but you changed the same lines meanwhile</strong> in{' '}
+                      {item.clash.join(', ') || 'some files'}. Which should win there? Everything that doesn't clash comes in either way, as
+                      one change you can undo.
+                    </p>
+                    {background?.id === item.id && background.status === 'clash' ? (
+                      <div className="plan-actions">
+                        <button className="plan-approve" onClick={() => resolveBackground(item.id, 'background')}>
+                          Use {item.agent}'s version
+                        </button>
+                        <button onClick={() => resolveBackground(item.id, 'mine')}>Keep mine</button>
+                        <button onClick={() => resolveBackground(item.id, 'discard')}>Drop it all</button>
+                      </div>
+                    ) : (
+                      <small className="settings-hint">Already dealt with.</small>
+                    )}
+                  </div>
+                )}
                 {item.kind === 'schedule_ready' && (
                   <div className="plan-suggestion">
                     <p>
@@ -1646,7 +1732,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                     <p className="chat-notice">{item.text}</p>
                     {item.details && (
                       <details className="chat-notice-details">
-                        <summary>What carried over (check it, and tell Claude if something is missing)</summary>
+                        <summary>{item.detailsLabel ?? 'What carried over (check it, and tell Claude if something is missing)'}</summary>
                         <p style={{ whiteSpace: 'pre-wrap' }}>{item.details}</p>
                       </details>
                     )}
@@ -1855,6 +1941,30 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {background && (
+            <div className={`background-strip${background.status === 'clash' ? ' clash' : ''}`}>
+              <span>
+                🌙 {background.agent === 'cline' ? 'Cline' : 'Codex'}{' '}
+                {background.status === 'working'
+                  ? `is doing "${background.text}" in the background.`
+                  : background.status === 'clash'
+                    ? `finished "${background.text}": it clashes with your changes, so choose above.`
+                    : background.status === 'bringing'
+                      ? `finished "${background.text}"; bringing it in…`
+                      : `finished "${background.text}"; it comes in when the current request is done.`}
+              </span>
+              {background.status !== 'bringing' && (
+                <button
+                  className="chat-inline-action"
+                  title={background.status === 'working' ? 'Stop it and drop its work' : 'Drop its work'}
+                  onClick={() => window.vibe.background.stop(project.id).catch((err: Error) => onError(err.message))}
+                >
+                  {background.status === 'working' ? '⏹ Stop' : 'Drop it'}
+                </button>
+              )}
             </div>
           )}
 
