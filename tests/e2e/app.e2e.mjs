@@ -429,6 +429,42 @@ try {
     await click('Terminal', '.terminal-toggle')
   })
 
+  await step('the Run view runs a command-line program in the preview with what to type into it, says how it went, and points Claude at its output', async () => {
+    const cli = join(project, 'cli.js')
+    writeFileSync(cli, "const prices = { potion: 25, sword: 140 }\nprocess.stdout.write('Which item? ')\nprocess.stdin.once('data', (d) => { const item = String(d).trim(); console.log(item + ' costs ' + prices[item] + ' gold'); process.exit(0) })\n")
+    const screen = `(document.querySelector('.run-view .xterm-rows')?.innerText ?? '')`
+    const status = `(document.querySelector('.run-view .run-status')?.innerText ?? '')`
+    try {
+      await click('Run view', '.preview-toolbar button')
+      await waitFor(`!!document.querySelector('.run-view')`, 'the Run view', 10_000)
+      await click('＋', '.run-view .preview-toolbar button')
+      await fill('.run-form input', 'node cli.js')
+      await fill('.run-form textarea', 'sword')
+      await click('Save', '.run-form button')
+      await waitFor(`!document.querySelector('.run-form') && /node cli\.js/.test(document.querySelector('.run-view .preview-status').innerText)`, 'the saved run', 10_000)
+      await click('Run', '.run-view button.run-go')
+      await waitFor(`/sword costs 140 gold/.test(${screen})`, 'the program output, with the typed input', 30_000)
+      await waitFor(`/Finished OK/.test(${status})`, 'how it went', 15_000)
+      await shot('run-view')
+
+      // Pointing at the output puts it with the next message.
+      await click('Point', '.run-view button')
+      await waitFor(`/The output of node cli\.js/.test(document.querySelector('.picked-chip')?.innerText ?? '')`, 'the output chip', 10_000)
+      await click('✕', '.picked-chip button')
+
+      // Again, changed: the view says what changed since last time.
+      writeFileSync(cli, readFileSync(cli, 'utf-8').replace('140', '150'))
+      await click('Run', '.run-view button.run-go')
+      await waitFor(`/sword costs 150 gold/.test(${screen}) && /output changed since last time [(]1 new line, 1 gone[)]/.test(${status})`, 'what changed since last time', 30_000)
+
+      // Back to the page.
+      await click('Page', '.run-view button')
+      await waitFor(`!document.querySelector('.run-view') && !!document.querySelector('.preview-pane webview')`, 'the page preview again', 30_000)
+    } finally {
+      rmSync(cli, { force: true })
+    }
+  })
+
   await step('the Files pane lists the project, shows a file highlighted or formatted, hides a key file and mentions a file in the chat', async () => {
     writeFileSync(join(project, 'files-e2e.md'), '# Files check\n\nSome **bold** words.\n')
     writeFileSync(join(project, 'server.key'), 'PRIVATE-KEY-e2e-0123456789')

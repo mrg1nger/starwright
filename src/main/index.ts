@@ -13,6 +13,7 @@ import { stopLeftoverPreviews } from './preview/leftovers'
 import { startIdleWatch } from './cli/lmStudio'
 import { stopAllChildren } from './cli/codexExec'
 import { closeAllTerminals } from './pty/projectTerminal'
+import { stopAllRuns } from './preview/runs'
 import { requestClassifier } from './orchestrator/classifier'
 import { getSettings } from './settings/store'
 import { applyLoginItem, noteStillRunning, setupTray } from './tray'
@@ -225,6 +226,7 @@ app.on('will-quit', () => {
   // Codex jobs, test runs and tool checks still going: nothing keeps working after VibeApp is closed.
   stopAllChildren()
   closeAllTerminals()
+  stopAllRuns()
   stopMemorySearch()
   stopHangWatch()
   void stopRemote()

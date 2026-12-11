@@ -6,7 +6,7 @@ import { dirname, join } from 'path'
 import { applyRemoteSettings } from '../remote/server'
 import { backgroundBringingIn, getBackground, initBackground, resolveBackground, startBackground, stopBackground } from '../background/backgroundJobs'
 import { chooseBackgroundAgent, reviewBackground, runBackgroundHelper } from '../background/runHelper'
-import type { BackgroundChoice } from '@shared/types'
+import type { BackgroundChoice, RunRecipe, RunResult } from '@shared/types'
 import { addToQueue, editQueued, getQueue, initQueue, moveQueued, removeQueued, resumeQueue, sendQueuedNow, watchQueueEvent, type QueueInput } from '../chat/queue'
 import type {
   AppSettings,
@@ -48,6 +48,7 @@ import {
 } from '../pty/installSession'
 import type { PtySession } from '../pty/ptySession'
 import { closeProjectTerminal, openTerminal, resizeTerminal, writeTerminal } from '../pty/projectTerminal'
+import { deleteRun, getRuns, resizeRun, runBacklog, saveRun, startRun, stopRun, writeRun } from '../preview/runs'
 import {
   listProjects,
   recordProjectOpened,
@@ -177,7 +178,7 @@ import { clineModelFor, listClineModels } from '../cli/clineAcp'
 import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
 import type { CalibrateOptions } from '@shared/calibrate'
 import { checkLmStudio, forgetLmStudioStatus, lmStudioStatus } from '../cli/lmStudio'
-import { takeSnapshot, restoreSnapshot, undoChange } from '../git/snapshots'
+import { takeSnapshot, restoreSnapshot, snapshotTree, undoChange } from '../git/snapshots'
 import { routeMessage } from '../orchestrator/routing'
 import { approvedPlanNote,codexPlanBuildNote, looksBig, matchTodosToSteps, parsePlanSteps, PLAN_INSTRUCTIONS, progressMarkers } from '@shared/plan'
 import { briefBlock } from '../memory/brief'
@@ -829,6 +830,46 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   })
   ipc.on('vibe:term:write', (_event, id: string, data: string) => writeTerminal(String(id), String(data)))
   ipc.on('vibe:term:resize', (_event, id: string, cols: number, rows: number) => resizeTerminal(String(id), Number(cols), Number(rows)))
+
+  // ---- the Run view: a project that isn't a web page, run in a terminal in the preview ----
+  const runProject = (projectId: string): { id: string; path: string } => {
+    const project = getProject(String(projectId))
+    if (!project) throw new Error("That project isn't in Starwright.")
+    if (!existsSync(project.path)) throw new Error(`The project folder isn't there: ${project.path}`)
+    return project
+  }
+  const runEvents = {
+    data: (id: string, data: string) => getSender()?.send('vibe:run:data', id, data),
+    exit: (projectId: string, id: string, result: RunResult) => getSender()?.send('vibe:run:exit', projectId, id, result)
+  }
+  ipc.handle('vibe:run:state', (_event, projectId: string) => {
+    const project = runProject(projectId)
+    const state = getRuns(project.id, project.path)
+    return { ...state, backlog: state.active ? runBacklog(state.active.id) : '' }
+  })
+  ipc.handle('vibe:run:save', (_event, projectId: string, run: Partial<RunRecipe>) => {
+    const project = runProject(projectId)
+    return saveRun(project.id, project.path, run ?? {})
+  })
+  ipc.handle('vibe:run:delete', (_event, projectId: string, runId: string) => {
+    const project = runProject(projectId)
+    return deleteRun(project.id, project.path, String(runId))
+  })
+  ipc.handle('vibe:run:start', async (_event, projectId: string, runId: string, options?: { cols?: number; rows?: number; auto?: boolean }) => {
+    refreshPath()
+    const project = runProject(projectId)
+    // Where the project's files are now, so a run going by itself skips when nothing changed since the last.
+    const tree = await snapshotTree(project.path).catch(() => undefined)
+    return startRun(project.id, project.path, String(runId), runEvents, {
+      cols: Number(options?.cols) || undefined,
+      rows: Number(options?.rows) || undefined,
+      auto: options?.auto === true,
+      tree
+    })
+  })
+  ipc.handle('vibe:run:stop', (_event, projectId: string) => stopRun(String(projectId)))
+  ipc.on('vibe:run:write', (_event, id: string, data: string) => writeRun(String(id), String(data)))
+  ipc.on('vibe:run:resize', (_event, id: string, cols: number, rows: number) => resizeRun(String(id), Number(cols), Number(rows)))
   ipc.handle('vibe:talk:stop',(_event, id: string) => stopTalk(id))
   ipc.handle('vibe:talk:delete', (_event, id: string) => deleteTalk(id))
 
@@ -1615,11 +1656,26 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
 }
 
 function describePicked(picked: PickedElement): string {
+  if (picked.output) return `${picked.output.selection ? 'part of the output' : 'the output'} of ${String(picked.output.command).slice(0, 60)}`
   const text = picked.text.trim().replace(/\s+/g, ' ').slice(0, 40)
   return `<${picked.tag}>${text ? ` "${text}"` : ''}`
 }
 
 function pickedNote(picked: PickedElement): string {
+  if (picked.output) {
+    const { exitCode, selection } = picked.output
+    const command = String(picked.output.command)
+    const text = String(picked.output.text)
+    return [
+      `[Starwright note: the user is pointing at ${selection ? 'part of the output' : 'the output'} of their program, run in the preview's Run view. "This" / "it" in their message most likely means this output. Find where it comes from in the source and change it there.`,
+      `Command: ${command.slice(0, 300)}`,
+      `Exit code: ${exitCode === null ? 'none (stopped, or still running)' : exitCode}`,
+      `${selection ? 'The part they selected' : 'Output (the end of it)'}:`,
+      '```',
+      text.slice(-4000),
+      '```]'
+    ].join('\n')
+  }
   return [
     '[VibeApp note: the user pointed at this element in the live preview. "This" / "it" in their message most likely means this element. Find where it comes from in the source and change it there.',
     `Page: ${picked.pageUrl}`,

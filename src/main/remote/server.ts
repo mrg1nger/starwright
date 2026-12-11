@@ -551,7 +551,7 @@ function onSocket(ws: WebSocket, device: Device): void {
 }
 
 /** Events a read-only device never gets: what's typed and shown in a project's terminal. */
-const PRIVATE_EVENTS = new Set(['vibe:term:data'])
+const PRIVATE_EVENTS = new Set(['vibe:term:data', 'vibe:run:data', 'vibe:run:exit'])
 
 function broadcast(channel: string, args: unknown[]): void {
   if (!sockets.size && !sseClients.size) return

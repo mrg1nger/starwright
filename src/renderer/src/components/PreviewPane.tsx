@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PickedElement, PreviewProblem, PreviewState } from '@shared/types'
+import RunView from './RunView'
 
 /** What this pane needs from the page it shows: Electron's <webview>, or a frame in a browser. */
 interface PreviewSurface {
@@ -79,6 +80,15 @@ interface PreviewPaneProps {
   onPickingChange: (picking: boolean) => void
   onPicked: (element: PickedElement) => void
   onProblem: (problem: PreviewProblem) => void
+  onError: (message: string) => void
+}
+
+/** Page preview or the Run view: chosen per project; by default the Run view when there's no page to show. */
+type PreviewMode = 'auto' | 'page' | 'run'
+const modeKey = (projectId: string): string => `starwright.previewMode.${projectId}`
+function savedMode(projectId: string): PreviewMode {
+  const saved = localStorage.getItem(modeKey(projectId))
+  return saved === 'page' || saved === 'run' ? saved : 'auto'
 }
 
 // Injected into the previewed page: highlights whatever the pointer is over
@@ -149,9 +159,18 @@ function PreviewPane({
   picking,
   onPickingChange,
   onPicked,
-  onProblem
+  onProblem,
+  onError
 }: PreviewPaneProps) {
   const [state, setState] = useState<PreviewState>({ status: 'idle' })
+  const [mode, setModeState] = useState<PreviewMode>(() => savedMode(projectId))
+  useEffect(() => setModeState(savedMode(projectId)), [projectId])
+  const setMode = (next: PreviewMode): void => {
+    localStorage.setItem(modeKey(projectId), next)
+    setModeState(next)
+  }
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   const [log, setLog] = useState('')
   const [showLog, setShowLog] = useState(false)
   const webviewRef = useRef<PreviewSurface | null>(null)
@@ -181,7 +200,8 @@ function PreviewPane({
     window.vibe.preview.state(projectId).then((current) => {
       if (cancelled) return
       setState(current)
-      if (current.status === 'idle' && !autoStarted.current) {
+      // Chosen to show the Run view: the page preview isn't started by itself (a command-line app's npm start isn't a server).
+      if (current.status === 'idle' && !autoStarted.current && savedMode(projectId) !== 'run') {
         autoStarted.current = true
         start()
       }
@@ -219,6 +239,7 @@ function PreviewPane({
       return
     }
     const current = stateRef.current
+    if (modeRef.current === 'run') return
     if (current.status === 'crashed' || current.status === 'none' || current.status === 'idle') {
       start() // maybe Claude fixed it, or there's something to show now
     } else if (current.status === 'running' && current.command === 'npm start') {
@@ -296,6 +317,24 @@ function PreviewPane({
             ? 'No preview'
             : 'Stopped'
 
+  const showRun = mode === 'run' || (mode === 'auto' && state.status === 'none')
+  if (showRun) {
+    return (
+      <div className="preview-pane">
+        <RunView
+          projectId={projectId}
+          refreshToken={refreshToken}
+          onPicked={onPicked}
+          onError={onError}
+          onShowPage={() => {
+            setMode('page')
+            if (stateRef.current.status === 'idle') start()
+          }}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="preview-pane">
       <div className="preview-toolbar">
@@ -327,6 +366,9 @@ function PreviewPane({
         )}
         <button className={showLog ? 'active' : ''} onClick={() => setShowLog(!showLog)} title="Server output">
           Log
+        </button>
+        <button onClick={() => setMode('run')} title="Run the program in a terminal here instead (for command-line apps and scripts)">
+          ▶ Run view
         </button>
       </div>
 

@@ -49,7 +49,8 @@ test("the picture is taken from Codex's own pictures folder: this run's, or one 
     const hourAgo = new Date(Date.now() - 3_600_000)
     utimesSync(join(old, 'exec-a.png'), hourAgo, hourAgo)
     utimesSync(old, hourAgo, hourAgo)
-    const since = Date.now()
+    // A few seconds back: a file time on Windows can read a little earlier than Date.now() just before it was written.
+    const since = Date.now() - 5_000
     const run = join(pictures, '01a1ecd6-59e9-7210-bde6-ebac6e3822f9')
     mkdirSync(run)
     writeFileSync(join(run, 'exec-b.png'), 'x'.repeat(10))

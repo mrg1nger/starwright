@@ -316,13 +316,57 @@ export interface QueueState {
   paused: QueuePause | null
 }
 
-/** An element the user pointed at in the live preview. */
+/** An element the user pointed at in the live preview (or, from the Run view, a run's output). */
 export interface PickedElement {
   pageUrl: string
   selector: string
   tag: string
   text: string
   html: string
+  /** Set when the user pointed at the output of a run in the Run view instead of a page element. */
+  output?: { command: string; exitCode: number | null; text: string; selection?: boolean }
+}
+
+/** A saved way to run a project that isn't a web page (the Run view in the preview). */
+export interface RunRecipe {
+  id: string
+  name: string
+  /** One command line, run in the project folder (PowerShell on Windows). */
+  command: string
+  /** Typed into the program once it starts, a line at a time. */
+  input?: string
+  /** Runs again by itself after each request that changes files (stopped after a minute). */
+  auto: boolean
+  /** Made by Starwright from the project's files, not by the user. */
+  guessed?: boolean
+}
+
+/** How a run went. */
+export interface RunResult {
+  runId: string
+  command: string
+  /** null when it was stopped or ran out of time. */
+  exitCode: number | null
+  startedAt: string
+  durationMs: number
+  /** The end of the output, as plain text. */
+  output: string
+  stopped?: boolean
+  timedOut?: boolean
+  /** Started by itself after a request. */
+  auto?: boolean
+  /** The last complete run of the same command before this one, and how the output differs. */
+  previousOutput?: string
+  changed?: { added: number; removed: number }
+}
+
+export interface RunState {
+  runs: RunRecipe[]
+  selected?: string
+  /** The last complete run of each. */
+  last: Record<string, RunResult>
+  /** The run going now, if any (its terminal id). */
+  active: { id: string; runId: string; startedAt: string; auto: boolean } | null
 }
 
 export type PreviewState =

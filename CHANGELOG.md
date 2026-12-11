@@ -2,6 +2,18 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.45.0 (2026-12-10)
+
+- **The Run view: a preview for command-line apps and scripts.** A project that isn't a web page used to show "Nothing to preview." Now the preview runs the program in a terminal instead.
+  - Starwright guesses the command from the project's files (`python main.py`, `node cli.js`, `npm start`, `dotnet run`, `cargo run`, `go run .`, a single script…). If it can't tell, it asks you to type the command once.
+  - **▶ Run** starts it in the project folder, with the project's Secrets as environment variables, and you can type into it. You can also save what to type into it, one line at a time, so a program that asks questions runs on its own.
+  - Save several ways to run it (＋, then pick one from the list): with `--help`, on a sample file, with different answers.
+  - It runs again by itself after each request, the way a web page reloads, unless nothing changed since its last run. A run that started by itself stops after a minute, in case it's waiting for you to type something.
+  - A line under the toolbar says how it went: finished OK or its exit code, how long it took, and whether the output changed since last time (**Show last time** shows the old output).
+  - **📍 Point** sends what it printed, or just the part you selected, to Claude with your next message, as Point does for a page.
+  - **▶ Run view** in a web project's preview switches to it (for a project that's both), and **🌐 Page** switches back. Starwright remembers the choice for each project.
+- Fixed a test that sometimes failed on Windows because a file's time can read slightly earlier than the clock.
+
 ## 0.44.0 (2026-12-10)
 
 - **Claude's own changes are checked too.** After Claude changes code itself, Starwright now runs the same quick checks it runs after every hand-off: script syntax, JSON files, and the project's `npm test`. A line in the chat says how they went. If they fail, Claude is told what failed and fixes it once, in the same request, before Codex's review; the checks then run again and the chat says whether the fix held. Claude is told to leave a failure alone (and say so) if it was there before the request. Changes to docs or pictures only don't run them. **Check Claude's changes** in Settings turns this off; a slow test suite adds its time (up to 90 seconds).

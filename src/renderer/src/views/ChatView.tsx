@@ -167,6 +167,7 @@ function readNoteHidden(projectId: string): number | null {
 const REPLAY_REQUESTS = 40
 
 function describePicked(picked: PickedElement): string {
+  if (picked.output) return `${picked.output.selection ? 'Part of the output' : 'The output'} of ${picked.output.command.slice(0, 50)}`
   const text = picked.text.trim().replace(/\s+/g, ' ').slice(0, 40)
   return `<${picked.tag}>${text ? ` "${text}"` : ''}`
 }
@@ -2268,6 +2269,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               onPickingChange={setPicking}
               onPicked={handlePicked}
               onProblem={handleProblem}
+              onError={onError}
             />
           </div>
           {sidePane === 'notes' && (

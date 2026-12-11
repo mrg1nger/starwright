@@ -1,4 +1,5 @@
 import type { ClineModelPrice } from '@shared/clineModels'
+import type { RunRecipe, RunResult, RunState } from '@shared/types'
 import type { CalibrateOptions, CalibrateState } from '@shared/calibrate'
 import type {
   AppSettings,
@@ -114,6 +115,28 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       resize: (sessionId: string, cols: number, rows: number): void =>
         ipcRenderer.send('vibe:login:resize', sessionId, cols, rows),
       dispose: (sessionId: string): void => ipcRenderer.send('vibe:login:dispose', sessionId)
+    },
+
+    /** The Run view: a project that isn't a web page, run in a terminal in the preview. */
+    run: {
+      state: (projectId: string): Promise<RunState & { backlog: string }> => ipcRenderer.invoke('vibe:run:state', projectId),
+      save: (projectId: string, run: Partial<RunRecipe>): Promise<RunState> => ipcRenderer.invoke('vibe:run:save', projectId, run),
+      remove: (projectId: string, runId: string): Promise<RunState> => ipcRenderer.invoke('vibe:run:delete', projectId, runId),
+      start: (projectId: string, runId: string, options: { cols?: number; rows?: number; auto?: boolean }): Promise<{ id: string | null }> =>
+        ipcRenderer.invoke('vibe:run:start', projectId, runId, options),
+      stop: (projectId: string): Promise<void> => ipcRenderer.invoke('vibe:run:stop', projectId),
+      onData: (cb: (id: string, data: string) => void): (() => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, id: string, data: string): void => cb(id, data)
+        ipcRenderer.on('vibe:run:data', listener)
+        return () => ipcRenderer.removeListener('vibe:run:data', listener)
+      },
+      onExit: (cb: (projectId: string, id: string, result: RunResult) => void): (() => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, projectId: string, id: string, result: RunResult): void => cb(projectId, id, result)
+        ipcRenderer.on('vibe:run:exit', listener)
+        return () => ipcRenderer.removeListener('vibe:run:exit', listener)
+      },
+      write: (id: string, data: string): void => ipcRenderer.send('vibe:run:write', id, data),
+      resize: (id: string, cols: number, rows: number): void => ipcRenderer.send('vibe:run:resize', id, cols, rows)
     },
 
     /** The command line under a project's preview: one shell per project, kept running. */

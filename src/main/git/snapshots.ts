@@ -226,3 +226,9 @@ export async function undoChange(
   for (const f of undone.filter((f) => created.has(f))) rmSync(join(projectPath, f), { force: true })
   return { undone, kept }
 }
+
+/** The project's files as they are now, as a git tree id: the same id means nothing changed. */
+export async function snapshotTree(projectPath: string): Promise<string> {
+  const commit = await takeSnapshot(projectPath, 'run view')
+  return git(projectPath, ['rev-parse', `${commit}^{tree}`])
+}
