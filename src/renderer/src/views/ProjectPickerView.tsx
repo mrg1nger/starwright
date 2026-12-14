@@ -3,6 +3,7 @@ import type { ProjectRecord } from '@shared/types'
 import Modal from '../components/Modal'
 import FolderBrowser from '../components/FolderBrowser'
 import GitHubOpenDialog from '../components/GitHubOpenDialog'
+import ProjectList from '../components/ProjectList'
 
 // In a browser (Remote access) there are no folder dialogs; folders are browsed on the computer instead.
 const inBrowser = window.vibe.host === 'browser'
@@ -190,37 +191,23 @@ function ProjectPickerView({ onOpen, onError, onRemoved }: ProjectPickerViewProp
       )}
 
       {recent.length > 0 && (
-        <div className="recent-projects">
-          <h3>Recent</h3>
-          <ul>
-            {recent.map((project) => (
-              <li key={project.id} className="project-item">
-                <button
-                  className={`project-row${project.missing ? ' missing' : ''}`}
-                  onClick={() => {
-                    if (!project.missing) return onOpen(project)
-                    setMissingError('')
-                    setMissing(project)
-                  }}
-                >
-                  <span className="project-name">
-                    {project.name}
-                    {project.missing && <span className="project-missing">Not on this computer</span>}
-                  </span>
-                  <span className="project-path">{project.path}</span>
-                </button>
-                <button
-                  className="project-remove"
-                  title="Remove from this list (your folder and files aren't touched)"
-                  aria-label={`Remove ${project.name} from the list`}
-                  onClick={() => setRemoving(project)}
-                >
-                  ✕
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ProjectList
+          projects={recent}
+          onOpen={(project) => {
+            if (!project.missing) return onOpen(project)
+            setMissingError('')
+            setMissing(project)
+          }}
+          onRemove={setRemoving}
+          onTags={async (project, tags) => {
+            try {
+              const saved = await window.vibe.project.setTags(project.id, tags)
+              setRecent((list) => list.map((p) => (p.id === project.id ? { ...p, tags: saved } : p)))
+            } catch (err) {
+              onError(`Couldn't save the tags: ${clean(err)}`)
+            }
+          }}
+        />
       )}
 
       {removing && (

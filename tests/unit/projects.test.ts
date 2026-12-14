@@ -11,8 +11,10 @@ import {
   relocateProject,
   removeProject,
   setGitHubUrls,
+  setProjectTags,
   setSdkSessionId
 } from '../../src/main/projects/store'
+import { NO_TAGS, filterProjects, openedText, tagCounts, toggleTag } from '../../src/renderer/src/lib/projectTags'
 
 const root = mkdtempSync(join(tmpdir(), 'vibeapp-projects-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -79,4 +81,50 @@ test("a project's GitHub address is read from .git/config and remembered", () =>
   const project = recordProjectOpened(dir)
   setGitHubUrls(new Map([[project.id, 'https://github.com/me/shop']]))
   assert.equal(getProject(project.id)?.githubUrl, 'https://github.com/me/shop')
+})
+
+test('tags are tidied, spelled one way across projects, and come back with a project that was removed', () => {
+  const board = recordProjectOpened(folder('board'))
+  const other = recordProjectOpened(folder('other-board'))
+  assert.deepEqual(setProjectTags(board.id, [' ESP32 ', '#hardware', 'esp32', '', '   ']), ['ESP32', 'hardware'])
+  assert.deepEqual(setProjectTags(other.id, ['esp32']), ['ESP32'], 'the spelling already in use')
+  assert.deepEqual(setProjectTags(board.id, ['Esp32']), ['ESP32'])
+  assert.deepEqual(getProject(board.id)?.tags, ['ESP32'])
+  assert.equal(setProjectTags(board.id, ['x'.repeat(60)])[0].length, 24)
+
+  setProjectTags(board.id, ['ESP32'])
+  recordProjectOpened(board.path)
+  assert.deepEqual(getProject(board.id)?.tags, ['ESP32'], 'opening it keeps them')
+  removeProject(board.id, true)
+  assert.deepEqual(recordProjectOpened(board.path).tags, ['ESP32'], 'removed with its data kept, then added again')
+
+  assert.deepEqual(setProjectTags(board.id, []), [])
+  assert.equal(getProject(board.id)?.tags, undefined)
+  assert.throws(() => setProjectTags('no-such-project', ['a']), /isn't in the list/)
+})
+
+test('filtering the list: tags add up, "No tags" stands alone, and the search looks at names, folders and tags', () => {
+  const p = (name: string, ...tags: string[]): Parameters<typeof filterProjects>[0][number] => ({ id: name, name, path: `D:\\Vibe\\${name}`, lastOpened: '', tags })
+  const list = [p('HV-Control', 'server', 'website'), p('AstraSSH', 'server'), p('WebNotes', 'website'), p('MemTest')]
+  const names = (chosen: string[], search = ''): string[] => filterProjects(list, chosen, search).map((x) => x.name)
+  assert.deepEqual(tagCounts(list), [{ tag: 'server', count: 2 }, { tag: 'website', count: 2 }, { tag: NO_TAGS, count: 1 }])
+  assert.deepEqual(tagCounts([p('MemTest')]), [], 'no tags in use: no filter row')
+  assert.deepEqual(names([]).length, 4)
+  assert.deepEqual(names(['server']), ['HV-Control', 'AstraSSH'])
+  assert.deepEqual(names(['server', 'website']), ['HV-Control'])
+  assert.deepEqual(names([NO_TAGS]), ['MemTest'])
+  assert.deepEqual(names([], 'vibe ssh'), ['AstraSSH'])
+  assert.deepEqual(names([], 'SERVER'), ['HV-Control', 'AstraSSH'])
+  assert.deepEqual(names(['website'], 'ssh'), [])
+  assert.deepEqual(toggleTag(['server'], 'website'), ['server', 'website'])
+  assert.deepEqual(toggleTag(['server', 'website'], 'server'), ['website'])
+  assert.deepEqual(toggleTag(['server'], NO_TAGS), [NO_TAGS])
+  assert.deepEqual(toggleTag([NO_TAGS], 'server'), ['server'])
+
+  const now = new Date(2026, 11, 14, 0, 30)
+  assert.equal(openedText(new Date(2026, 11, 14, 0, 5).toISOString(), now), 'today')
+  assert.equal(openedText(new Date(2026, 11, 13, 23, 50).toISOString(), now), 'yesterday')
+  assert.equal(openedText(new Date(2026, 11, 9).toISOString(), now), '5 days ago')
+  assert.match(openedText(new Date(2025, 0, 3).toISOString(), now), /2025/)
+  assert.equal(openedText('nonsense', now), '')
 })

@@ -429,6 +429,64 @@ try {
     await click('Terminal', '.terminal-toggle')
   })
 
+  await step('projects get tags, and the Projects list filters by tag and by a search, remembered for next time', async () => {
+    const names = `[...document.querySelectorAll('.project-row .project-name')].map((e) => e.firstChild.textContent).join()`
+    const extra = ['tag-site', 'tag-board', 'tag-scrap'].map((name) => {
+      const dir = join(runTemp, name)
+      mkdirSync(dir, { recursive: true })
+      return dir
+    })
+    const ids = []
+    try {
+      for (const dir of extra) ids.push((await evaluate(`window.vibe.project.openFolder(${JSON.stringify(dir)})`)).id)
+      await click('Settings', '.app-nav-tabs button')
+      await click('Projects', '.app-nav-tabs button')
+      await waitFor(`${names} === 'tag-scrap,tag-board,tag-site,e2e-game'`, 'the four projects, last opened first', 10_000)
+      if (await evaluate(`!!document.querySelector('.project-tag-filter')`)) throw new Error('a filter row before any tags')
+
+      // A new tag on one, then the same tag clicked on for another.
+      await evaluate(`document.querySelector('[aria-label="Tags for tag-site"]').click()`)
+      await fill('.project-tag-editor input', 'website')
+      await click('Add', '.project-tag-editor button')
+      await waitFor(`/website/.test(document.querySelector('.project-tag-filter')?.innerText ?? '')`, 'the new tag in the filter', 10_000)
+      await evaluate(`document.querySelector('[aria-label="Tags for tag-board"]').click()`)
+      await click('website', '.project-tag-editor button')
+      await waitFor(`document.querySelectorAll('.project-tag-label').length === 2`, 'both labels', 10_000)
+      await fill('.project-tag-editor input', 'esp32, hardware')
+      await click('Add', '.project-tag-editor button')
+      await waitFor(`document.querySelectorAll('.project-tag-label').length === 4`, 'the two added at once', 10_000)
+      await shot('project-tags')
+      // As narrow as a phone: nothing runs off the side.
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      await sleep(500)
+      const over = await evaluate(`[...document.querySelectorAll('.recent-projects *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className).join()`)
+      await shot('project-tags-narrow')
+      await cdp('Emulation.clearDeviceMetricsOverride')
+      if (over) throw new Error(`runs off a narrow screen: ${over}`)
+      await click('Done', '.project-tag-editor button')
+
+      await click('website', '.project-tag-filter button')
+      await waitFor(`${names} === 'tag-board,tag-site'`, 'only the websites', 10_000)
+      await click('esp32', '.project-tag-filter button')
+      await waitFor(`${names} === 'tag-board'`, 'both tags at once', 10_000)
+      await click('Settings', '.app-nav-tabs button')
+      await click('Projects', '.app-nav-tabs button')
+      await waitFor(`${names} === 'tag-board'`, 'the filter kept', 10_000)
+      await click('No tags', '.project-tag-filter button')
+      await waitFor(`${names} === 'tag-scrap,e2e-game'`, 'the untagged ones', 10_000)
+      await click('All', '.project-tag-filter button')
+      await fill('.project-search', 'scrap')
+      await waitFor(`${names} === 'tag-scrap'`, 'the search', 10_000)
+    } finally {
+      for (const id of ids) await evaluate(`window.vibe.project.remove(${JSON.stringify(id)}, true).then(() => true)`)
+      await evaluate(`localStorage.removeItem('starwright.projectTags')`)
+      await click('Settings', '.app-nav-tabs button')
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('.chat-view')`, 'the project open again', 15_000)
+    }
+  })
+
   await step('the Run view runs a command-line program in the preview with what to type into it, says how it went, and points Claude at its output', async () => {
     const cli = join(project, 'cli.js')
     writeFileSync(cli, "const prices = { potion: 25, sword: 140 }\nprocess.stdout.write('Which item? ')\nprocess.stdin.once('data', (d) => { const item = String(d).trim(); console.log(item + ' costs ' + prices[item] + ' gold'); process.exit(0) })\n")

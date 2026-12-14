@@ -307,10 +307,10 @@ const server = new McpServer({ name: 'vibeapp', version: '1.0.0' })
 
 server.registerTool(
   'list_projects',
-  { description: 'List the projects in Starwright (name, id, folder).', inputSchema: {} },
+  { description: 'List the projects in Starwright (name, id, folder, and its tags in brackets).', inputSchema: {} },
   guard(async () => {
     const projects = await invoke('vibe:project:list')
-    return text(projects.map((p) => `${p.name} (id ${p.id}) - ${p.path}`).join('\n') || 'No projects yet.')
+    return text(projects.map((p) => `${p.name} (id ${p.id}) - ${p.path}${p.tags?.length ? ` [${p.tags.join(', ')}]` : ''}`).join('\n') || 'No projects yet.')
   })
 )
 

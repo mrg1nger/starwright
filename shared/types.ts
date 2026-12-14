@@ -420,6 +420,8 @@ export interface ProjectRecord {
   githubLastBackupAt?: string
   /** Its GitHub address (https://github.com/owner/name), noted while its folder is here, for downloading it again elsewhere. */
   githubUrl?: string
+  /** The user's own labels for it, to filter the Projects list by. */
+  tags?: string[]
   /** In the list only (not saved): its folder isn't on this computer (a restore from another computer, or it was moved or deleted). */
   missing?: boolean
 }

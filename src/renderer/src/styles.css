@@ -226,6 +226,81 @@ button.active,
   color: var(--text-muted);
 }
 
+/* Tags on projects: the filter above the list, the labels on a row, and the editor under one. */
+.project-search {
+  width: 100%;
+  max-width: 560px;
+  box-sizing: border-box;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font: inherit;
+}
+
+.project-tag-filter,
+.project-tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  max-width: 560px;
+}
+
+.project-tag-filter {
+  margin-top: 0.75rem;
+}
+
+.project-tag-editor {
+  padding: 0.5rem 0.9rem 0.6rem;
+}
+
+.project-tag-editor input {
+  width: 8rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.project-tag {
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.project-tag:hover {
+  background: var(--surface-raised);
+}
+
+.project-tag small {
+  opacity: 0.7;
+}
+
+.project-tag[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.project-tag-label {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 /* A project whose folder isn't on this computer (after a restore from another one). */
 .project-row.missing .project-name,
 .project-row.missing .project-path {
@@ -2806,16 +2881,24 @@ textarea {
 }
 
 /* Removing a project from the list. */
-.project-item {
+.project-line {
   position: relative;
 }
 
 .project-item .project-row {
   width: 100%;
-  padding-right: 2.6rem;
+  padding-right: 6rem;
 }
 
-.project-remove {
+.project-item .project-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-remove,
+.project-tag-edit {
   position: absolute;
   top: 50%;
   right: 0.6rem;
@@ -2831,9 +2914,25 @@ textarea {
   transition: opacity 0.15s, background 0.15s;
 }
 
-.project-item:hover .project-remove,
+.project-tag-edit {
+  right: 2.6rem;
+  width: auto;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.project-line:hover .project-remove,
+.project-line:hover .project-tag-edit,
+.project-tag-edit[aria-expanded='true'],
+.project-tag-edit:focus-visible,
 .project-remove:focus-visible {
   opacity: 1;
+}
+
+.project-tag-edit:hover {
+  background: var(--surface-raised);
 }
 
 .project-remove:hover {

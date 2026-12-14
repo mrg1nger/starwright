@@ -2,6 +2,15 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.47.0 (2026-12-14)
+
+- **Tags for projects.** The Projects tab was one long list. Now each project can have tags (website, esp32, server, test…), and the tags above the list filter it.
+  - **Tags** on a project opens its tags underneath: click one to switch it on or off, or type a new one (several at once with commas). A tag is spelled the same on every project, so "esp32" and "ESP32" don't become two.
+  - Click a tag above the list to see only those projects; click a second to see projects with both. **No tags** shows the ones still to sort. Starwright remembers the filter.
+  - **Search projects** looks at names, folders and tags.
+  - Each project shows when it was last opened.
+  - Tags are in the backups, and come back if you remove a project but keep its data, then add it again. The connection for other tools lists them too.
+
 ## 0.46.0 (2026-12-14)
 
 - **The local model no longer reports finished work while the checks fail.** When it says it's done, Starwright checks what it changed (script syntax, JSON files, the project's `npm test`). If something fails, it gets the failure back and carries on, up to three times. If the checks still fail, the hand-off counts as failed: its changes are undone and the next agent takes the task. On the five realistic calibration tasks with Qwen3.6, 20 of 20 runs passed with this, against 16 of 20 without.

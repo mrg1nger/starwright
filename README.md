@@ -239,7 +239,7 @@ The optional agents:
 - **Cline:** run `npm i -g cline`, then `cline auth`, and choose ClinePass. Then press **Test Cline** under **Settings → Cline (ClinePass)**.
 - **Local model:** start LM Studio's server with a model loaded. Starwright finds it, and you can point it at LM Studio on another computer.
 
-Then go to **Projects**. Start a new project in an empty folder, open an existing one, or get one from GitHub.
+Then go to **Projects**. Start a new project in an empty folder, open an existing one, or get one from GitHub. Give projects tags to filter the list by.
 
 ---
 

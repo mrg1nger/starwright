@@ -10,7 +10,7 @@ interface ProjectsFile {
    * Projects taken off the list but with their data kept. Adding the same
    * folder again gets its old id back, so its history and memory return.
    */
-  removed?: { id: string; path: string }[]
+  removed?: { id: string; path: string; tags?: string[] }[]
 }
 
 function storePath(): string {
@@ -54,7 +54,7 @@ export function removeProject(projectId: string, keepData: boolean): ProjectReco
   if (!project) return undefined
   data.projects = data.projects.filter((p) => p.id !== projectId)
   const others = (data.removed ?? []).filter((r) => r.id !== projectId && !samePath(r.path, project.path))
-  data.removed = keepData ? [{ id: project.id, path: project.path }, ...others].slice(0, 200) : others
+  data.removed = keepData ? [{ id: project.id, path: project.path, ...(project.tags?.length ? { tags: project.tags } : {}) }, ...others].slice(0, 200) : others
   writeStore(data)
   return project
 }
@@ -67,7 +67,7 @@ export function recordProjectOpened(path: string): ProjectRecord {
 
   const record: ProjectRecord = existing
     ? { ...existing, lastOpened: new Date().toISOString() }
-    : { id: kept?.id ?? randomUUID(), path, name, lastOpened: new Date().toISOString() }
+    : { id: kept?.id ?? randomUUID(), path, name, lastOpened: new Date().toISOString(), ...(kept?.tags?.length ? { tags: kept.tags } : {}) }
 
   data.projects = [record, ...data.projects.filter((p) => p.path !== path)]
   if (kept) data.removed = data.removed!.filter((r) => r !== kept)
@@ -125,6 +125,32 @@ export function setSdkSessionId(projectId: string, sdkSessionId: string): void {
 
 export function getProject(projectId: string): ProjectRecord | undefined {
   return readStore().projects.find((p) => p.id === projectId)
+}
+
+export const MAX_TAGS = 10
+export const MAX_TAG_CHARS = 24
+
+/**
+ * Sets a project's tags and returns them as saved: tidied, without repeats, and spelled as the
+ * other projects already spell them ("esp32" becomes "ESP32"), so one tag never shows as two.
+ */
+export function setProjectTags(projectId: string, tags: string[]): string[] {
+  const data = readStore()
+  const project = data.projects.find((p) => p.id === projectId)
+  if (!project) throw new Error("That project isn't in the list any more.")
+  const spelling = new Map<string, string>()
+  for (const p of data.projects) if (p.id !== projectId) for (const t of p.tags ?? []) spelling.set(t.toLowerCase(), t)
+  const clean = new Map<string, string>()
+  for (const raw of Array.isArray(tags) ? tags : []) {
+    const tag = String(raw).replace(/\s+/g, ' ').trim().replace(/^#+\s*/, '').slice(0, MAX_TAG_CHARS).trim()
+    const key = tag.toLowerCase()
+    if (tag && !clean.has(key)) clean.set(key, spelling.get(key) ?? tag)
+  }
+  const saved = [...clean.values()].slice(0, MAX_TAGS)
+  if (saved.length) project.tags = saved
+  else delete project.tags
+  writeStore(data)
+  return saved
 }
 
 export function setGoNutzMode(projectId: string, enabled: boolean): void {

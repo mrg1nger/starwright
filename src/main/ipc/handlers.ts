@@ -59,7 +59,8 @@ import {
   setGitHubAutoBackup,
   removeProject,
   relocateProject,
-  setGitHubUrls
+  setGitHubUrls,
+  setProjectTags
 } from '../projects/store'
 import {
   BehindError,
@@ -353,6 +354,11 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     if (!source) throw new Error('Pick the repository this project is on GitHub.')
     const folder = await cloneRepo(source, String(parent ?? ''))
     return relocate(project.id, folder)
+  })
+
+  ipc.handle('vibe:project:setTags', (_event, projectId: string, tags: string[]) => {
+    if (!/^[A-Za-z0-9_-]+$/.test(String(projectId))) throw new Error('Invalid project id.')
+    return setProjectTags(projectId, tags)
   })
 
   // Takes a project off the list; its folder is never touched. With erase,

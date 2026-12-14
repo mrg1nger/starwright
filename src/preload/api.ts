@@ -188,6 +188,8 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
         ipcRenderer.invoke('vibe:project:pickExisting'),
       pickNewFolder: (): Promise<ProjectRecord | null> =>
         ipcRenderer.invoke('vibe:project:pickNewFolder'),
+      /** Sets a project's tags; returns them as saved (tidied, spelled as other projects spell them). */
+      setTags: (projectId: string, tags: string[]): Promise<string[]> => ipcRenderer.invoke('vibe:project:setTags', projectId, tags),
       /** Takes a project off the list (its folder is never touched); erase also deletes VibeApp's data for it. */
       remove: (projectId: string, erase: boolean): Promise<ProjectRecord[]> =>
         ipcRenderer.invoke('vibe:project:remove', projectId, erase),
