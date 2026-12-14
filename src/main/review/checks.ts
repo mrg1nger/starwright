@@ -11,6 +11,21 @@ const TEST_TIMEOUT_MS = 90_000
 const MAX_SYNTAX_FILES = 25
 const MAX_FILE_BYTES = 500_000
 
+/** Files the automatic checks are worth running for: code and config, not docs or pictures. */
+export const CODE_FILE = /\.(m?[jt]sx?|c[jt]s|json|vue|svelte|astro|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|dart|lua|sh|ps1|html?|css|scss|sass|less|toml|ya?ml)$/i
+
+/** How much of a failing test run is passed on, by default. */
+const TAIL_CHARS = 700
+
+export interface CheckOptions {
+  /** Passes on this much of a failing test run (its end, where test runners list the failures). */
+  tailChars?: number
+  /** false: only the syntax and JSON checks. */
+  tests?: boolean
+  /** Ends the test run when aborted. */
+  signal?: AbortSignal
+}
+
 export interface CheckOutcome {
   /** true: everything checked passed; false: something failed; null: nothing applicable to check. */
   ok: boolean | null
@@ -64,7 +79,8 @@ function checkJson(projectPath: string, rel: string): string | null {
   }
 }
 
-function projectTestScript(projectPath: string): { command: string; blockedReason?: string } | null {
+/** The project's own test command, if it has one, and why it can't be run when it can't. */
+export function projectTestScript(projectPath: string): { command: string; blockedReason?: string } | null {
   const pkgPath = join(projectPath, 'package.json')
   if (!existsSync(pkgPath)) return null
   try {
@@ -86,7 +102,31 @@ function projectTestScript(projectPath: string): { command: string; blockedReaso
   }
 }
 
-function runProjectTests(projectPath: string): Promise<{ passed: boolean; tail: string; timedOut: boolean }> {
+/**
+ * The end of a test run's output, without the test runner's own stack lines: they come last, and
+ * with them in, what was kept was often only them and not the failure (found on the calibration,
+ * 2026-12-13).
+ */
+export function testTail(output: string, chars = TAIL_CHARS): string {
+  return output
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(at |async ).*(node:internal|[\\/]node_modules[\\/])/.test(line))
+    .join('\n')
+    .trim()
+    .slice(-chars)
+}
+
+/** The project's tests as they are now: 'unknown' when they can't be run or don't finish. */
+export async function projectTestsNow(projectPath: string, signal?: AbortSignal): Promise<'passed' | 'failed' | 'none' | 'unknown'> {
+  const test = projectTestScript(projectPath)
+  if (!test) return 'none'
+  if (test.blockedReason) return 'unknown'
+  const run = await runProjectTests(projectPath, { signal })
+  return run.timedOut ? 'unknown' : run.passed ? 'passed' : 'failed'
+}
+
+function runProjectTests(projectPath: string, options: CheckOptions = {}): Promise<{ passed: boolean; tail: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     const isWin = process.platform === 'win32'
     // A fixed command line, never built from project or user text.
@@ -106,22 +146,26 @@ function runProjectTests(projectPath: string): Promise<{ passed: boolean; tail: 
       if (done) return
       done = true
       clearTimeout(timer)
-      resolve({ passed, tail: output.replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-700), timedOut })
+      options.signal?.removeEventListener('abort', stop)
+      resolve({ passed, tail: testTail(output, options.tailChars), timedOut })
     }
     const append = (chunk: Buffer): void => {
-      output = (output + chunk.toString('utf-8')).slice(-4000)
+      output = (output + chunk.toString('utf-8')).slice(-20_000)
     }
     child.stdout.on('data', append)
     child.stderr.on('data', append)
     child.on('error', () => finish(false, false))
     child.on('exit', (code) => finish(code === 0, false))
-    const timer = setTimeout(() => {
+    const stop = (): void => {
       if (child.pid) {
         if (isWin) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
         else child.kill()
       }
       finish(false, true)
-    }, TEST_TIMEOUT_MS)
+    }
+    const timer = setTimeout(stop, TEST_TIMEOUT_MS)
+    if (options.signal?.aborted) stop()
+    else options.signal?.addEventListener('abort', stop, { once: true })
   })
 }
 
@@ -131,7 +175,7 @@ function runProjectTests(projectPath: string): Promise<{ passed: boolean; tail: 
  * VibeApp to run and much cheaper than an agent spending turns reading the
  * files back to be sure.
  */
-export async function verifyChanges(projectPath: string, changed: string[]): Promise<CheckOutcome> {
+export async function verifyChanges(projectPath: string, changed: string[], options: CheckOptions = {}): Promise<CheckOutcome> {
   const passes: string[] = []
   const failures: string[] = []
 
@@ -160,12 +204,12 @@ export async function verifyChanges(projectPath: string, changed: string[]): Pro
   if (jsonFiles.length && !failures.some((f) => f.includes('invalid JSON'))) passes.push(`${jsonFiles.length} JSON file${jsonFiles.length === 1 ? '' : 's'} valid`)
 
   // Don't run the project's tests on top of a syntax error: it would only repeat it.
-  if (!failures.length && changed.length) {
+  if (!failures.length && changed.length && options.tests !== false) {
     const test = projectTestScript(projectPath)
     if (test?.blockedReason) {
       passes.push(`npm test skipped (${test.blockedReason})`)
     } else if (test) {
-      const run = await runProjectTests(projectPath)
+      const run = await runProjectTests(projectPath, options)
       if (run.timedOut) failures.push(`npm test did not finish within ${TEST_TIMEOUT_MS / 1000}s`)
       else if (!run.passed) failures.push(`npm test failed:\n${run.tail}`)
       else passes.push('npm test passed')

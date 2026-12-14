@@ -13,7 +13,7 @@ import { checkClaudeStatus } from '../cli/claude'
 import { clineStatus, runCline } from '../cli/clineExec'
 import { clineModelFor } from '../cli/clineAcp'
 import { lmStudioStatus } from '../cli/lmStudio'
-import { runLocalAgent } from '../local/localAgent'
+import { runLocalAgent, type LocalAgentRun } from '../local/localAgent'
 import { CLINE_INSTRUCTIONS, HANDOFF_TIMEOUT_MS, carryOnPrompt } from '../delegation/codexTool'
 import { NO_BROWSER_RULE } from '../memory/context'
 import { countsFromCodexEvents } from '../usage/tokens'
@@ -66,7 +66,10 @@ function changedFiles(dir: string): boolean {
 
 export const RAN_OUT = /\b(timed out after|ran out of time)\b/i
 
-export type Attempt = { ok: boolean; tokens: number; model?: string; error?: string; handedOff?: boolean }
+export type Attempt = { ok: boolean; tokens: number; model?: string; error?: string; handedOff?: boolean; fixRounds?: number }
+
+/** Parts of the local model's harness an evaluation can switch off, to measure what each is worth. */
+export type LocalVariant = Pick<LocalAgentRun, 'fixRounds' | 'thinkWhenFixing'>
 
 /** Claude in a build session doing the task itself; its Allow/Deny prompts are declined (nothing here needs one). */
 async function runClaude(prompt: string, dir: string, signal?: AbortSignal): Promise<Attempt> {
@@ -116,7 +119,7 @@ async function runClaude(prompt: string, dir: string, signal?: AbortSignal): Pro
 }
 
 /** One agent on one prompt in `dir`, as its hand-off runs it. */
-export async function runAgent(agent: CalibrateAgent, model: string | undefined, prompt: string, dir: string, signal?: AbortSignal): Promise<Attempt> {
+export async function runAgent(agent: CalibrateAgent, model: string | undefined, prompt: string, dir: string, signal?: AbortSignal, local?: LocalVariant): Promise<Attempt> {
   if (agent === 'codex') {
     const result = await runCodexExec({ prompt, cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal })
     const counts = countsFromCodexEvents(result.events)
@@ -128,23 +131,23 @@ export async function runAgent(agent: CalibrateAgent, model: string | undefined,
     return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model ?? model, error: result.error }
   }
   if (agent === 'local') {
-    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal })
-    return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model, error: result.error }
+    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal, ...local })
+    return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model, error: result.error, fixRounds: result.fixRounds }
   }
   return runClaude(prompt, dir, signal)
 }
 
 /** One task on one agent in a fresh folder, scored, with Cline's and the local model's one more go. */
-export async function runTask(agent: CalibrateAgent, model: string | undefined, task: CalibrateTask, n: number, signal?: AbortSignal): Promise<CalibrateRun> {
+export async function runTask(agent: CalibrateAgent, model: string | undefined, task: CalibrateTask, n: number, signal?: AbortSignal, local?: LocalVariant): Promise<CalibrateRun> {
   const dir = makeTaskProject(task.files)
   const started = Date.now()
   let attempt: Attempt
   let carriedOn = false
   try {
-    attempt = await runAgent(agent, model, task.prompt, dir, signal)
+    attempt = await runAgent(agent, model, task.prompt, dir, signal, local)
     if (!attempt.ok && !signal?.aborted && (agent === 'cline' || agent === 'local') && RAN_OUT.test(attempt.error ?? '') && changedFiles(dir)) {
       const first = attempt
-      attempt = await runAgent(agent, model, carryOnPrompt(task.prompt), dir, signal)
+      attempt = await runAgent(agent, model, carryOnPrompt(task.prompt), dir, signal, local)
       attempt.tokens += first.tokens
       carriedOn = true
     }
@@ -171,7 +174,8 @@ export async function runTask(agent: CalibrateAgent, model: string | undefined, 
     tokens: attempt.tokens,
     timedOut: RAN_OUT.test(attempt.error ?? '') || seconds >= HANDOFF_TIMEOUT_MS / 1000,
     carriedOn,
-    handedOff: attempt.handedOff || undefined
+    handedOff: attempt.handedOff || undefined,
+    fixRounds: attempt.fixRounds || undefined
   }
 }
 

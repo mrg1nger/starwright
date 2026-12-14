@@ -2,7 +2,7 @@ import { isAbsolute, relative } from 'path'
 import type { VibeEvent } from '@shared/types'
 import type { ClaudeSession } from '../orchestrator/session'
 import { changeStats, takeSnapshot } from '../git/snapshots'
-import { verifyChanges } from './checks'
+import { CODE_FILE, verifyChanges } from './checks'
 import { getSettings } from '../settings/store'
 import { peekUsage, percentLeft } from '../usage/usage'
 import { changesBetween, fixPrompt, reviewChanges } from './codexReview'
@@ -42,9 +42,6 @@ interface TurnContext {
 }
 
 const turns = new Map<string, TurnContext>()
-
-/** Files the automatic checks are worth running for: code and config, not docs or pictures. */
-const CODE_FILE = /\.(m?[jt]sx?|c[jt]s|json|vue|svelte|astro|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|dart|lua|sh|ps1|html?|css|scss|sass|less|toml|ya?ml)$/i
 
 /** Starwright's note to Claude when the checks fail after its own changes. */
 export function checksFixPrompt(failed: string): string {

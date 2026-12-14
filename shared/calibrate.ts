@@ -20,6 +20,8 @@ export interface CalibrateRun {
   tokens: number
   timedOut: boolean
   carriedOn: boolean
+  /** Local model only: how many times its work was sent back because the checks failed. */
+  fixRounds?: number
   /** Claude only: it handed the task off after all (so the run doesn't measure Claude). */
   handedOff?: boolean
 }

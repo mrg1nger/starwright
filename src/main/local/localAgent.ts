@@ -14,6 +14,7 @@ import { fileTimeOf, listProcesses, startedBy, stopProcesses, type RecordedProce
 import { StreamStopped, progressText, stepSummary, streamChat, type StreamedReply, type ToolCall } from './chatStream'
 import { startExtensionBridge, type BridgeTool, type ExtensionBridge } from './extensionBridge'
 import type { ActiveExtension } from '../extensions/store'
+import { CODE_FILE, projectTestScript, projectTestsNow, verifyChanges } from '../review/checks'
 
 // VibeApp's own coding agent, on a model in LM Studio. The model can only ask
 // for one of the tools below; VibeApp carries each request out itself, after
@@ -41,6 +42,10 @@ export interface LocalAgentRun {
   maxSteps?: number
   /** Let the model think before each step. Off by default: on the eval (2026-11-14) it scored the same at about half the speed. */
   thinking?: boolean
+  /** How many times its work is sent back when Starwright's checks on it fail (MAX_FIX_ROUNDS otherwise; 0 accepts its report as it is). */
+  fixRounds?: number
+  /** Let the model think while it fixes what the checks found. Off by default: on the real-size tasks (2026-12-13) both passed 20 of 20, and it was slower. */
+  thinkWhenFixing?: boolean
   model?: string
   onActivity?: (activity: DelegationActivity) => void
   /** Tokens so far: estimated while a step runs, exact once it ends. */
@@ -79,6 +84,8 @@ export interface LocalAgentResult {
   usage: TokenCounts
   /** What VibeApp refused, in plain words. */
   blocked: string[]
+  /** How many times its work was sent back because the checks failed. */
+  fixRounds?: number
 }
 
 const SYSTEM = `You are a coding agent working for Claude inside Starwright, on the user's project in the current folder. You can only act through the tools. Work like this:
@@ -632,6 +639,27 @@ export function limitForSpeed(baseMs: number, tokensPerSecond: number | undefine
   return Math.round(baseMs * Math.min(MAX_TIME_FACTOR, REFERENCE_WRITE_RATE / tokensPerSecond))
 }
 
+/**
+ * How many times work that fails Starwright's checks is sent back before the hand-off counts as
+ * failed. On the calibration (2026-11-30) all 4 of its failures on real-size tasks were reports of
+ * finished work with npm test failing, given after under two minutes of the fifteen it had.
+ */
+export const MAX_FIX_ROUNDS = 3
+/** How much of a failing test run it is shown: enough for the failures themselves. */
+const FIX_TAIL_CHARS = 3_000
+
+/** What the model is told when the checks on its work fail. */
+export function fixPrompt(failed: string, failedBefore: boolean): string {
+  return `[Starwright] Not done yet: the checks on your changes failed.
+${failed.replace(/^checks FAILED: /, '')}
+
+Find the cause and fix it, then run the checks yourself before you report again. If a test you wrote is what's wrong, correct it: work out the right value from what the task asks for. Don't change tests that were already there unless the task says to, and don't weaken, skip or delete a test to make it pass.${
+    failedBefore
+      ? " The project's tests were already failing before you changed anything: if fixing that is the task, or you caused this failure, carry on until they pass; if it has nothing to do with the task, leave it alone and say so in your report."
+      : ''
+  }`
+}
+
 const minutes = (ms: number): string => {
   if (ms < 60_000) return `${Math.round(ms / 1000)} seconds`
   const m = Math.round(ms / 60_000)
@@ -666,18 +694,29 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   /** Tokens a second it writes at (this run's steps, or an earlier task's at first). */
   let writeRate: number | undefined
   let toldLonger = false
+  /** Time spent on Starwright's own checks: not the model's, so its limit moves by as much. */
+  let checkMs = 0
+  const offTheClock = async <T>(work: () => Promise<T>): Promise<T> => {
+    const from = Date.now()
+    try {
+      return await work()
+    } finally {
+      checkMs += Date.now() - from
+      run.deadline! += Date.now() - from
+    }
+  }
   const setSpeed = (rate: number | undefined): void => {
     writeRate = rate
     if (!run.scaleToSpeed || !rate) return
     const limit = limitForSpeed(baseMs, rate)
-    run.deadline = startedAt + limit
+    run.deadline = startedAt + limit + checkMs
     if (limit > baseMs && !toldLonger) {
       toldLonger = true
       emit({ step: 'tool', text: `The local model writes at about ${Math.round(rate)} tokens a second, so it gets ${minutes(limit)} for this task instead of ${minutes(baseMs)}`, ok: true })
     }
   }
   const outOfTime = (steps: number, model?: string): LocalAgentResult => {
-    const limit = run.deadline! - startedAt
+    const limit = run.deadline! - startedAt - checkMs
     const why = run.scaleToSpeed && writeRate && limit > baseMs ? `, longer than the usual ${minutes(baseMs)} because it writes at about ${Math.round(writeRate)} tokens a second` : ''
     return fail(`The local model ran out of time (${minutes(limit)}${why}).`, steps, model)
   }
@@ -735,7 +774,37 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   /** The tool it got stuck calling over and over, once it has been asked to stop and report. */
   let stuckOn: string | undefined
   let nudged = false
-  const reads = new ReadTracker()
+  let reads = new ReadTracker()
+  const maxFixes = run.fixRounds ?? MAX_FIX_ROUNDS
+  /** The files it has changed with its tools, for the checks. */
+  const changed = new Set<string>()
+  /** The project's tests just before its first change: a failure from before isn't held against it. */
+  let testsBefore: Awaited<ReturnType<typeof projectTestsNow>> | undefined
+  let fixes = 0
+  /** It has changed or run something since its work was last sent back. */
+  let acted = false
+  /**
+   * The model says it's done: the checks on what it changed. Either its report is accepted (with a
+   * note for Claude, when there's one) or what failed comes back.
+   */
+  const checkWork = async (): Promise<{ accept: true; note?: string } | { accept: false; failed: string }> => {
+    if (maxFixes <= 0 || ![...changed].some((f) => CODE_FILE.test(f))) return { accept: true }
+    const failedBefore = testsBefore === 'failed'
+    const sentBack = `${fixes} time${fixes === 1 ? '' : 's'}`
+    // Sent back and did nothing about it: with tests that failed before it started, that's its answer.
+    if (fixes && !acted && failedBefore) return { accept: true, note: "The project's tests fail, as they did before this task; the local model was asked and left them." }
+    emit({ step: 'run', text: "Checking the local model's work…" }, false)
+    const verdict = await offTheClock(() =>
+      // Tests that couldn't be run or didn't finish before the change say nothing about the change.
+      verifyChanges(run.cwd, [...changed], { tailChars: FIX_TAIL_CHARS, tests: testsBefore !== 'unknown', signal: run.signal })
+    ).catch(() => ({ ok: null as boolean | null, summary: '' }))
+    if (verdict.ok !== false) {
+      if (fixes) emit({ step: 'run', text: 'The checks pass now', detail: verdict.summary, ok: true })
+      return { accept: true, note: fixes ? `The checks failed at first, so Starwright sent the work back ${sentBack}; they pass now.` : undefined }
+    }
+    if (failedBefore && fixes >= maxFixes) return { accept: true, note: `The project's tests failed before this task and still do, after Starwright sent the work back ${sentBack}.` }
+    return { accept: false, failed: verdict.summary }
+  }
   /** What each tool result was, for the note that replaces it when it's trimmed. */
   const labels = new Map<string, string>()
   /** Which part of which file each read_file call read, to tell the tracker when its output is trimmed. */
@@ -775,7 +844,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     try {
       streamed = await streamChat(
         `${base}/v1/chat/completions`,
-        { model, messages, tools, temperature: 0.2, ...(run.thinking ? {} : { reasoning_effort: 'none' }) },
+        { model, messages, tools, temperature: 0.2, ...(run.thinking || (fixes > 0 && run.thinkWhenFixing) ? {} : { reasoning_effort: 'none' }) },
         {
           signal: run.signal ? AbortSignal.any([run.signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left),
           // The step that would make it slow twice in a row ends as soon as it's clear, rather than reading on.
@@ -845,8 +914,30 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (!calls.length) {
       if (said) {
         emit({ step: 'say', text: said.split('\n')[0].slice(0, 160) })
-        const text = stuckOn ? `${said}\n[Starwright stopped the local model repeating ${stuckOn} and asked for this report: check what it says is left.]` : said
-        return { ok: true, text, model, steps: step, usage: { ...usage, model }, blocked }
+        // Stopped after repeating itself: its report is taken as it is, for Claude to finish.
+        const work = stuckOn ? { accept: true as const } : await checkWork()
+        if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
+        if (!work.accept) {
+          emit({ step: 'run', text: fixes < maxFixes && (!fixes || acted) ? `The checks failed: sent back to the local model (${fixes + 1} of ${maxFixes})` : 'The checks still fail', detail: work.failed, ok: false })
+          if (fixes >= maxFixes || (fixes && !acted)) {
+            return {
+              ...fail(`The local model couldn't get its change past the checks (sent back ${fixes} time${fixes === 1 ? '' : 's'}): ${work.failed.replace(/^checks FAILED: /, '').slice(-600)}`, step, model, said),
+              fixRounds: fixes
+            }
+          }
+          fixes++
+          acted = false
+          nudged = false
+          lastCall = ''
+          repeats = 0
+          // Going back over the files to find what's wrong isn't going round in circles.
+          reads = new ReadTracker()
+          messages.push({ role: 'assistant', content: said }, { role: 'user', content: fixPrompt(work.failed, testsBefore === 'failed') })
+          continue
+        }
+        const note = 'note' in work ? work.note : undefined
+        const text = stuckOn ? `${said}\n[Starwright stopped the local model repeating ${stuckOn} and asked for this report: check what it says is left.]` : note ? `${said}\n[${note}]` : said
+        return { ok: true, text, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes }
       }
       if (nudged) return fail('The local model stopped without a report.', step, model)
       nudged = true
@@ -889,7 +980,22 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         continue
       }
       emit({ step: call.function.name === 'run_command' ? 'run' : call.function.name.endsWith('_file') && call.function.name !== 'read_file' ? 'edit' : 'tool', text: `${call.function.name}…` }, false)
+      const edits = call.function.name === 'edit_file' || call.function.name === 'write_file'
+      if (edits && maxFixes > 0 && testsBefore === undefined && CODE_FILE.test(String(args.path ?? ''))) {
+        if (!projectTestScript(run.cwd)) testsBefore = 'none'
+        else {
+          emit({ step: 'run', text: "Running the project's tests before the first change…" }, false)
+          testsBefore = await offTheClock(() => projectTestsNow(run.cwd, run.signal)).catch(() => 'unknown' as const)
+          if (testsBefore === 'failed') emit({ step: 'run', text: "The project's tests were already failing before this task", ok: true })
+        }
+        if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
+      }
       const outcome = await runTool(call.function.name, args, run)
+      if (outcome.activity.ok && edits) {
+        const full = projectPath(run.cwd, args.path)
+        if (full) changed.add(relative(run.cwd, full).replace(/\\/g, '/'))
+        acted = true
+      } else if (call.function.name === 'run_command') acted = true
       if (outcome.blocked) blocked.push(outcome.blocked)
       emit(outcome.activity)
       let note = repeats === 2 ? '\n(You have made this exact call three times. Try something different.)' : ''

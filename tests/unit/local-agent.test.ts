@@ -336,7 +336,7 @@ test('a model reading again what was removed to save room is stopped after a few
     assert.equal(result.steps, 14, 'stopped at the fourth read of something it had lost')
 
     // Getting back one lost file to make the change is fine.
-    script = [...Array.from({ length: 10 }, (_, i) => read(`m${i + 1}.js`)), read('m1.js'), { calls: [['edit_file', { path: 'm1.js', old_text: 'm1', new_text: 'm1 done' }]] }, { say: 'Done.' }]
+    script = [...Array.from({ length: 10 }, (_, i) => read(`m${i + 1}.js`)), read('m1.js'), { calls: [['edit_file', { path: 'm1.js', old_text: 'm1', new_text: 'm1_done' }]] }, { say: 'Done.' }]
     result = await runLocalAgent({ task: 'Change m1.', cwd })
     assert.equal(result.ok, true, result.error)
   } finally {

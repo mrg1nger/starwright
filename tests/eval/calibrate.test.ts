@@ -5,7 +5,7 @@ import { join } from 'path'
 import { clineModelFor, listClineModels, stopHostedCline } from '../../src/main/cli/clineAcp'
 import { lmStudioStatus } from '../../src/main/cli/lmStudio'
 import { updateSettings } from '../../src/main/settings/store'
-import { CALIBRATE_TASKS, makeTaskProject, runTask } from '../../src/main/calibrate/calibrate'
+import { CALIBRATE_TASKS, makeTaskProject, runTask, type LocalVariant } from '../../src/main/calibrate/calibrate'
 import { BUGGY_VALIDATE, DISCOUNT_MUTANTS, REAL_TASKS } from '../../src/main/calibrate/realTasks'
 import { scoreRuns, type CalibrateAgent, type CalibrateRun } from '@shared/calibrate'
 import { REAL_SOLUTIONS } from '../support/realTaskSolutions'
@@ -22,6 +22,8 @@ import { REAL_SOLUTIONS } from '../support/realTaskSolutions'
 //   VIBEAPP_CALIBRATE_AGENTS=codex,local            only these (claude, codex, cline, local)
 //   VIBEAPP_CALIBRATE_RUNS=1                        each task once (default twice)
 //   VIBEAPP_CALIBRATE_CLINE_MODELS=a,b              Cline's models (default: its hand-off model, Kimi and deepseek)
+//   VIBEAPP_CALIBRATE_LOCAL=off|think               the local model without sending work back, or with
+//                                                   thinking while it fixes (default: sent back, no thinking)
 //   VIBEAPP_CALIBRATE_ONLY=real                     only tasks whose name matches
 //
 // The runner is the Calibrate button's (src/main/calibrate/calibrate.ts); this adds a choice of
@@ -31,6 +33,7 @@ import { REAL_SOLUTIONS } from '../support/realTaskSolutions'
 // summary at the end.
 
 const MINUTES = 60_000
+const LOCAL: LocalVariant = process.env.VIBEAPP_CALIBRATE_LOCAL === 'off' ? { fixRounds: 0 } : process.env.VIBEAPP_CALIBRATE_LOCAL === 'think' ? { thinkWhenFixing: true } : {}
 const TASKS = CALIBRATE_TASKS.filter((t) => !process.env.VIBEAPP_CALIBRATE_ONLY || new RegExp(process.env.VIBEAPP_CALIBRATE_ONLY, 'i').test(t.name))
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -42,7 +45,7 @@ function record(run: CalibrateRun): void {
   runs.push(run)
   mkdirSync(outDir, { recursive: true })
   appendFileSync(outFile, `${JSON.stringify(run)}\n`)
-  console.log(`  ${run.agent}${run.model ? ` (${run.model})` : ''} · ${run.task} #${run.run}: ${run.pass ? 'pass' : `FAIL ${run.problem}`} · ${run.seconds.toFixed(0)} s · ${Math.round(run.tokens / 1000)}k tokens${run.timedOut ? ' · timed out' : ''}${run.carriedOn ? ' · carried on' : ''}${run.handedOff ? ' · handed off' : ''}`)
+  console.log(`  ${run.agent}${run.model ? ` (${run.model})` : ''} · ${run.task} #${run.run}: ${run.pass ? 'pass' : `FAIL ${run.problem}`} · ${run.seconds.toFixed(0)} s · ${Math.round(run.tokens / 1000)}k tokens${run.timedOut ? ' · timed out' : ''}${run.carriedOn ? ' · carried on' : ''}${run.fixRounds ? ` · sent back ${run.fixRounds}×` : ''}${run.handedOff ? ' · handed off' : ''}`)
 }
 
 after(() => {
@@ -120,7 +123,7 @@ test('calibrate: the coding tasks on each agent', { timeout: 12 * 60 * MINUTES }
   try {
     for (const setup of setups) {
       for (let n = 1; n <= times; n++) {
-        for (const task of TASKS) record(await runTask(setup.agent, setup.model, task, n))
+        for (const task of TASKS) record(await runTask(setup.agent, setup.model, task, n, undefined, LOCAL))
       }
     }
   } finally {

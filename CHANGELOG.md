@@ -2,6 +2,13 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.46.0 (2026-12-14)
+
+- **The local model no longer reports finished work while the checks fail.** When it says it's done, Starwright checks what it changed (script syntax, JSON files, the project's `npm test`). If something fails, it gets the failure back and carries on, up to three times. If the checks still fail, the hand-off counts as failed: its changes are undone and the next agent takes the task. On the five realistic calibration tasks with Qwen3.6, 20 of 20 runs passed with this, against 16 of 20 without.
+  - Starwright runs `npm test` once before the local model's first code change, so tests that were already failing aren't held against it. The time the checks take isn't counted against its time limit, but a slow test suite makes its hand-offs longer.
+  - Changes to docs or pictures only are not checked.
+- **A failed `npm test` now shows the failure.** What agents were told was often only the test runner's own internal stack lines, which come last; those are left out now, for every agent.
+
 ## 0.45.0 (2026-12-10)
 
 - **The Run view: a preview for command-line apps and scripts.** A project that isn't a web page used to show "Nothing to preview." Now the preview runs the program in a terminal instead.

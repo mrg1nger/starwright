@@ -456,9 +456,10 @@ export function createCodexDelegationServer(
     const blocked = result.blocked.length
       ? `\n[Starwright refused ${result.blocked.length === 1 ? 'one thing' : `${result.blocked.length} things`} the local model tried: ${[...new Set(result.blocked)].join('; ')}. If it's needed, ask the user or do it yourself.]`
       : ''
-    const failed = result.ok || !result.text || !result.error ? '' : `\n[${result.error}]`
+    // Why it failed comes first: it's what the next agent and the header are told.
+    const report = !result.ok && result.text && result.error ? `${result.error}\nIts last report: ${result.text}` : result.text || result.error || '(The local model finished with no report.)'
     return {
-      report: `${result.text || result.error || '(The local model finished with no report.)'}${failed}\n[${result.model ?? 'local model'}, ${result.steps} steps]${blocked}`,
+      report: `${report}\n[${result.model ?? 'local model'}, ${result.steps} steps]${blocked}`,
       ok: result.ok,
       model: result.model
     }
