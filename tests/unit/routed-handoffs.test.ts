@@ -7,7 +7,7 @@ import {
   handoffAgentsSince,
   logRequest,
   markRequest,
-  markReworked,
+  markRedone,
   recordReview,
   reviewOutcomes,
   setReviewFixResult,
@@ -59,12 +59,12 @@ test('quality records: redone hand-offs, kinds of task, fixes that held, and you
   const P = 'routed-quality-project'
   const since = new Date(Date.now() - 60_000).toISOString()
 
-  // The local model writes the tests; Claude then changes the same file: that hand-off was redone.
+  // The local model writes the tests; by the end of the request its lines were rewritten: redone.
   const first = startHandoff(db, P, 'local', 'write tests', 'req', { kind: 'tests', difficulty: 'simple' })
   finishHandoff(db, first, { status: 'done', report: 'r', files: ['tests/shop.test.js'], checksOk: true })
   const second = startHandoff(db, P, 'codex', 'feature', 'req', { kind: 'feature', difficulty: 'moderate' })
   finishHandoff(db, second, { status: 'done', report: 'r', files: ['src/shop.js'], checksOk: true })
-  markReworked(db, P, ['tests\\shop.test.js'], since) // Windows separators match too
+  markRedone(db, first)
   assert.deepEqual(handoffAgentsSince(db, P, since), { codex: 1, local: 1 })
 
   const byKind = workByKind(db, since, P)

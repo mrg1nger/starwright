@@ -593,6 +593,46 @@ server.registerTool(
 )
 
 server.registerTool(
+  'handoffs',
+  {
+    description:
+      "The hand-off log: work Claude handed to Codex, Cline or the local model, newest first, with the task, the model, how it went (failed, checks, redone) and the agent's report. Use it to see why an agent's hand-offs fail.",
+    inputSchema: {
+      days: z.number().optional().describe('How far back (default 7, at most 90).'),
+      project: z.string().optional().describe('Only this project (name or id).'),
+      agent: z.enum(['codex', 'cline', 'local']).optional().describe('Only this agent.'),
+      failed: z.boolean().optional().describe('Only the ones that failed.'),
+      limit: z.number().optional().describe('How many (default 30, at most 100).')
+    }
+  },
+  guard(async ({ days, project, agent, failed, limit }) => {
+    const p = project ? await findProject(project) : undefined
+    const [rows, projects] = await Promise.all([
+      invoke('vibe:handoffs:list', days ?? 7, { projectId: p?.id, agent, failedOnly: !!failed, limit }),
+      invoke('vibe:project:list')
+    ])
+    const names = new Map(projects.map((x) => [x.id, x.name]))
+    const agents = { codex: 'Codex', cline: 'Cline', local: 'Local model' }
+    const minutes = (r) => (r.finishedAt ? `${Math.max(1, Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 60_000))} min` : '')
+    const how = (r) =>
+      [r.status === 'error' ? 'FAILED' : r.status, r.checksOk === false ? 'checks failed' : r.checksOk ? 'checks passed' : '', r.redone ? 'redone' : '']
+        .filter(Boolean)
+        .join(', ')
+    return text(
+      rows
+        .map((r) =>
+          [
+            `#${r.id} ${r.startedAt.slice(0, 16).replace('T', ' ')} · ${names.get(r.projectId) ?? r.projectId} · ${agents[r.agent] ?? r.agent}${r.model ? ` (${r.model})` : ''} · ${[r.kind, r.difficulty].filter(Boolean).join('/')} · ${how(r)} · ${minutes(r)}`,
+            `  Task: ${r.task.replace(/\s+/g, ' ')}`,
+            `  Report: ${r.report.replace(/\n+/g, '\n    ')}`
+          ].join('\n')
+        )
+        .join('\n\n') || 'No hand-offs in that time.'
+    )
+  })
+)
+
+server.registerTool(
   'usage_report',
   {
     description:

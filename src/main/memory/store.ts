@@ -355,6 +355,13 @@ export function openMemory(dbPath: string, vectorExtension?: string): DatabaseSy
   ]) {
     if (!handoffColumns.has(column)) ignoreDuplicateColumn(() => db.exec(`ALTER TABLE handoffs ADD COLUMN ${column} ${type}`))
   }
+  // Fingerprints of the lines a hand-off added (redone.ts), so "redone" means its lines were removed
+  // or rewritten, not just that its files changed again. The marks made the old way were mostly plan
+  // steps building on the same file, so they're cleared once, when the column arrives.
+  if (!handoffColumns.has('added_lines')) {
+    ignoreDuplicateColumn(() => db.exec('ALTER TABLE handoffs ADD COLUMN added_lines TEXT'))
+    db.exec('UPDATE handoffs SET reworked = 0')
+  }
   // Who built a request's changes, the snapshot Undo goes back to, the user's reaction, why it was or wasn't reviewed.
   for (const [column, type] of [
     ['built_by', "TEXT NOT NULL DEFAULT '[]'"],
@@ -1572,18 +1579,86 @@ export function startHandoff(
   return Number(result.lastInsertRowid)
 }
 
+/** One hand-off as the hand-off log shows it (the remote `handoffs` tool): what was asked and how it went. */
+export interface HandoffLogRow {
+  id: number
+  projectId: string
+  agent: string
+  model: string | null
+  kind: string | null
+  difficulty: string | null
+  status: string
+  checksOk: boolean | null
+  redone: boolean
+  startedAt: string
+  finishedAt: string | null
+  task: string
+  report: string
+}
+
 /**
- * Marks earlier finished hand-offs in this request as redone: Claude, or a later hand-off, changed
- * the same files (paths relative to the project, forward slashes, as hand-offs record them).
+ * Hand-offs since a time, newest first: to see why an agent's hand-offs fail without opening the
+ * computer they ran on. Reports were masked when saved; both texts are clipped.
  */
-export function markReworked(db: DatabaseSync, projectId: string, paths: string[], sinceIso: string, exceptId?: number): void {
-  const update = db.prepare(
-    "UPDATE handoffs SET reworked = 1 WHERE project_id = ? AND started_at >= ? AND status = 'done' AND id != ? AND files LIKE ?"
-  )
-  for (const path of new Set(paths)) {
-    if (!path) continue
-    update.run(projectId, sinceIso, exceptId ?? -1, `%${JSON.stringify(path.replace(/\\/g, '/'))}%`)
+export function handoffLog(
+  db: DatabaseSync,
+  sinceIso: string,
+  options: { projectId?: string; agent?: string; failedOnly?: boolean; limit?: number } = {}
+): HandoffLogRow[] {
+  const where = ['started_at >= ?', "status != 'running'"]
+  const args: string[] = [sinceIso]
+  if (options.projectId) (where.push('project_id = ?'), args.push(options.projectId))
+  if (options.agent) (where.push('agent = ?'), args.push(options.agent))
+  if (options.failedOnly) where.push("status = 'error'")
+  const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 30)))
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, agent, model, task_kind, difficulty, status, checks_ok, reworked, started_at, finished_at, brief, report
+       FROM handoffs WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ${limit}`
+    )
+    .all(...args) as Record<string, string | number | null>[]
+  const cut = (text: unknown, max: number): string => {
+    const s = String(text ?? '').trim()
+    return s.length > max ? `${s.slice(0, max)}…` : s
   }
+  return rows.map((r) => ({
+    id: Number(r.id),
+    projectId: String(r.project_id),
+    agent: String(r.agent),
+    model: r.model === null ? null : String(r.model),
+    kind: r.task_kind === null ? null : String(r.task_kind),
+    difficulty: r.difficulty === null ? null : String(r.difficulty),
+    status: String(r.status),
+    checksOk: r.checks_ok === null ? null : r.checks_ok === 1,
+    redone: r.reworked === 1,
+    startedAt: String(r.started_at),
+    finishedAt: r.finished_at === null ? null : String(r.finished_at),
+    task: cut(r.brief, 300),
+    report: cut(r.report, 2000)
+  }))
+}
+
+/** A request's finished hand-offs not yet marked redone, with the fingerprints of the lines they added. */
+export function redoneCandidates(db: DatabaseSync, projectId: string, sinceIso: string): { id: number; added: Record<string, string[]> }[] {
+  const rows = db
+    .prepare(
+      "SELECT id, added_lines AS added FROM handoffs WHERE project_id = ? AND started_at >= ? AND status = 'done' AND reworked = 0 AND added_lines IS NOT NULL"
+    )
+    .all(projectId, sinceIso) as { id: number; added: string }[]
+  const out: { id: number; added: Record<string, string[]> }[] = []
+  for (const row of rows) {
+    try {
+      out.push({ id: row.id, added: JSON.parse(row.added) as Record<string, string[]> })
+    } catch {
+      // unreadable: can't be judged
+    }
+  }
+  return out
+}
+
+/** Marks a hand-off as redone: what it added was removed or rewritten later in the same request. */
+export function markRedone(db: DatabaseSync, id: number): void {
+  db.prepare('UPDATE handoffs SET reworked = 1 WHERE id = ?').run(id)
 }
 
 /** Which agents carried out hand-offs (or took over) for a project since a time, with how many each. */
@@ -1610,10 +1685,19 @@ export function onHandoffFinished(listener: (id: number) => void): void {
 export function finishHandoff(
   db: DatabaseSync,
   id: number,
-  result: { status: Handoff['status']; report: string; files: string[] | null; checksOk?: boolean | null; model?: string | null; effort?: string | null }
+  result: {
+    status: Handoff['status']
+    report: string
+    files: string[] | null
+    checksOk?: boolean | null
+    model?: string | null
+    effort?: string | null
+    /** Fingerprints of the lines it added, by file (redone.ts). */
+    addedLines?: Record<string, string[]> | null
+  }
 ): void {
   db.prepare(
-    'UPDATE handoffs SET status = ?, report = ?, files = ?, finished_at = ?, checks_ok = ?, model = COALESCE(?, model), effort = COALESCE(?, effort) WHERE id = ?'
+    'UPDATE handoffs SET status = ?, report = ?, files = ?, finished_at = ?, checks_ok = ?, model = COALESCE(?, model), effort = COALESCE(?, effort), added_lines = ? WHERE id = ?'
   ).run(
     result.status,
     result.report.slice(0, 12000),
@@ -1622,6 +1706,7 @@ export function finishHandoff(
     result.checksOk === undefined || result.checksOk === null ? null : result.checksOk ? 1 : 0,
     result.model ?? null,
     result.effort ?? null,
+    result.addedLines && Object.keys(result.addedLines).length ? JSON.stringify(result.addedLines) : null,
     id
   )
   for (const listener of handoffListeners) {

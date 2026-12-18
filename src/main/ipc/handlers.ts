@@ -119,7 +119,7 @@ import { tidyMemory, maybeTidy } from '../memory/tidy'
 import { applyHealthFix, checkMemoryHealth, dismissHealthIssue, healthSummary, maybeCheckHealth, memoryHealth } from '../memory/health'
 import { noteFactsUsedTogether, noteRequestChanges } from '../memory/links'
 import { pluginEvent, startPluginRuntime } from '../plugins/runtime'
-import { handoffCounts, memoryReport, onHandoffFinished } from '../memory/store'
+import { handoffCounts, handoffLog, memoryReport, onHandoffFinished } from '../memory/store'
 import { maybeRefreshCodeMap } from '../memory/codeMap'
 import {
   ensureHistoryImported,
@@ -1482,6 +1482,15 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   // Per request: mode, route, Claude's steps by kind, hand-offs, Claude and Codex tokens.
   ipc.handle('vibe:usage:requests', (_event, days: number, projectId?: string) =>
     listRequests(memoryDb(), new Date(Date.now() - Math.max(1, days) * 86_400_000).toISOString(), projectId || undefined)
+  )
+  // The hand-off log, newest first: what each agent was asked and how it went (read-only).
+  ipc.handle('vibe:handoffs:list', (_event, days: number, options?: { projectId?: string; agent?: string; failedOnly?: boolean; limit?: number }) =>
+    handoffLog(memoryDb(), new Date(Date.now() - Math.max(1, Math.min(90, Number(days) || 7)) * 86_400_000).toISOString(), {
+      projectId: options?.projectId || undefined,
+      agent: options?.agent || undefined,
+      failedOnly: !!options?.failedOnly,
+      limit: options?.limit
+    })
   )
   // New versions on GitHub Releases.
   ipc.handle('vibe:update:state', () => updateState())

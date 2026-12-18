@@ -182,6 +182,7 @@ Settings shows the exact command. The server's tools can:
 - stop or compact a request
 - deploy
 - report usage
+- read the hand-off log: what each agent was asked, how it went, and its report
 
 ---
 

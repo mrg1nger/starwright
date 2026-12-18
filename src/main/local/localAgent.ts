@@ -15,6 +15,7 @@ import { StreamStopped, progressText, stepSummary, streamChat, type StreamedRepl
 import { startExtensionBridge, type BridgeTool, type ExtensionBridge } from './extensionBridge'
 import type { ActiveExtension } from '../extensions/store'
 import { CODE_FILE, projectTestScript, projectTestsNow, verifyChanges } from '../review/checks'
+import { looksLeftOver } from '../delegation/leftovers'
 
 // VibeApp's own coding agent, on a model in LM Studio. The model can only ask
 // for one of the tools below; VibeApp carries each request out itself, after
@@ -72,6 +73,8 @@ export interface LocalAgentRun {
   progressAfterMs?: number
   /** Lets LM Studio's model be unloaded again once the run is over. */
   releaseModel?: () => void
+  /** Set by runLocalAgent: what memory was already searched for after a failed command (once each). */
+  recalledFor?: Set<string>
 }
 
 export interface LocalAgentResult {
@@ -94,6 +97,41 @@ const SYSTEM = `You are a coding agent working for Claude inside Starwright, on 
 3. Check it the way the task says (run the tests it names with run_command). If something fails, fix it and check again.
 4. When done, reply WITHOUT calling a tool: a short report of what you changed, file by file, and how the checks went.
 Rules: paths are relative to the project folder. Stay inside the project. Don't start servers or watchers that keep running (commands time out). Some commands are refused by Starwright (deleting folders, pushing, anything outside the project): if a result says "BLOCKED by Starwright", don't try another way, say in your report what was needed. Keep going until the task is done or you are truly stuck; then say what's left.`
+
+/**
+ * Added when memory is there to search. On Lazarus (3 weeks to 2026-12-17) the local model made no
+ * memory look-ups in 40 hand-offs while Codex made 721 in 81: the tool was offered but never named in
+ * how to work, and a small model doesn't reach for a tool it isn't told about.
+ */
+const RECALL_NOTE = `
+Memory: Starwright remembers how things are done in this project and on this computer. Before working out how to run, build or test something, where a tool is installed, or why something keeps failing, use recall with a few words ("run tests", "build firmware", "platformio") and follow what it says.`
+
+/**
+ * What a failed command was trying to do, as a few words to search memory for: the program and its
+ * first word that isn't an option ("npm test", "pio run", "qb64pe"), past any `cd … &&` and VAR=value.
+ */
+export function commandSubject(command: string): string | null {
+  const main = command.split(/&&|\|\||;|\n/).map((part) => part.trim()).filter((part) => part && !/^cd\s/.test(part))[0]
+  if (!main) return null
+  const words = main.split(/\s+/).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w))
+  const program = words[0]?.replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat|sh)$/i, '').replace(/^["']|["']$/g, '')
+  if (!program) return null
+  const next = words.slice(1).find((w) => /^[a-z][\w:-]*$/i.test(w))
+  return next && !/^(-|\.)/.test(next) && next.length <= 24 ? `${program} ${next}` : program
+}
+
+/**
+ * After a command fails: what memory holds about it, once per subject per run, or '' when it holds
+ * nothing. Counted as looked up by the local model (localRecall notes it), since it was put in front of it.
+ */
+async function recallAfterFailure(command: string, run: LocalAgentRun): Promise<string> {
+  const subject = commandSubject(command)
+  if (!run.recall || !subject || run.recalledFor?.has(subject)) return ''
+  run.recalledFor?.add(subject)
+  const found = await run.recall(subject).catch(() => '')
+  if (!found.startsWith('Remembered about')) return ''
+  return `\n\nStarwright's memory, looked up because this failed:\n${clip(found, 2000)}`
+}
 
 const TOOLS = [
   {
@@ -490,7 +528,9 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
       // The command has the project's secrets; what it printed doesn't show them (`env`, a config dump).
       // Only here: a file's contents stay as they are, or an edit could write the label into the file.
       result.output = maskText(result.output, Object.entries(run.env ?? {}).map(([name, value]) => ({ name, value })))
-      const output = clip(result.output.trim() || '(no output)')
+      const failed = result.timedOut || result.code !== 0
+      const remembered = failed ? maskText(await recallAfterFailure(command, run), Object.entries(run.env ?? {}).map(([n, value]) => ({ name: n, value }))) : ''
+      const output = clip(result.output.trim() || '(no output)') + remembered
       const status = result.timedOut
         ? `Stopped after ${timeout} s (still running).`
         : `Exit code ${result.code}.${result.background ? " Something it started is still running in the background (a server, say); Starwright stops it when this task ends. Don't wait for it or start it again." : ''}`
@@ -645,6 +685,27 @@ export function limitForSpeed(baseMs: number, tokensPerSecond: number | undefine
  * finished work with npm test failing, given after under two minutes of the fifteen it had.
  */
 export const MAX_FIX_ROUNDS = 3
+
+/**
+ * Asking for a report before it's too late. On Lazarus (2026-11-26 to 12-10) 11 of 41 local hand-offs
+ * ran to the time limit or were cut off, nearly all debugging what it couldn't crack: 30-50 steps
+ * of probe scripts (_probe.mjs, _debug.mjs, tests/probe5.test.js) and npm test with one filter after
+ * another. Out of time, a run ends with no report, and the next agent starts over knowing nothing
+ * of what it found. Commands in a row without a change to the project: a note at the first figure,
+ * a request for its report at the second.
+ */
+export const PROBES_NOTED = 10
+export const PROBES_TO_WRAP_UP = 16
+/** With this share of its time left, it's asked to finish and report. */
+export const WRAP_UP_TIME_SHARE = 0.2
+
+export function wrapUpPrompt(why: 'probing' | 'time', minutesLeft?: number): string {
+  const reason =
+    why === 'time'
+      ? `Your time for this task is nearly up (about ${minutesLeft ?? 1} minute${minutesLeft === 1 ? '' : 's'} left).`
+      : `You have run ${PROBES_TO_WRAP_UP} commands in a row without changing the project.`
+  return `${reason} Stop here, without calling any more tools. Reply with your final report: what you changed, file by file, what still fails, and what you found out (the cause, or your best explanation and what you ruled out), so the next agent can carry on from there.`
+}
 /** How much of a failing test run it is shown: enough for the failures themselves. */
 const FIX_TAIL_CHARS = 3_000
 
@@ -669,7 +730,7 @@ const minutes = (ms: number): string => {
 /** Runs one task to the end on LM Studio's model. Never throws: failures come back in the result. */
 export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResult> {
   const startedAt = Date.now()
-  const run: LocalAgentRun = { ...task, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [] }
+  const run: LocalAgentRun = { ...task, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [], recalledFor: new Set() }
   try {
     return await runModel(run)
   } finally {
@@ -766,7 +827,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   }
 
   const messages: Message[] = [
-    { role: 'system', content: SYSTEM },
+    { role: 'system', content: run.recall ? SYSTEM + RECALL_NOTE : SYSTEM },
     { role: 'user', content: task }
   ]
   let lastCall = ''
@@ -783,6 +844,10 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   let fixes = 0
   /** It has changed or run something since its work was last sent back. */
   let acted = false
+  /** Asked to stop and report: it ran command after command without changing the project, or its time is nearly up. */
+  let wrapUp: 'probing' | 'time' | undefined
+  /** run_command calls since it last changed a project file (scratch files don't count). */
+  let probes = 0
   /**
    * The model says it's done: the checks on what it changed. Either its report is accepted (with a
    * note for Claude, when there's one) or what failed comes back.
@@ -804,6 +869,29 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     }
     if (failedBefore && fixes >= maxFixes) return { accept: true, note: `The project's tests failed before this task and still do, after Starwright sent the work back ${sentBack}.` }
     return { accept: false, failed: verdict.summary }
+  }
+  /**
+   * Its report after being asked to wrap up. Nothing changed: the task isn't done, and its findings
+   * go to the next agent. Changes that pass the checks are kept, with a note for Claude; ones that
+   * don't fail, with its report. No sending back: there's no time or leeway left for it.
+   */
+  const wrappedUp = async (said: string, step: number): Promise<LocalAgentResult> => {
+    const why = wrapUp === 'time' ? 'its time was nearly up' : `it ran ${PROBES_TO_WRAP_UP} commands in a row without changing the project`
+    const kept = [...changed].filter((f) => !looksLeftOver(f))
+    if (!kept.length) return fail(`The local model didn't finish: Starwright asked for its report because ${why}.`, step, model, said)
+    const verdict = [...changed].some((f) => CODE_FILE.test(f))
+      ? await offTheClock(() => verifyChanges(run.cwd, [...changed], { tailChars: FIX_TAIL_CHARS, tests: testsBefore !== 'unknown' && testsBefore !== 'failed', signal: run.signal })).catch(() => ({ ok: null as boolean | null, summary: '' }))
+      : { ok: null as boolean | null, summary: '' }
+    if (verdict.ok === false) return fail(`The local model didn't finish (asked for its report because ${why}), and its changes fail the checks: ${verdict.summary.replace(/^checks FAILED: /, '').slice(-600)}`, step, model, said)
+    return {
+      ok: true,
+      text: `${said}\n[Starwright asked the local model for this report because ${why}: check what it says is left.]`,
+      model,
+      steps: step,
+      usage: { ...usage, model },
+      blocked,
+      fixRounds: fixes
+    }
   }
   /** What each tool result was, for the note that replaces it when it's trimmed. */
   const labels = new Map<string, string>()
@@ -833,6 +921,12 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (run.signal?.aborted) return fail('The local model run was cancelled.', step - 1, model)
     const left = run.deadline! - Date.now()
     if (left <= 0) return outOfTime(step - 1, model)
+    // Nearly out of time: a report now beats running out with nothing for the next agent.
+    if (!wrapUp && !stuckOn && step > 1 && left < (run.deadline! - run.startedAt!) * WRAP_UP_TIME_SHARE) {
+      wrapUp = 'time'
+      emit({ step: 'tool', text: 'Time is nearly up: asked the local model for its report', ok: false })
+      messages.push({ role: 'user', content: wrapUpPrompt('time', Math.max(1, Math.round(left / 60_000))) })
+    }
     // Only a later step with the context more than half full, and nothing trimmed since, is held to the limit.
     const watched = step > 1 && lastFull > 0.5 && !trimmedBefore
     const chars = JSON.stringify(messages).length
@@ -914,6 +1008,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (!calls.length) {
       if (said) {
         emit({ step: 'say', text: said.split('\n')[0].slice(0, 160) })
+        if (wrapUp) return wrappedUp(said, step)
         // Stopped after repeating itself: its report is taken as it is, for Claude to finish.
         const work = stuckOn ? { accept: true as const } : await checkWork()
         if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
@@ -947,6 +1042,15 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
 
     // Asked to wrap up after getting stuck, and still calling tools: it really is stuck.
     if (stuckOn) return fail(`The local model got stuck repeating ${stuckOn}.`, step, model)
+    // Asked for its report and still working: its time or its leeway has gone.
+    if (wrapUp) {
+      return fail(
+        wrapUp === 'time' ? `The local model ran out of time (it kept working when asked for its report).` : `The local model kept running commands without changing the project, and didn't stop when asked for its report.`,
+        step,
+        model,
+        said
+      )
+    }
 
     messages.push({ role: 'assistant', content: said, tool_calls: calls })
     for (const call of calls) {
@@ -993,12 +1097,20 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       const outcome = await runTool(call.function.name, args, run)
       if (outcome.activity.ok && edits) {
         const full = projectPath(run.cwd, args.path)
-        if (full) changed.add(relative(run.cwd, full).replace(/\\/g, '/'))
+        const rel = full ? relative(run.cwd, full).replace(/\\/g, '/') : ''
+        if (rel) changed.add(rel)
+        if (rel && !looksLeftOver(rel)) probes = 0
         acted = true
-      } else if (call.function.name === 'run_command') acted = true
+      } else if (call.function.name === 'run_command') {
+        acted = true
+        probes++
+      }
       if (outcome.blocked) blocked.push(outcome.blocked)
       emit(outcome.activity)
       let note = repeats === 2 ? '\n(You have made this exact call three times. Try something different.)' : ''
+      if (call.function.name === 'run_command' && probes === PROBES_NOTED && !wrapUp) {
+        note += `\n(Starwright: that's ${PROBES_NOTED} commands in a row without a change to the project. If you know the fix, make it now. If you don't, stop and write your report: what you found and your best explanation, so the next agent can carry on.)`
+      }
       const name = call.function.name
       if (name === 'read_file' && outcome.activity.ok) {
         const seen = reads.read(args.path, args.start_line)
@@ -1020,6 +1132,11 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         labels.set(call.id, `${name} ${String(args.query ?? args.path ?? '.').slice(0, 80)}`)
       }
       messages.push({ role: 'tool', tool_call_id: call.id, content: `${outcome.text}${note}` })
+    }
+    if (!stuckOn && !wrapUp && probes >= PROBES_TO_WRAP_UP) {
+      wrapUp = 'probing'
+      emit({ step: 'tool', text: `The local model ran ${probes} commands without changing the project: asked for its report`, ok: false })
+      messages.push({ role: 'user', content: wrapUpPrompt('probing') })
     }
     if (stuckOn) {
       messages.push({

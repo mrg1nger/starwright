@@ -1,4 +1,3 @@
-import { isAbsolute, relative } from 'path'
 import type { VibeEvent } from '@shared/types'
 import type { ClaudeSession } from '../orchestrator/session'
 import { changeStats, takeSnapshot } from '../git/snapshots'
@@ -9,7 +8,8 @@ import { changesBetween, fixPrompt, reviewChanges } from './codexReview'
 import { scanDiff } from '../secrets/leakScan'
 import { secretValues } from '../secrets/vault'
 import { memoryDb } from '../memory/paths'
-import { handoffAgentsSince, markReworked, recordReview, routeOf, setReviewFixResult, type WorkRoute, handoffModelsSince } from '../memory/store'
+import { settleRedone } from '../delegation/redone'
+import { handoffAgentsSince, recordReview, routeOf, setReviewFixResult, type WorkRoute, handoffModelsSince } from '../memory/store'
 
 /** Below this share of Codex plan left, skip reviews to save it for real work. */
 const CODEX_REVIEW_MIN_LEFT = 15
@@ -117,12 +117,14 @@ function modelsOf(projectId: string, turn: TurnContext): string[] {
   }
 }
 
-/** A file Claude edited, relative to the project with forward slashes (as hand-offs record their files). */
-function projectRelative(projectPath: string, input: unknown): string | null {
-  const file = (input as { file_path?: string; notebook_path?: string } | undefined)?.file_path ?? (input as { notebook_path?: string } | undefined)?.notebook_path
-  if (!file) return null
-  const rel = (isAbsolute(file) ? relative(projectPath, file) : file).replace(/\\/g, '/')
-  return rel.startsWith('..') ? null : rel
+/**
+ * The request is over (after any review and its fixes): its hand-offs whose added lines were since
+ * removed or rewritten, by Claude or a later hand-off, are marked redone.
+ */
+function settle(projectId: string, turn: TurnContext): void {
+  void settleRedone(turn.projectPath, projectId, turn.startedAt).catch(() => {
+    // bookkeeping only
+  })
 }
 
 /** Why Codex can't review right now, or null when it can. */
@@ -153,15 +155,6 @@ export function handleSessionEvent(
   if (turn && event.type === 'plan_left') turn.skipReview = false
   if (turn && event.type === 'tool_call' && !event.parentToolUseId && EDIT_TOOLS.has(event.name)) {
     turn.claudeEdited = true
-    // Claude changing a file a hand-off in this request already changed: that hand-off was redone.
-    const file = projectRelative(turn.projectPath, event.input)
-    if (file) {
-      try {
-        markReworked(memoryDb(), projectId, [file], turn.startedAt)
-      } catch {
-        // bookkeeping only
-      }
-    }
   }
 
   if (event.type !== 'turn_complete' || !turn || turn.phase === 'reviewing' || turn.phase === 'checking') {
@@ -170,6 +163,7 @@ export function handleSessionEvent(
   }
   if (!turn.snapshot) {
     turns.delete(projectId)
+    settle(projectId, turn)
     reviewNotes.set(projectId, turn.snapshotError ? `skipped: no snapshot (${turn.snapshotError})` : 'skipped: no snapshot')
     forward(event)
     return
@@ -207,6 +201,7 @@ export function handleSessionEvent(
       if (done) return
       done = true
       if (turns.get(projectId) === turn) turns.delete(projectId)
+      settle(projectId, turn)
       reviewNotes.set(projectId, 'skipped by the user')
       forward({ type: 'checks', phase: 'done', ok: null })
       forward({ type: 'turn_complete' })
@@ -245,6 +240,7 @@ export function handleSessionEvent(
     if (finished) return
     finished = true
     if (turns.get(projectId) === turn) turns.delete(projectId)
+    settle(projectId, turn)
     forward({ type: 'turn_complete' })
   }
   turn.finishNow = () => {

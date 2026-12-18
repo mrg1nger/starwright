@@ -7,7 +7,7 @@ import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { forgetLmStudioStatus } from '../../src/main/cli/lmStudio'
-import { runLocalAgent } from '../../src/main/local/localAgent'
+import { PROBES_NOTED, PROBES_TO_WRAP_UP, commandSubject, runLocalAgent } from '../../src/main/local/localAgent'
 import { projectTestsNow, testTail } from '../../src/main/review/checks'
 import { updateSettings } from '../../src/main/settings/store'
 
@@ -144,4 +144,80 @@ test('what is kept of a failing test run is the failure, not the runner\'s own s
   assert.equal(await projectTestsNow(project(1, 2)), 'failed')
   const aborted = AbortSignal.abort()
   assert.equal(await projectTestsNow(project(1, 1), aborted), 'unknown')
+})
+
+test('with memory to search, the model is told to use recall, and a failed command brings up what memory holds about it, once', async () => {
+  const cwd = project(1, 1)
+  const asked: string[] = []
+  const recall = async (query: string): Promise<string> => {
+    asked.push(query)
+    return query === 'npm test' ? `Remembered about "${query}":\n- [procedure] Run the tests with npm test -- --runInBand here.` : `Nothing remembered matches "${query}".`
+  }
+  script = [
+    { calls: [['run_command', { command: 'npm test -- --bad' }]] },
+    { calls: [['run_command', { command: 'cd sub && npm test' }]] },
+    { calls: [['run_command', { command: 'qb64pe -x game.bas' }]] },
+    { say: 'Done.' }
+  ]
+  writeFileSync(join(cwd, 'value.js'), 'module.exports = 2\n') // so npm test fails
+  await run(cwd, { recall, fixRounds: 0 })
+  assert.match(requests[0].messages[0].content, /use recall with a few words/)
+  const results = requests.slice(1).map((r) => r.messages.at(-1)!.content)
+  assert.match(results[0], /Exit code 1[\s\S]*Starwright's memory, looked up because this failed:\nRemembered about "npm test"[\s\S]*--runInBand/)
+  assert.doesNotMatch(results[1], /Starwright's memory/, 'once per subject in a run')
+  assert.doesNotMatch(results[2], /Starwright's memory/, 'nothing remembered: nothing added')
+  assert.deepEqual(asked, ['npm test', 'qb64pe'])
+
+  script = [{ say: 'Done.' }]
+  await run(cwd, { fixRounds: 0 })
+  assert.doesNotMatch(requests[0].messages[0].content, /recall/, 'no memory, no mention of it')
+})
+
+test('what a failed command was doing, in a few words to search memory for', () => {
+  assert.equal(commandSubject('npm test'), 'npm test')
+  assert.equal(commandSubject('cd firmware && PLATFORMIO_CORE_DIR=/x pio run -e esp32'), 'pio run')
+  assert.equal(commandSubject('C:/qb64pe/qb64pe.exe -x -c ASCII_RUNNER.bas'), 'qb64pe')
+  assert.equal(commandSubject('python -m pytest tests'), 'python pytest')
+  assert.equal(commandSubject('node scripts/check.mjs'), 'node')
+  assert.equal(commandSubject('cd only'), null)
+})
+
+const probe = (i: number): Turn => ({ calls: [['run_command', { command: `node -e "console.log(${i})"` }]] })
+
+test('command after command without changing the project: a note, then it is asked for its report, and what it found goes to the next agent', async () => {
+  const cwd = project(2, 1)
+  // Scratch files don't count as changing the project.
+  script = [{ calls: [['write_file', { path: '_probe.mjs', content: 'console.log(1)\n' }]] }, ...Array.from({ length: PROBES_TO_WRAP_UP }, (_, i) => probe(i)), { say: 'The bounce flips vy twice at a corner; I could not fix it.' }]
+  const result = await run(cwd, { fixRounds: 0 })
+  assert.equal(result.ok, false)
+  assert.match(result.error ?? '', /asked for its report because it ran 16 commands in a row without changing the project/)
+  assert.equal(result.text, 'The bounce flips vy twice at a corner; I could not fix it.')
+  const noted = requests[PROBES_NOTED + 1].messages.at(-1)!.content
+  assert.match(noted, /that's 10 commands in a row without a change to the project/)
+  const asked = requests[PROBES_TO_WRAP_UP + 1].messages.at(-1)!
+  assert.equal(asked.role, 'user')
+  assert.match(asked.content, /You have run 16 commands in a row[\s\S]*what you found out/)
+})
+
+test('asked for its report after making a change that passes the checks: kept, with a note for Claude; still calling tools: failed', async () => {
+  const cwd = project(2, 1)
+  script = [set(1), ...Array.from({ length: PROBES_TO_WRAP_UP }, (_, i) => probe(i)), { say: 'Set the value to 1. Did not get to the docs.' }]
+  const kept = await run(cwd)
+  assert.equal(kept.ok, true, kept.error)
+  assert.match(kept.text, /^Set the value to 1\. Did not get to the docs\.\n\[Starwright asked the local model for this report because it ran 16 commands/)
+
+  script = [...Array.from({ length: PROBES_TO_WRAP_UP }, (_, i) => probe(i)), probe(99)]
+  const ignored = await run(project(1, 1), { fixRounds: 0 })
+  assert.equal(ignored.ok, false)
+  assert.match(ignored.error ?? '', /didn't stop when asked for its report/)
+})
+
+test('with a fifth of its time left, it is asked to finish and report', async () => {
+  const cwd = project(1, 1)
+  script = [{ calls: [['run_command', { command: 'sleep 4.3' }]] }, { say: 'Found the cause in value.js but ran out of time to change it.' }]
+  const result = await run(cwd, { timeoutMs: 5000, fixRounds: 0 })
+  assert.equal(result.ok, false)
+  assert.match(result.error ?? '', /its time was nearly up/)
+  assert.match(result.text, /Found the cause/)
+  assert.match(requests[1].messages.at(-1)!.content, /Your time for this task is nearly up \(about 1 minute left\)/)
 })

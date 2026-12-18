@@ -10,8 +10,9 @@ import { clineModelFor } from '../cli/clineAcp'
 import { runLocalAgent } from '../local/localAgent'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
+import { addedLinesOf } from './redone'
 import { memoryDb } from '../memory/paths'
-import { codeSummariesFor, finishHandoff, keyFactsBlock, latestHandoffModel, markReworked, noteFactUses, startHandoff, trackRows } from '../memory/store'
+import { codeSummariesFor, finishHandoff, keyFactsBlock, latestHandoffModel, noteFactUses, startHandoff, trackRows } from '../memory/store'
 import { codexRunModel } from '../cli/codexSessions'
 import { TRACK_DAYS, applyTrackRecord, assess, moveTag, orderNote, recordText, whoOf, type Track } from './trackRecord'
 import { conventionsFor, recallFacts } from '../memory/meaning'
@@ -833,14 +834,11 @@ export function createCodexDelegationServer(
             files: changes?.map((c) => c.path) ?? null,
             checksOk,
             model: used?.model,
-            effort: used?.effort
+            effort: used?.effort,
+            // Whether this was redone is settled when the request ends, from these (redone.ts).
+            addedLines: diff ? addedLinesOf(diff) : null
           })
         )
-      }
-      // Earlier hand-offs in this request whose files this one changed again were redone.
-      if (projectId && changes?.length && request?.startedAt) {
-        const since = request.startedAt
-        attempt(() => markReworked(memoryDb(), projectId, changes!.map((c) => c.path), since, handoffId))
       }
       return { changes, diff, checks, checksOk, leftovers, after }
     }

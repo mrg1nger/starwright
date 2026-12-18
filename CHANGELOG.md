@@ -2,6 +2,18 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.48.0 (2026-12-17)
+
+- **"Redone" now means the work was actually redone.** A hand-off used to count as redone whenever Claude, or a later hand-off in the same request, changed the same file. In plans that build one step on another, that was nearly every step: on one computer it marked 44 of Codex's 81 hand-offs redone, and the track record, which counts redone as bad, moved Codex down for bugfixes, features and tests although it had failed 2 of 81. The work went to agents that failed more often.
+  - Now each hand-off remembers fingerprints of the lines it added (not the code itself). When the request ends, after any review and its fixes, it counts as redone only if at least 3 in 10 of those lines, and at least two, were removed or rewritten. Later steps that add to the same file don't count.
+  - The old marks are cleared once, when this version first starts, so agents moved down by them get their work back.
+- **The local model uses the shared memory.** It had a tool to search it but was never told to use it, and in three weeks on one computer it made no look-ups in 40 hand-offs, against Codex's 721 in 81. Its instructions now say when to use it. When one of its commands fails, Starwright looks up what memory holds about that command (`npm test`, `pio run`, `qb64pe`) and adds it to the result, once per command in a run.
+- **The local model reports what it found instead of running out of time.** Most of its failed hand-offs were debugging something it couldn't crack: 30 to 50 steps of throwaway probe scripts and re-run tests, until the time limit ended the run with no report, so the next agent started from nothing.
+  - After 10 commands in a row without a change to the project, it's told to make the fix or write up what it found. After 16, it's asked to stop and report. Scratch files don't count as changes.
+  - With a fifth of its time left, it's asked to finish and report.
+  - A report like that, with nothing changed, still counts as a failed hand-off, but the next agent is told what it found. Changes that pass the checks are kept, with a note for Claude to check what's left.
+- **A hand-off log for other tools.** The connection for Claude Code and other tools (the MCP server) can read the hand-off log: what each agent was asked, how it went, and its report. That makes it possible to see why an agent's hand-offs fail without opening the computer they ran on.
+
 ## 0.47.0 (2026-12-14)
 
 - **Tags for projects.** The Projects tab was one long list. Now each project can have tags (website, esp32, server, test…), and the tags above the list filter it.

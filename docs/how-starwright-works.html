@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Starwright works</title>
+<meta name="claude:search" content="An interactive architecture diagram of Starwright, a desktop app that runs Claude Code, Codex, Cline and a local model together on coding projects. Click any part of the map to read what it does, step through one request from the chat box to the finished change, or read each of the nine steps in full with the rules that decide it. Dark diagram with blue boxes and a coral highlighted path, plus smaller figures for hand-offs and shared memory.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#111318;--sf:#1a1d24;--sf2:#232733;--ln:#2f3442;--ink:#e8e8ec;--mu:#9aa0ab;--ac:#3b5bdb;--ac2:#8ea2f2;--hot:#ff7a63;--ok:#7be3a0;--bad:#e37b7b}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,'Segoe UI',system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:'Inter Tight',Inter,'Segoe UI',sans-serif;font-weight:600;line-height:1.05;margin:0 0 12px}
+h1{font-size:clamp(32px,5vw,52px)}
+h2{font-size:clamp(24px,3vw,34px)}
+p{margin:0 0 12px;max-width:70ch}
+.lede{color:var(--mu);font-size:17px}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+svg{display:block}
+.map{min-width:940px;width:100%;height:auto}
+.n rect{fill:var(--sf);stroke:var(--ln);stroke-width:1.5;transition:fill .2s,stroke .2s}
+.n{cursor:pointer}
+.n:hover rect,.n:focus rect{stroke:var(--ac2)}
+.n:focus{outline:none}
+.n text{fill:var(--ink);font-size:16px;font-weight:600}
+.n text.s{fill:var(--mu);font-size:13px;font-weight:400}
+.n.lead rect{fill:#22314d;stroke:var(--ac)}
+.n.on rect{stroke:var(--hot);stroke-width:2.5;fill:#2a1f22}
+.n.sel rect{stroke:var(--ac2);stroke-width:2.5}
+.e{fill:none;stroke:#5a6070;stroke-width:2;transition:stroke .2s}
+.e.on{stroke:var(--hot);stroke-width:3}
+.el{fill:var(--mu);font-size:13px}
+.grp{fill:none;stroke:#3a4050;stroke-dasharray:6 6;stroke-width:1.5}
+.gl{fill:var(--mu);font-size:13px}
+.panel{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 24px;align-items:start;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:20px;margin-top:16px}
+.panel h3{margin:0 0 6px;font-size:19px}
+.panel p{margin:0 0 6px;color:var(--ink)}
+.panel .src{color:var(--mu);font-size:14px}
+.panel .src code{color:var(--ac2)}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--ln);background:var(--sf2);color:var(--ink);cursor:pointer}
+button.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+button:focus-visible{outline:2px solid var(--ac2);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+#cnt{color:var(--mu);font-size:14px;min-width:4.5em;text-align:center}
+.hint{color:var(--mu);font-size:14px;margin-top:8px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:24px}
+figure{margin:0;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:20px}
+figcaption{color:var(--mu);font-size:15px;margin-top:12px}
+.fig{width:100%;height:auto;min-width:480px}
+.fig text{fill:var(--ink);font-size:14px}
+.fig .m{fill:var(--mu);font-size:12.5px}
+.fig rect{fill:var(--sf2);stroke:var(--ln);stroke-width:1.5}
+.fig rect.k{fill:#22314d;stroke:var(--ac)}
+.fig rect.g{stroke:var(--ok)}
+.fig rect.b{stroke:var(--bad)}
+.fig path,.fig line{fill:none;stroke:#5a6070;stroke-width:2}
+.fig path.g{stroke:var(--ok)}.fig path.b{stroke:var(--bad);stroke-dasharray:6 5}
+.alt{background:#0d0f14}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--ln);vertical-align:top}
+th{color:var(--mu);font-weight:500}
+td:first-child{font-weight:600;white-space:nowrap}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px 32px;margin-top:20px}
+.facts div{border-top:2px solid var(--ln);padding-top:10px}
+.facts b{display:block;font-size:17px;margin-bottom:2px}
+.facts span{color:var(--mu);font-size:15px}
+.steps{display:grid;gap:20px;margin-top:24px}
+.step{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px 32px;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:24px;scroll-margin-top:16px}
+.step h3{grid-column:1/-1;margin:0;font-family:'Inter Tight',Inter,sans-serif;font-size:22px;font-weight:600;display:flex;gap:12px;align-items:center}
+.step h3 i{font-style:normal;flex:none;width:32px;height:32px;border-radius:50%;background:var(--hot);color:#1a0f0c;display:grid;place-items:center;font-size:16px}
+.step p{margin:0 0 10px}
+.step ul{margin:0 0 10px;padding-left:20px}
+.step li{margin-bottom:6px}
+.step aside{background:var(--sf2);border-radius:8px;padding:16px;font-size:15px}
+.step aside b{display:block;margin-bottom:6px}
+.step .src{grid-column:1/-1;color:var(--mu);font-size:14px;margin:0}
+.src code,.step code{color:var(--ac2);font-size:.92em}
+.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:20px;margin-top:24px}
+.paths article{background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:20px}
+.paths h3{margin:0 0 8px;font-size:19px}
+.paths p{margin:0 0 8px;font-size:15.5px}
+.paths .src{color:var(--mu);font-size:14px}
+#pl{color:var(--ac2);font-size:15px}
+a{color:var(--ac2)}
+@media(max-width:800px){.step{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.panel{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap">
+<h1>How Starwright works</h1>
+<p class="lede">Every screen sends requests through one set of handlers. Claude leads each request. It hands self-contained pieces to Codex, Cline or the local model, and their work is checked before it comes back. All four agents share one project memory, and every change lands in the project as a checkpoint you can undo.</p>
+
+<div class="scroll" role="region" aria-label="Starwright system map, scrolls sideways on small screens" tabindex="0">
+<svg class="map" id="map" viewBox="0 0 1200 770" role="img" aria-label="Starwright's parts. Requests come from the desktop window, a paired phone or browser, Claude Code on another computer, or a schedule, and go through one set of handlers to a request sorter and then Claude, which leads. Claude hands work through a router to Codex, Cline or the local model; their results pass checks and come back to Claude. Guards sit between every agent and the project folder and shared memory.">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5a6070"/></marker>
+<marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff7a63"/></marker>
+</defs>
+
+<rect class="grp" x="215" y="18" width="965" height="734" rx="14"/>
+<text class="gl" x="235" y="40">Your PC: the Starwright app</text>
+<text class="gl" x="20" y="40">Other devices</text>
+<text class="gl" x="235" y="232">Claude leads</text>
+<text class="gl" x="645" y="232">Helpers</text>
+<text class="gl" x="875" y="232">Before anything comes back</text>
+
+<g id="edges">
+<path class="e" id="e-phone" d="M195 102 C215 102 215 78 235 78" marker-end="url(#ar)"/>
+<path class="e" id="e-mcp" d="M195 202 C222 202 210 100 235 100" marker-end="url(#ar)"/>
+<path class="e" id="e-rem" d="M380 114 V148" marker-end="url(#ar)"/>
+<path class="e" id="e-win" d="M697 114 V148" marker-end="url(#ar)"/>
+<path class="e" id="e-sch" d="M1015 114 V148" marker-end="url(#ar)"/>
+<path class="e" id="e-bus" d="M405 194 V246" marker-end="url(#ar)"/>
+<path class="e" id="e-sort" d="M405 302 V314" marker-end="url(#ar)"/>
+<path class="e" id="e-sub" d="M405 396 V414" marker-end="url(#ar)"/>
+<path class="e" id="e-f1" d="M575 438 H615 V268 H643" marker-end="url(#ar)"/>
+<path class="e" id="e-f2" d="M575 438 H615 V344 H643" marker-end="url(#ar)"/>
+<path class="e" id="e-f3" d="M575 438 H615 V420 H643" marker-end="url(#ar)"/>
+<path class="e" id="e-h1" d="M845 268 H873" marker-end="url(#ar)"/>
+<path class="e" id="e-h2" d="M845 344 H873" marker-end="url(#ar)"/>
+<path class="e" id="e-h3" d="M845 420 H873" marker-end="url(#ar)"/>
+<path class="e" id="e-ret" d="M1017 448 V476 H595 V372 H577" marker-end="url(#ar)"/>
+<path class="e" id="e-mem" d="M455 540 V598" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<path class="e" id="e-prj" d="M930 540 V598" marker-end="url(#ar)"/>
+</g>
+<text class="el" x="413" y="226">a request</text>
+<text class="el" x="413" y="410">run_subtask</text>
+<text class="el" x="720" y="470">checked result and diff</text>
+<text class="el" x="465" y="576">facts, to-dos, brief</text>
+<text class="el" x="940" y="576">edits, runs, checkpoints</text>
+
+<g id="nodes"></g>
+</svg>
+</div>
+
+<div class="panel" aria-live="polite">
+<div>
+<h3 id="pt">Follow one request</h3>
+<p id="pb">Press Next to follow a request from the chat box to the finished change, or click any box on the map to read what it does.</p>
+<p class="src" id="ps"></p>
+<a id="pl" href="#steps" hidden>Read this step in full</a>
+</div>
+<div class="ctl">
+<button id="prev" type="button">Previous</button>
+<span id="cnt">0 of 9</span>
+<button id="next" type="button" class="pri">Next</button>
+</div>
+</div>
+<p class="hint">The coral boxes and arrows are the step being described. Every step is written out in full below the map. Code paths are under <code>src/main</code> unless noted.</p>
+</div>
+</section>
+
+
+<section class="band alt" id="steps">
+<div class="wrap">
+<h2>Each step in full</h2>
+<p class="lede">What happens to one Build request, in order, with what decides each turn and where the code lives.</p>
+<div class="steps">
+
+<article class="step" id="step-1">
+<h3><i>1</i>You send a request</h3>
+<div>
+<p>Most requests start in the chat box. Each message goes in one of three modes: <b>Build</b> makes the change, <b>Plan</b> only looks and comes back with a numbered plan, and <b>Ask</b> answers without touching anything. The message carries your words, any pasted images, and anything you picked with <b>Point</b> or sent with <b>Something broke</b> in the preview.</p>
+<p>A request can also come from a paired phone or browser, from Claude Code through Starwright's MCP server (on this PC, or another one over Tailscale), or from a schedule that fires on its own. They all end up in the same place.</p>
+<p>Before anything runs, Starwright takes a <b>snapshot</b> of the project: a git commit that isn't on any branch, built from a throwaway index so your own git state is never touched. Dependency folders such as <code>node_modules</code> are left out. That snapshot is what Undo goes back to.</p>
+</div>
+<aside><b>Remote devices and schedules</b>
+<ul>
+<li>Pair once with a 6-digit code that works once. After 5 wrong guesses in 10 minutes, pairing locks for 10 minutes.</li>
+<li>Each device gets its own token, which is stored only as a hash.</li>
+<li>A device can be made read-only. Some things stay desktop-only, such as remote-access settings, installing updates, the backup password and approving plugins.</li>
+<li>Schedules are checked every 30 seconds. A run up to 3 hours late still goes, a run still waiting after 2 hours of busy is skipped, and each run stops after 3 hours.</li>
+</ul></aside>
+<p class="src">Code: <code>src/renderer/src/views/ChatView.tsx</code>, <code>remote/auth.ts</code>, <code>remote/vibeappMcp.mjs</code>, <code>schedule/scheduler.ts</code>, <code>git/snapshots.ts</code></p>
+</article>
+
+<article class="step" id="step-2">
+<h3><i>2</i>Every screen uses the same handlers</h3>
+<div>
+<p>Every action the screens can take is registered once, as a named handler. The desktop window calls it over Electron's IPC. A phone, a browser or the MCP server calls the very same handler over HTTPS and a WebSocket. That's why the phone can do anything the window can, and why a fix in one place fixes it everywhere.</p>
+<p>Live events, such as the chat stream, token counts, questions and plan cards, flow back the same way to every screen that's watching that project.</p>
+</div>
+<aside><b>Why it matters</b>
+<ul>
+<li>There's no separate API to drift out of date.</li>
+<li>Each call is noted while it runs, so if the app hangs, the log says what the screens were waiting for.</li>
+<li>Read-only devices are limited by a list of the handlers that only read.</li>
+</ul></aside>
+<p class="src">Code: <code>remote/bus.ts</code>, <code>remote/server.ts</code>, <code>ipc/handlers.ts</code>, <code>src/preload/api.ts</code></p>
+</article>
+
+<article class="step" id="step-3">
+<h3><i>3</i>Haiku sorts the message, and the router writes Claude a note</h3>
+<div>
+<p>A small Haiku session stays warm in the background and labels each Build or Plan message in under a second. It never answers the request. It only judges it:</p>
+<ul>
+<li><b>Size:</b> quick (a one-line tweak), normal (a feature or fix) or complex (several features, architecture, a vague bug).</li>
+<li><b>Share for helpers:</b> none, some (one independent part) or most (straightforward work from a clear spec).</li>
+<li><b>Fixes last:</b> whether you're saying the last change was wrong. This feeds the agents' track records.</li>
+</ul>
+<p>These labels and your settings then set the model and add a short note ahead of your message, for example "hand the straightforward part off with run_subtask" or "Codex is nearly out, do it yourself". Plain questions typed in Build go to Ask instead.</p>
+</div>
+<aside><b>How the model is chosen</b>
+<ul>
+<li>Quick: Haiku. Quick requests also skip the Codex review and memory saving, because those would cost more than the edit.</li>
+<li>Normal, and helpers are doing most of the building: Sonnet, since Claude only plans and reviews.</li>
+<li>Claude's plan under 25% left: Sonnet.</li>
+<li>Complex: Opus, only if you turned on stepping up.</li>
+<li>Otherwise it uses the model you picked, which is the ceiling.</li>
+<li>If Haiku can't run, or Claude's plan is nearly out, a keyword guess stands in.</li>
+</ul></aside>
+<p class="src">Code: <code>orchestrator/classifier.ts</code>, <code>orchestrator/routing.ts</code>, <code>shared/balance.ts</code></p>
+</article>
+
+<article class="step" id="step-4">
+<h3><i>4</i>Claude leads</h3>
+<div>
+<p>Each project has its own Claude Code session, run through the Claude Agent SDK on your Claude plan. Along with its usual file and shell tools, Claude gets Starwright's own tool servers: <code>vibe_tools</code> (hand-offs, deploy recipes, schedules), <code>vibe_memory</code> (facts, to-dos, the brief), and any MCP servers and extensions the project uses.</p>
+<p>Claude starts with the project brief and the facts that fit this request, found by meaning. It then decides what to build itself and what to hand off.</p>
+<p><b>Plan mode</b> is enforced by Starwright, not the SDK. Testing showed the SDK's plan mode still let shell commands write files. Before every tool call, a guard checks that the call only looks: a shell command passes only if every part of it reads. Anything else is turned away, and Claude can ask you once to leave Plan mode. The finished plan is a card of numbered steps. Each step says who builds it and how hard it is, and you approve, edit or cancel it.</p>
+</div>
+<aside><b>Guards that apply all the time</b>
+<ul>
+<li>Even with Go Nutz on, deleting GitHub repositories, changing who can see them and reading your GitHub sign-in stay blocked.</li>
+<li>Secrets are masked in what agents see and say.</li>
+<li>Files that usually hold keys are never shown in the Files pane.</li>
+</ul></aside>
+<p class="src">Code: <code>orchestrator/session.ts</code>, <code>orchestrator/planGuard.ts</code>, <code>orchestrator/githubGuard.ts</code>, <code>memory/context.ts</code>, <code>secrets/</code></p>
+</article>
+
+<article class="step" id="step-5">
+<h3><i>5</i>A piece is handed off</h3>
+<div>
+<p>For a self-contained piece, Claude calls <code>run_subtask</code> with a clear spec, the kind of task (feature, fix, tests, docs and so on) and how hard it is. The router then puts the available helpers in order.</p>
+<ul>
+<li><b>Simple</b> (moderate tests, boilerplate or docs count as simple): local model, then Cline, then Codex.</li>
+<li><b>Moderate:</b> Codex, then Cline, then the local model.</li>
+<li><b>Hard:</b> Codex, then Cline. The local model doesn't take hard work.</li>
+</ul>
+<p>Then the order is adjusted:</p>
+<ul>
+<li>Your equalizer faders reorder it. With equal faders, the agent used least this week goes first.</li>
+<li>A plan under 15% left (Codex or ClinePass) moves that agent to the back.</li>
+<li>An agent asked for by name goes first, unless its fader is off.</li>
+</ul>
+</div>
+<aside><b>Track record</b>
+<p>Starwright looks at each agent's recent hand-offs of the same kind. One that keeps failing, or whose work keeps being redone, moves behind the next agent. Redone means a real share of the lines it added were removed or rewritten later in the same request. Later steps that build on the same file don't count. It isn't dropped, so it still gets the work when nobody else can. Failures that were Starwright's fault, or that you stopped, don't count. Neither do failures from before a fix for that problem.</p>
+<p>Agents that can't run right now are left out: not signed in, LM Studio not running, or a tool update not yet checked. If no one is left, Claude is told to do the work itself.</p></aside>
+<p class="src">Code: <code>delegation/codexTool.ts</code> (routedHandOff, tryInOrder), <code>shared/balance.ts</code> (chooseRoutes), <code>delegation/trackRecord.ts</code></p>
+</article>
+
+<article class="step" id="step-6">
+<h3><i>6</i>A helper does the work</h3>
+<div>
+<p>The helper works in the project folder with the full context, not just Claude's summary:</p>
+<ul>
+<li>your own words</li>
+<li>anything you pointed at</li>
+<li>pasted images (by file path)</li>
+<li>the project brief and the facts that fit</li>
+<li>recent hand-offs</li>
+</ul>
+<p>The local model gets a trimmed version of up to 6,000 characters, to fit its context.</p>
+<ul>
+<li><b>Codex</b> runs as <code>codex exec</code> on your ChatGPT plan, behind Starwright's safety hook.</li>
+<li><b>Cline</b> runs its command-line tool on ClinePass, behind a hook policy that refuses anything Starwright doesn't allow.</li>
+<li><b>The local model</b> runs in Starwright's own harness against LM Studio. It has tools to list, read, search, edit and run commands. It reads 400 lines at a time, and old tool output is trimmed to save room. It's told to search memory with recall, and when one of its commands fails, Starwright looks up what memory holds about that command and adds it to the result.</li>
+</ul>
+</div>
+<aside><b>When a helper is refused something</b>
+<p>The refusal goes into its report ("Starwright refused one thing Cline tried: …"), so Claude can ask you or do that part itself.</p>
+<p>Each helper ends its report with what's worth knowing next time. That goes into memory in step 9.</p></aside>
+<p class="src">Code: <code>cli/codexExec.ts</code>, <code>guard/codexHook.ts</code>, <code>cli/clineExec.ts</code>, <code>cline/hookPolicy.ts</code>, <code>local/localAgent.ts</code></p>
+</article>
+
+<article class="step" id="step-7">
+<h3><i>7</i>The result is checked</h3>
+<div>
+<p>When a hand-off changed a code file, Starwright runs three checks itself:</p>
+<ul>
+<li>every changed script must parse</li>
+<li>every changed JSON file must parse</li>
+<li>the project's own <code>npm test</code> must pass</li>
+</ul>
+<p>Test output is cut down to the end, with Node's internal stack lines removed, so the reason fits.</p>
+<p>If the checks fail, that agent's changes are undone to the snapshot from before it started, and the next agent in line gets the task with the reason first. If every agent fails, Claude gets all the reasons and does the work itself.</p>
+<p>New files that look like scratch or backups (<code>_debug.mjs</code>, <code>physics.js.bak</code>, <code>main.copy.js</code>) are flagged for Claude to judge.</p>
+</div>
+<aside><b>The local model's extra loop</b>
+<ul>
+<li>The tests run once before its first code edit, so failures that were already there aren't blamed on it.</li>
+<li>When it says it's done, the checks run. If they fail, it's sent back with the failure, up to 3 rounds.</li>
+<li>Time spent on checks doesn't count against its time limit.</li>
+<li>After 16 commands in a row without changing the project, or with a fifth of its time left, it's asked to stop and report what it found. That way the next agent starts from its findings instead of from nothing.</li>
+<li>December calibration on five tasks: 16 of 20 passed without this loop, 20 of 20 with it.</li>
+</ul></aside>
+<p class="src">Code: <code>review/checks.ts</code>, <code>delegation/leftovers.ts</code>, <code>local/localAgent.ts</code> (checkWork, fixRounds)</p>
+</article>
+
+<article class="step" id="step-8">
+<h3><i>8</i>Claude takes a second look, and Codex reviews Claude</h3>
+<div>
+<p>A hand-off that passes comes back to Claude with a summary of up to 1,500 characters, the list of files changed, and the diff itself when it's under 4,000 characters, so Claude can review it without opening every file. Claude fixes anything that's off, or hands it back.</p>
+<p>The same holds the other way. When Claude changed code with its own edit tools, the same checks run on its changes. Codex then reviews the diff between the before and after snapshots. The finished message is held back while that happens. If Codex finds real problems, Claude is asked to fix them in the same turn, so you see one finished result.</p>
+</div>
+<aside><b>When the review is skipped</b>
+<ul>
+<li>Quick requests.</li>
+<li>Codex's plan under 15% left, to save it for real work.</li>
+<li>Codex isn't signed in, or is being updated.</li>
+</ul>
+<p>The usage report says whether each request was reviewed and, if not, why.</p></aside>
+<p class="src">Code: <code>review/reviewFlow.ts</code>, <code>review/codexReview.ts</code>, <code>delegation/diffDigest.ts</code></p>
+</article>
+
+<article class="step" id="step-9">
+<h3><i>9</i>It lands</h3>
+<div>
+<p>Another snapshot is taken, which makes the message one step you can undo or redo. Changed files get a dot in the Files pane, and named checkpoints and the full history can bring back any earlier state.</p>
+<p>After the request, a cheap background pass (Cline, or Haiku) reads what happened and saves up to 3 things worth remembering, or up to 8 when there were lessons. That includes standing rules you stated ("always…", "from now on…") and mistakes an agent reported. A fact saved again in other words replaces the old one instead of sitting beside it.</p>
+<p>If you've turned these on, the project backs up to GitHub, your phone gets an ntfy alert when something waits for you, and plugin hooks run. The request's tokens, agents and models go into the usage report.</p>
+</div>
+<aside><b>Memory upkeep</b>
+<ul>
+<li>Past 50 facts, a tidy-up runs daily or after every 20 new facts. It merges repeats, keeps the brief to about 500 words and maps the code.</li>
+<li>Facts whose files changed a lot are checked again, at most every 6 hours.</li>
+<li>Facts nobody used in two months are retired, and can be restored.</li>
+<li>A daily health check suggests fixes on the Memory screen. Nothing changes until you choose one.</li>
+</ul></aside>
+<p class="src">Code: <code>git/snapshots.ts</code>, <code>memory/scribe.ts</code>, <code>memory/tidy.ts</code>, <code>memory/health.ts</code>, <code>github/github.ts</code>, <code>notify/phone.ts</code>, <code>usage/</code></p>
+</article>
+
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>A hand-off is checked before Claude sees it</h2>
+<p class="lede">Claude asks for one self-contained piece of work. The router puts the agents in order, and each one must pass the checks or its changes are removed before the next agent tries.</p>
+<div class="two">
+<figure>
+<div class="scroll">
+<svg class="fig" viewBox="0 0 640 400" role="img" aria-label="Claude asks for a hand-off; the router ranks the agents; the first agent works; checks run; a pass goes back to Claude with the diff; a failure undoes the changes and the next agent tries; if all fail Claude does it itself.">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5a6070"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7be3a0"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e37b7b"/></marker></defs>
+<rect class="k" x="10" y="20" width="170" height="60" rx="8"/><text x="24" y="46">Claude</text><text class="m" x="24" y="66">calls run_subtask</text>
+<rect x="215" y="20" width="170" height="60" rx="8"/><text x="229" y="46">Router</text><text class="m" x="229" y="66">puts agents in order</text>
+<rect x="420" y="20" width="170" height="60" rx="8"/><text x="434" y="46">Next agent</text><text class="m" x="434" y="66">full context, own words</text>
+<rect x="420" y="150" width="170" height="80" rx="8"/><text x="434" y="176">Checks</text><text class="m" x="434" y="196">syntax, JSON</text><text class="m" x="434" y="214">project's npm test</text>
+<rect class="g" x="10" y="150" width="170" height="80" rx="8"/><text x="24" y="176">Back to Claude</text><text class="m" x="24" y="196">files changed</text><text class="m" x="24" y="214">and a short diff</text>
+<rect class="b" x="420" y="300" width="170" height="80" rx="8"/><text x="434" y="326">Undo its changes</text><text class="m" x="434" y="346">the reason goes</text><text class="m" x="434" y="364">to the next agent</text>
+<rect x="10" y="300" width="170" height="80" rx="8"/><text x="24" y="326">No one left</text><text class="m" x="24" y="346">Claude does it</text><text class="m" x="24" y="364">itself</text>
+<path d="M180 50 H213" marker-end="url(#a2)"/>
+<path d="M385 50 H418" marker-end="url(#a2)"/>
+<path d="M505 80 V148" marker-end="url(#a2)"/>
+<path class="g" d="M420 190 H182" marker-end="url(#ag)"/><text class="m" x="270" y="182">passed</text>
+<path class="b" d="M505 230 V298" marker-end="url(#ab)"/><text class="m" x="495" y="268" text-anchor="end">failed</text>
+<path class="b" d="M590 340 H620 V50 H592" marker-end="url(#ab)"/><text class="m" x="612" y="290" text-anchor="end">try the next one</text>
+<path class="b" d="M420 340 H182" marker-end="url(#ab)"/><text class="m" x="250" y="332">no one left</text>
+</svg>
+</div>
+<figcaption>Green is the path most hand-offs take. When an agent fails, its changes are undone and the next agent in line is told why. If every agent fails, Claude does the work itself.</figcaption>
+</figure>
+<figure>
+<div class="scroll">
+<svg class="fig" viewBox="0 0 600 430" role="img" aria-label="The local model's own loop: it runs the tests before its first edit, works, is checked, and is sent back with the failure up to three times; time spent on checks does not count against its limit.">
+<rect class="k" x="10" y="20" width="250" height="60" rx="8"/><text x="24" y="46">Local model gets the task</text><text class="m" x="24" y="66">LM Studio, on your PC or over Tailscale</text>
+<rect x="10" y="120" width="250" height="60" rx="8"/><text x="24" y="146">Tests run before its first edit</text><text class="m" x="24" y="166">so old failures aren't blamed on it</text>
+<rect x="10" y="220" width="250" height="60" rx="8"/><text x="24" y="246">It works, then says done</text><text class="m" x="24" y="266">reads, edits, runs commands</text>
+<rect x="340" y="220" width="250" height="60" rx="8"/><text x="354" y="246">Checks</text><text class="m" x="354" y="266">time spent here isn't counted</text>
+<rect class="b" x="340" y="120" width="250" height="60" rx="8"/><text x="354" y="146">Sent back with the failure</text><text class="m" x="354" y="166">up to 3 rounds, then it fails</text>
+<rect class="g" x="340" y="340" width="250" height="60" rx="8"/><text x="354" y="366">Report accepted</text><text class="m" x="354" y="386">goes on to Claude</text>
+<path d="M135 80 V118" marker-end="url(#a2)"/>
+<path d="M135 180 V218" marker-end="url(#a2)"/>
+<path d="M260 265 H338" marker-end="url(#a2)"/>
+<path class="b" d="M465 220 V182" marker-end="url(#ab)"/><text class="m" x="475" y="206">failed</text>
+<path class="b" d="M340 165 H295 V235 H262" marker-end="url(#ab)"/><text class="m" x="303" y="205">fix it</text>
+<path class="g" d="M465 280 V338" marker-end="url(#ag)"/><text class="m" x="475" y="314">passed</text>
+</svg>
+</div>
+<figcaption>The local model gets an extra loop of its own. In the December calibration, the same five tasks passed 16 of 20 times without these checks and 20 of 20 with them.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>One memory for every agent</h2>
+<p class="lede">Memory is a SQLite database on your PC. Claude, Codex and Cline reach it through the same memory tool, and a small model on your computer finds facts by meaning, so nothing is sent anywhere to search it.</p>
+<figure>
+<div class="scroll">
+<svg class="fig" viewBox="0 0 1160 210" style="min-width:820px" role="img" aria-label="Memory loop: agents are given relevant facts found by meaning; they work; each hand-off ends with what was learned, which is saved; background helpers merge duplicates, keep the brief and map the code; facts whose files changed are flagged; a daily health check suggests fixes for you to choose.">
+<rect class="k" x="10" y="40" width="200" height="80" rx="8"/><text x="24" y="68">Given what fits</text><text class="m" x="24" y="88">facts found by meaning,</text><text class="m" x="24" y="106">brief, linked facts</text>
+<rect x="240" y="40" width="200" height="80" rx="8"/><text x="254" y="68">Agents work</text><text class="m" x="254" y="88">which facts mattered</text><text class="m" x="254" y="106">is recorded</text>
+<rect x="470" y="40" width="200" height="80" rx="8"/><text x="484" y="68">What was learned</text><text class="m" x="484" y="88">each hand-off reports it,</text><text class="m" x="484" y="106">helpers save the rest</text>
+<rect x="700" y="40" width="200" height="80" rx="8"/><text x="714" y="68">Tidy-up</text><text class="m" x="714" y="88">merge repeats, ~500-word</text><text class="m" x="714" y="106">brief, map of the code</text>
+<rect x="930" y="40" width="220" height="80" rx="8"/><text x="944" y="68">Kept honest</text><text class="m" x="944" y="88">files changed: may be old;</text><text class="m" x="944" y="106">unused 2 months: retired</text>
+<path d="M210 80 H238" marker-end="url(#a2)"/><path d="M440 80 H468" marker-end="url(#a2)"/><path d="M670 80 H698" marker-end="url(#a2)"/><path d="M900 80 H928" marker-end="url(#a2)"/>
+<path d="M1040 120 V170 H110 V122" marker-end="url(#a2)"/><text class="m" x="440" y="192">next request, and a daily health check you act on from the Memory screen</text>
+</svg>
+</div>
+<figcaption>Every hand-off adds to memory, and the tidy-up keeps it from just growing. The usage report shows week by week whether it is getting smarter or only bigger.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Other paths a request can take</h2>
+<p class="lede">Not every request goes through all nine steps. These paths skip some of them or replace them.</p>
+<div class="paths">
+<article><h3>Ask</h3><p>One read-only call to Claude or Codex, on a cheaper model. It takes no snapshot, makes no hand-off and has no review. It can look things up in memory and add to your to-do list and notes, but it can't change the project.</p><p class="src">Code: <code>chat/ask.ts</code></p></article>
+<article><h3>Takeover</h3><p>When Claude's plan is used up, Codex takes your requests directly, with the same chat, the same memory and the same checks. Its session restarts after a few requests, carrying over the key facts. When Claude is back, it's told what Codex did. If Codex is out too, Cline takes over, if it's set up.</p><p class="src">Code: <code>orchestrator/takeover.ts</code></p></article>
+<article><h3>Deploy</h3><p>Claude writes a deploy recipe once, from how you've deployed before, and you check it in the Deploy window. After that, Deploy runs the recipe step by step without any AI, then runs a site check, with an optional rollback.</p><p class="src">Code: <code>deploy/deploy.ts</code></p></article>
+<article><h3>Plugins</h3><p>A plugin is a folder with a <code>plugin.json</code>. Nothing in it runs until you approve the exact files. If a file changes, you approve it again. Panels run in a locked-down frame with no internet. Commands run from buttons, hooks or schedules. A plugin that keeps failing is turned off.</p><p class="src">Code: <code>plugins/</code></p></article>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>What leaves your PC</h2>
+<p class="lede">Code, chats and memory stay on your computer, except what each signed-in service needs to do its job.</p>
+<div class="scroll">
+<table>
+<thead><tr><th>Service</th><th>What it receives</th></tr></thead>
+<tbody>
+<tr><td>Anthropic</td><td>What Claude reads and writes, and the request sorter's short look at each message</td></tr>
+<tr><td>OpenAI</td><td>What Codex reads and writes</td></tr>
+<tr><td>ClinePass</td><td>Only if Cline is on: excerpts for hand-offs and background memory jobs, each switchable</td></tr>
+<tr><td>LM Studio</td><td>Hand-offs and chat for the local model, on your PC or one you choose</td></tr>
+<tr><td>GitHub, Vercel</td><td>Your project, when you back up, publish or deploy</td></tr>
+<tr><td>ntfy</td><td>Only if phone alerts are on: a project name and what's waiting, never code or chat</td></tr>
+</tbody>
+</table>
+</div>
+<div class="facts">
+<div><b>Takeover</b><span>When Claude's plan runs out, Codex carries on with the same memory, and Claude is told what happened when it's back.</span></div>
+<div><b>Undo for every message</b><span>Git runs underneath: each message is a checkpoint, with named checkpoints and a full history.</span></div>
+<div><b>Remote access is off by default</b><span>Each device pairs once with a 6-digit code and gets its own token. Use Tailscale, never port forwarding.</span></div>
+</div>
+</div>
+</section>
+
+<script>
+{
+const N=[
+{id:'phone',x:20,y:70,w:175,h:64,t:'Phone or browser',s:'paired once',d:'The whole app runs in a browser or on a phone, including the terminal. Each device pairs once with a 6-digit code and gets its own token, stored only as a hash.',src:'remote/auth.ts, remote/server.ts'},
+{id:'mcp',x:20,y:170,w:175,h:64,t:'Claude Code',s:'elsewhere, via MCP',d:'Claude Code on this PC or another one (over Tailscale) drives Starwright through its MCP server: list projects, send a message, answer questions, approve plans, deploy, read usage.',src:'remote/vibeappMcp.mjs'},
+{id:'remote',x:235,y:50,w:290,h:64,t:'Remote access server',s:'HTTPS, off by default',d:'Listens on 127.0.0.1 or the local network with its own certificate. Paired devices can be made read-only, and a remote device can never change the remote-access settings.',src:'remote/server.ts, remote/tailscale.ts'},
+{id:'window',x:552,y:50,w:290,h:64,t:'Desktop window',s:'Chat, Plan, Run view, Projects',d:'The React screens: chat with the equalizer and usage meters, live preview with Point and Something broke, terminal, files, notes and to-dos, Projects with tags, Memory and Settings.',src:'src/renderer/src'},
+{id:'sched',x:870,y:50,w:290,h:64,t:'Schedules and plugins',s:'timed requests, deploys, hooks',d:'Schedules run a request, a deploy or a site check on a timetable, each with a daily cap and a usage guard. Approved plugins add panels and commands that run from buttons, hooks or schedules.',src:'schedule/scheduler.ts, plugins/'},
+{id:'bus',x:235,y:150,w:925,h:44,t:'One set of handlers',s:'',d:'Every call the screens can make is registered once, and works the same from the desktop window, a browser or the MCP server. That is why a phone can do anything the window can.',src:'remote/bus.ts, ipc/handlers.ts'},
+{id:'sorter',x:235,y:246,w:340,h:56,t:'Request sorter',s:'Haiku: size, share for helpers',d:'A warm Haiku session labels each message as quick, normal or complex, and judges how much suits a helper. The router turns that into the model to use and a note for Claude. Plain questions go to Ask.',src:'orchestrator/classifier.ts, orchestrator/routing.ts'},
+{id:'claude',x:235,y:316,w:340,h:80,t:'Claude Code',s:'leads: plans, builds, decides',lead:1,d:'Runs through the Claude Agent SDK on your Claude plan. It reads the project memory, plans, builds what it should do itself, and hands the rest off. In Plan mode Starwright itself blocks writes, because the SDK doesn’t.',src:'orchestrator/session.ts, orchestrator/planGuard.ts'},
+{id:'router',x:235,y:414,w:340,h:56,t:'Router',s:'equalizer, plan left, track record',d:'Puts the helpers in order for this task: your equalizer faders, how much each plan has left, how hard the task is, and each agent’s track record at this kind of work. A ClinePass window under 15% gets only work no one else can take.',src:'delegation/codexTool.ts, shared/balance.ts, delegation/trackRecord.ts'},
+{id:'codex',x:645,y:240,w:200,h:56,t:'Codex',s:'harder work, reviews',d:'On your ChatGPT plan. Takes harder hand-offs, reviews Claude’s own changes, and takes over the whole request with the same memory when Claude’s plan runs out.',src:'cli/codexExec.ts, orchestrator/takeover.ts'},
+{id:'cline',x:645,y:316,w:200,h:56,t:'Cline',s:'routine work, upkeep',d:'Optional, on ClinePass. Takes routine hand-offs and runs the background memory jobs. Its hook policy refuses anything Starwright doesn’t allow.',src:'cli/clineExec.ts, cline/hookPolicy.ts'},
+{id:'local',x:645,y:392,w:200,h:56,t:'Local model',s:'LM Studio, free',d:'Optional. Simple jobs run free on Qwen in LM Studio, on this PC or another over Tailscale. It has its own tools and is sent back to fix failures up to three times.',src:'local/localAgent.ts, cli/lmStudio.ts'},
+{id:'checks',x:875,y:240,w:285,h:208,t:'Checks',s:'syntax, JSON, npm test',d:'Every hand-off’s result is checked: script syntax, JSON and the project’s own tests. A failure undoes that agent’s changes and the next agent in line gets the task with the reason. What passes goes back to Claude with the files changed and a short diff.',src:'review/checks.ts, delegation/leftovers.ts',extra:['failed: undo,','next agent tries']},
+{id:'guards',x:235,y:492,w:925,h:48,t:'Guards on every agent',s:'plan mode, GitHub limits, secrets, safety hooks',d:'Some things stay blocked even with Go Nutz on: deleting GitHub repositories, changing who can see them, reading your GitHub sign-in. Secrets are masked, and Codex and Cline run behind Starwright’s own hooks.',src:'guard/, orchestrator/githubGuard.ts, secrets/'},
+{id:'memory',x:235,y:600,w:440,h:130,t:'Shared memory',s:'SQLite on your PC, found by meaning',d:'Facts, procedures, to-dos and a project brief, shared by every agent through the vibe_memory tool. A small model on your PC finds facts by meaning. Background helpers save, merge and tidy them.',src:'memory/ (memoryServer.mjs, embedder.ts, scribe.ts, tidy.ts)',extra:['facts, to-dos, a ~500-word brief,','a map of the code']},
+{id:'project',x:700,y:600,w:460,h:130,t:'Project folder',s:'files, git checkpoints, preview',d:'Where the work lands. Git runs underneath for undo, redo and named checkpoints. The live preview, Run view and terminal run here. Optional backups go to GitHub, and Deploy runs a recipe you checked, without AI.',src:'git/snapshots.ts, preview/, deploy/, github/',extra:['undo every message, back up to GitHub,','deploy, Run view, terminal']}
+];
+const S=[
+{t:'You send a request',b:'From the chat box, a paired phone or browser, Claude Code on another computer, or a schedule that fires on its own.',n:['window','phone','mcp','remote','sched'],e:['e-phone','e-mcp']},
+{t:'Every screen uses the same handlers',b:'The desktop window, the Remote access server and the scheduler all call the same registered handlers, so a request is handled the same way wherever it came from.',n:['bus'],e:['e-rem','e-win','e-sch']},
+{t:'Haiku sorts the message',b:'Haiku labels the size and how much suits a helper. The router turns that into the model to use and a short note for Claude. A plain question goes to Ask instead.',n:['sorter'],e:['e-bus']},
+{t:'Claude leads',b:'Claude reads the project brief and the facts that fit, then plans or builds. In Plan mode it only looks, and Starwright blocks any write.',n:['claude','memory'],e:['e-sort','e-mem']},
+{t:'A piece is handed off',b:'For self-contained work Claude calls run_subtask. The router orders the helpers by your equalizer, what each plan has left and their track records.',n:['router'],e:['e-sub']},
+{t:'A helper does the work',b:'It gets your own words, pasted images, the brief and the key facts. Codex, Cline and the local model each run behind Starwright’s guards.',n:['codex','cline','local','guards'],e:['e-f1','e-f2','e-f3']},
+{t:'The result is checked',b:'Syntax, JSON and the project’s tests. On a failure the changes are undone and the next agent tries. If no one is left, Claude does it itself.',n:['checks'],e:['e-h1','e-h2','e-h3']},
+{t:'Claude takes a second look',b:'What passed comes back with the files changed and a short diff, and Claude checks it. Codex reviews the changes Claude made itself.',n:['claude','codex','checks'],e:['e-ret']},
+{t:'It lands',b:'The change becomes a checkpoint you can undo. What was learned is saved to memory, the project can back up to GitHub, and your phone is alerted if anything waits for you.',n:['project','memory','guards'],e:['e-prj','e-mem']}
+];
+const NS='http://www.w3.org/2000/svg';
+const g=document.getElementById('nodes');
+const mk=(tag,a)=>{const el=document.createElementNS(NS,tag);for(const k in a)el.setAttribute(k,a[k]);return el};
+for(const n of N){
+const grp=mk('g',{class:'n'+(n.lead?' lead':''),id:'n-'+n.id,tabindex:'0',role:'button','aria-label':n.t});
+grp.appendChild(mk('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:9}));
+const one=n.h<50;
+const t=mk('text',{x:n.x+16,y:one?n.y+28:n.y+26});t.textContent=n.t;grp.appendChild(t);
+if(n.s){const s=mk('text',{class:'s',x:one?n.x+16+n.t.length*9.2+16:n.x+16,y:one?n.y+28:n.y+46});s.textContent=n.s;grp.appendChild(s)}
+(n.extra||[]).forEach((line,i)=>{const s=mk('text',{class:'s',x:n.x+16,y:n.y+(n.h>150?96:72)+i*20});s.textContent=line;grp.appendChild(s)});
+grp.addEventListener('click',()=>pick(n));
+grp.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();pick(n)}});
+g.appendChild(grp)}
+const pl=document.getElementById('pl'),pt=document.getElementById('pt'),pb=document.getElementById('pb'),ps=document.getElementById('ps'),cnt=document.getElementById('cnt'),prev=document.getElementById('prev'),next=document.getElementById('next');
+let step=0;
+const clear=()=>{document.querySelectorAll('.n.on,.n.sel').forEach(e=>e.classList.remove('on','sel'));document.querySelectorAll('.e.on').forEach(e=>{e.classList.remove('on');e.setAttribute('marker-end','url(#ar)');if(e.id==='e-mem')e.setAttribute('marker-start','url(#ar)')})};
+function show(i){
+step=i;clear();
+cnt.textContent=i+' of '+S.length;prev.disabled=i===0;next.disabled=i===S.length;next.textContent=i===0?'Start':'Next';
+pl.hidden=i===0;if(i>0)pl.href='#step-'+i;
+if(i===0){pt.textContent='Follow one request';pb.textContent='Press Start to follow a request from the chat box to the finished change, or click any box on the map to read what it does.';ps.textContent='';return}
+const s=S[i-1];pt.textContent=s.t;pb.textContent=s.b;ps.textContent='';
+s.n.forEach(id=>document.getElementById('n-'+id).classList.add('on'));
+s.e.forEach(id=>{const e=document.getElementById(id);e.classList.add('on');e.setAttribute('marker-end','url(#arh)');if(id==='e-mem')e.setAttribute('marker-start','url(#arh)')})}
+function pick(n){clear();pl.hidden=true;document.getElementById('n-'+n.id).classList.add('sel');pt.textContent=n.t;pb.textContent=n.d;ps.innerHTML='';const c=document.createElement('code');c.textContent=n.src;ps.append('Code: ',c);cnt.textContent='';prev.disabled=false;next.disabled=false;next.textContent='Steps';step=-1}
+prev.addEventListener('click',()=>show(step<0?0:Math.max(0,step-1)));
+next.addEventListener('click',()=>show(step<0?1:Math.min(S.length,step+1)));
+show(0);
+}
+</script>
+</body>
+</html>
