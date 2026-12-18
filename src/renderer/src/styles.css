@@ -301,6 +301,17 @@ button.active,
   color: var(--text-muted);
 }
 
+.project-own-work {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--accent);
+}
+
 /* A project whose folder isn't on this computer (after a restore from another one). */
 .project-row.missing .project-name,
 .project-row.missing .project-path {
@@ -4693,6 +4704,39 @@ textarea {
 
 .eq-mode button.on,
 .eq-presets button.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.eq-own-mark {
+  color: var(--accent);
+  font-size: 0.6rem;
+  line-height: 1;
+}
+
+.eq-scope {
+  display: flex;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.eq-scope button {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eq-scope button.on {
   background: var(--accent);
   color: var(--accent-text);
 }

@@ -162,7 +162,16 @@ function App() {
           )
         )}
         <UsageMeters statuses={statuses}>
-          {settings && claudeReady && <Equalizer settings={settings} statuses={statuses} onChange={changeSettings} />}
+          {settings && claudeReady && (
+            <Equalizer
+              settings={settings}
+              statuses={statuses}
+              onChange={changeSettings}
+              // In a project, the equalizer can be set for that project alone.
+              project={screen === 'chat' || screen === 'history' || screen === 'memory' ? activeProject : null}
+              onProjectChange={(updated) => setActiveProject((current) => (current?.id === updated.id ? updated : current))}
+            />
+          )}
         </UsageMeters>
       </div>
 

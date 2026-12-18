@@ -1,8 +1,14 @@
 import { useState } from 'react'
 import type { ProjectRecord } from '@shared/types'
+import { fadersText, projectWorkOf, type ProjectWork } from '@shared/balance'
 import { NO_TAGS, filterProjects, openedText, tagCounts, toggleTag } from '../lib/projectTags'
 
 const SAVED_FILTER = 'starwright.projectTags'
+
+/** What the project's own equalizer settings are, for the badge's tooltip. */
+function ownWorkTitle(work: ProjectWork): string {
+  return `This project has its own equalizer settings: ${work.mode === 'auto' ? 'Auto' : fadersText(work.faders)}. Change them from the equalizer at the top while the project is open.`
+}
 
 function savedFilter(): string[] {
   try {
@@ -77,6 +83,11 @@ function ProjectList({ projects, onOpen, onRemove, onTags }: ProjectListProps) {
                 <span className="project-name">
                   {project.name}
                   {project.missing && <span className="project-missing">Not on this computer</span>}
+                  {projectWorkOf(project.work) && (
+                    <span className="project-own-work" title={ownWorkTitle(projectWorkOf(project.work)!)}>
+                      Own faders
+                    </span>
+                  )}
                   {project.tags?.map((t) => (
                     <span key={t} className="project-tag-label">
                       {t}

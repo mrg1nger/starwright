@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppSettings, CliName, CliStatus, RouteWork, WorkRoute } from '@shared/types'
+import type { AppSettings, CliName, CliStatus, ProjectRecord, RouteWork, WorkRoute } from '@shared/types'
 import {
   FADER_HELP,
   FADER_LABELS,
@@ -8,7 +8,10 @@ import {
   faderProblem,
   fadersOf,
   presetOf,
+  projectWorkOf,
+  withProjectWork,
   workModeOf,
+  type ProjectWork,
   type WorkFaders,
   type WorkMode
 } from '@shared/balance'
@@ -25,6 +28,10 @@ interface EqualizerProps {
   settings: AppSettings
   statuses: Record<CliName, CliStatus>
   onChange: (patch: Partial<AppSettings>) => Promise<void>
+  /** The project open now, if any: the equalizer can be set for it alone. */
+  project?: ProjectRecord | null
+  /** The open project with its own settings saved (or removed). */
+  onProjectChange?: (project: ProjectRecord) => void
 }
 
 /** Why a route can't take work whatever its fader says (it isn't set up), or null. */
@@ -39,13 +46,16 @@ function notReady(route: WorkRoute, settings: AppSettings, statuses: Record<CliN
  * The work equalizer: a fader per route (Claude, Codex, Cline, the local model) with a meter beside
  * each showing what it actually did this week, Auto or Manual, and presets. Opens from the top bar.
  */
-function Equalizer({ settings, statuses, onChange }: EqualizerProps) {
+function Equalizer({ settings, statuses, onChange, project, onProjectChange }: EqualizerProps) {
   const [open, setOpen] = useState(false)
   const [work, setWork] = useState<Record<WorkRoute, RouteWork> | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  const mode = workModeOf(settings)
-  const faders = fadersOf(settings)
+  // The open project's own settings, when it has them; otherwise the global ones.
+  const own = project ? projectWorkOf(project.work) : null
+  const effective = withProjectWork(settings, own)
+  const mode = workModeOf(effective)
+  const faders = fadersOf(effective)
   const preset = presetOf(faders)
 
   useEffect(() => {
@@ -68,22 +78,49 @@ function Equalizer({ settings, statuses, onChange }: EqualizerProps) {
     }
   }, [open])
 
+  const saveOwn = (work: ProjectWork | null): void => {
+    if (!project) return
+    window.vibe.project
+      .setWork(project.id, work)
+      .then((saved) => {
+        const next = { ...project }
+        if (saved) next.work = saved
+        else delete next.work
+        onProjectChange?.(next)
+      })
+      .catch((err: Error) => setProblem(err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+  }
+
   const save = (next: WorkFaders, nextMode: WorkMode = 'manual'): void => {
     const why = faderProblem(next)
     setProblem(why)
     if (why) return
-    onChange({ workFaders: next, workMode: nextMode }).catch(() => undefined)
+    if (own) saveOwn({ mode: nextMode, faders: next })
+    else onChange({ workFaders: next, workMode: nextMode }).catch(() => undefined)
+  }
+
+  const setAuto = (): void => {
+    if (own) saveOwn({ mode: 'auto', faders })
+    else onChange({ workMode: 'auto' }).catch(() => undefined)
+  }
+
+  // This project only: starts from the global settings as they are now. All projects: back to them.
+  const setScope = (alone: boolean): void => {
+    setProblem(null)
+    if (alone && !own) saveOwn({ mode: workModeOf(settings), faders: fadersOf(settings) })
+    else if (!alone && own) saveOwn(null)
   }
 
   const builds = work ? ROUTES.reduce((n, r) => n + work[r.id].build, 0) : 0
   const label = mode === 'auto' ? 'Auto' : preset?.label ?? 'Custom'
+  const whose = own ? ` for ${project?.name ?? 'this project'} only` : project ? ' (all projects)' : ''
 
   return (
     <div className="eq" ref={box}>
       <button
-        className={`eq-toggle${open ? ' on' : ''}`}
+        className={`eq-toggle${open ? ' on' : ''}${own ? ' eq-own' : ''}`}
         aria-expanded={open}
-        title={`Who does the work: ${label}${mode === 'manual' ? ` (Claude ${faders.claude}, Codex ${faders.codex}, Cline ${faders.cline}, local ${faders.local})` : ''}. Click to change.`}
+        title={`Who does the work${whose}: ${label}${mode === 'manual' ? ` (Claude ${faders.claude}, Codex ${faders.codex}, Cline ${faders.cline}, local ${faders.local})` : ''}. Click to change.`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="eq-bars" aria-hidden>
@@ -92,6 +129,11 @@ function Equalizer({ settings, statuses, onChange }: EqualizerProps) {
           ))}
         </span>
         <span className="eq-label">{label}</span>
+        {own && (
+          <span className="eq-own-mark" aria-label="this project's own settings">
+            ●
+          </span>
+        )}
       </button>
 
       {open && (
@@ -105,13 +147,30 @@ function Equalizer({ settings, statuses, onChange }: EqualizerProps) {
                   role="radio"
                   aria-checked={mode === m}
                   className={mode === m ? 'on' : ''}
-                  onClick={() => (m === 'manual' ? save(faders) : onChange({ workMode: 'auto' }).catch(() => undefined))}
+                  onClick={() => (m === 'manual' ? save(faders) : setAuto())}
                 >
                   {m === 'auto' ? 'Auto' : 'Manual'}
                 </button>
               ))}
             </div>
           </div>
+          {project && (
+            <div className="eq-scope" role="radiogroup" aria-label="Which projects these settings are for">
+              <button role="radio" aria-checked={!own} className={!own ? 'on' : ''} onClick={() => setScope(false)} title="Use the global equalizer, the same for every project">
+                All projects
+              </button>
+              <button
+                role="radio"
+                aria-checked={!!own}
+                className={own ? 'on' : ''}
+                onClick={() => setScope(true)}
+                title={`Give ${project.name} its own settings (they start as a copy of the global ones)`}
+              >
+                Only {project.name}
+              </button>
+            </div>
+          )}
+          {own && <p className="eq-hint">These settings are only for {project?.name}. Other projects keep the global ones; choose All projects to go back to them.</p>}
           <p className="eq-hint">
             {mode === 'auto'
               ? 'Auto: Starwright leans toward whichever plan has more left, and gives simple parts to the cheaper agents first. Move a fader or pick a preset to set it yourself.'

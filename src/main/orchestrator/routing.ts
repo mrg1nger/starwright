@@ -1,7 +1,8 @@
 import type { AppSettings } from '@shared/types'
 import { claudeHelpersAllowed, clineLowNow, peekUsage, percentLeft } from '../usage/usage'
+import { projectWork } from '../projects/store'
 import { requestClassifier, type Classification } from './classifier'
-import { BALANCE_LABELS, applyBalance, chooseRoutes, fadersOf, fadersText, leanFor, leanFromFaders, stepOfLean, workModeOf, type HelperRoute, type WorkFaders } from '@shared/balance'
+import { BALANCE_LABELS, applyBalance, chooseRoutes, fadersOf, fadersText, leanFor, leanFromFaders, stepOfLean, withProjectWork, workModeOf, type HelperRoute, type WorkFaders } from '@shared/balance'
 import { clineUnavailable, resolveClineLaunch } from '../cli/clineExec'
 import { localHandoffsReady } from '../cli/lmStudio'
 import { toolHeld } from '../updates/toolGate'
@@ -165,12 +166,15 @@ export async function routeMessage(
     used?: Partial<Record<HelperRoute, number>>
   } = {}
 ): Promise<RouteDecision> {
+  // The project's own equalizer settings, when it has them, instead of the global ones.
+  const own = projectWork(context.projectId)
+  settings = withProjectWork(settings, own)
   // Smart switching off means no model changes and no Haiku judge, but the
   // equalizer still applies (it used to be skipped altogether).
   const smart = settings.smartRouting
   const images = context.images ?? 0
   // The Haiku judge also spends Claude plan; stand it down when Claude is nearly out.
-  const labelled = smart && settings.aiRouting && claudeHelpersAllowed()
+  const labelled = smart && settings.aiRouting && claudeHelpersAllowed(context.projectId)
     ? await requestClassifier.classify(text, { images, pointedAt: context.pointedAt, projectId: context.projectId })
     : null
   let request: Classification = labelled ?? (smart ? keywordClassification(text, images) : { size: 'normal', codex: 'none', reason: '' })
@@ -318,7 +322,7 @@ export async function routeMessage(
           : settings.aiRouting
           ? 'Keyword rules (Haiku was unavailable)'
           : 'Keyword rules'
-    }${manual ? ` · faders: ${fadersText(faders)}` : lean !== 0 ? ` · balance: ${BALANCE_LABELS[stepOfLean(lean)]}${balance === 'auto' ? ' (auto)' : ''}` : ''}${
+    }${manual ? ` · faders: ${fadersText(faders)}${own ? ' (this project)' : ''}` : own ? ' · equalizer: Auto (this project)' : ''}${!manual && lean !== 0 ? ` · balance: ${BALANCE_LABELS[stepOfLean(lean)]}${balance === 'auto' ? ' (auto)' : ''}` : ''}${
       clineLow && clineLeft !== undefined ? ` · ClinePass ${Math.round(clineLeft)}% left` : ''
     }`,
     note,

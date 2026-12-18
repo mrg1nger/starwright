@@ -8,6 +8,7 @@ import { briefBlock } from '../memory/brief'
 import { finishHandoff, getMeta, keyFactsBlock, setMeta, startHandoff } from '../memory/store'
 import { verifyChanges } from '../review/checks'
 import { getSettings } from '../settings/store'
+import { workSettingsFor } from '../projects/work'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { peekUsage, percentLeft } from '../usage/usage'
 import { runCline } from '../cli/clineExec'
@@ -128,7 +129,7 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
   // Codex takes it; Cline only when Codex's plan is used up too (and Cline is set up).
   const codexLeft = percentLeft(peekUsage('codex'))
   // Codex's fader at Off counts as out (Claude can't be at Off with Codex off too).
-  const settings = getSettings()
+  const settings = workSettingsFor(projectId)
   const codexOff = workModeOf(settings) === 'manual' && fadersOf(settings).codex === 0
   const codexOut = codexOff || (codexLeft !== undefined && codexLeft < CODEX_OUT_BELOW)
   const clineReady = await clineReadyForHandoffs(settings)

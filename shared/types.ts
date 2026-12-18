@@ -1,4 +1,4 @@
-import type { AgentBalance, WorkFaders, WorkMode } from './balance'
+import type { AgentBalance, ProjectWork, WorkFaders, WorkMode } from './balance'
 import type { PlanStep } from './plan'
 
 export type CliName = 'claude' | 'codex'
@@ -422,6 +422,8 @@ export interface ProjectRecord {
   githubUrl?: string
   /** The user's own labels for it, to filter the Projects list by. */
   tags?: string[]
+  /** Its own equalizer settings (mode and faders), used instead of the global ones. None: it follows the global equalizer. */
+  work?: ProjectWork
   /** In the list only (not saved): its folder isn't on this computer (a restore from another computer, or it was moved or deleted). */
   missing?: boolean
 }

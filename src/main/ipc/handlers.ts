@@ -60,7 +60,8 @@ import {
   removeProject,
   relocateProject,
   setGitHubUrls,
-  setProjectTags
+  setProjectTags,
+  setProjectWork
 } from '../projects/store'
 import {
   BehindError,
@@ -219,7 +220,8 @@ import {
   watchDeployEvent
 } from '../schedule/scheduler'
 import type { ScheduleInput } from '@shared/schedule'
-import { fadersOf, fadersText, workModeOf } from '@shared/balance'
+import { fadersOf, fadersText, workModeOf, type ProjectWork } from '@shared/balance'
+import { ownWorkMark, workSettingsFor } from '../projects/work'
 import { runTakeover, takeCatchUpNote } from '../orchestrator/takeover'
 import { getPreview, findPreview, previewEvents } from '../preview/preview'
 import { beginTurn, handleSessionEvent, skipReview, takeReviewNote } from '../review/reviewFlow'
@@ -361,6 +363,12 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     return setProjectTags(projectId, tags)
   })
 
+  // A project's own equalizer settings (mode and faders), or null to follow the global equalizer again.
+  ipc.handle('vibe:project:setWork', (_event, projectId: string, work: ProjectWork | null) => {
+    if (!/^[A-Za-z0-9_-]+$/.test(String(projectId))) throw new Error('Invalid project id.')
+    return setProjectWork(projectId, work ?? null)
+  })
+
   // Takes a project off the list; its folder is never touched. With erase,
   // VibeApp's own data for it (history, memory, secrets) is deleted too.
   ipc.handle('vibe:project:remove', (_event, projectId: string, erase: boolean) => {
@@ -462,7 +470,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       const blockedUntil = claudeBlockedUntil()
       const takeoverMode = getSettings().limitTakeover
       // Claude's fader at Off: Codex plans and builds every request, without asking.
-      const standDown = claudeStandsDown()
+      const standDown = claudeStandsDown(projectId)
       if (planning && (blockedUntil !== null || standDown)) {
         // Claude is out: Codex makes the plan instead, read-only. Nothing is built until it's approved.
         appendUserMessage(projectId, text)
@@ -621,7 +629,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         projectId,
         mode: planning ? 'plan' : extra?.approvedPlan ? 'plan_build' : 'build',
         text,
-        balance: workModeOf(getSettings()) === 'manual' ? `manual: ${fadersText(fadersOf(getSettings()))}` : 'auto',
+        balance: `${workModeOf(workSettingsFor(projectId)) === 'manual' ? `manual: ${fadersText(fadersOf(workSettingsFor(projectId)))}` : 'auto'}${ownWorkMark(projectId)}`,
         route: route.label ? `${route.label}${route.reason ? ` · ${route.reason}` : ''}${route.detail ? ` [${route.detail}]` : ''}` : null,
         size: route.size
       })
@@ -2089,13 +2097,13 @@ function runAsk(
     try {
       const keyFacts = keyFactsBlock(memoryDb(), projectId)
       // Codex answers when Claude is out (below).
-      const relevant = await prefetchBlock(projectId, text, claudeBlockedUntil() !== null || claudeStandsDown() ? 'codex' : 'claude')
+      const relevant = await prefetchBlock(projectId, text, claudeBlockedUntil() !== null || claudeStandsDown(projectId) ? 'codex' : 'claude')
       const chosen = getSettings().claudeModel
       const web = getSettings().webSearch
       const system = `You are answering a question about the user's software project inside Starwright. You can't change the project's files: you can only read and search them and look things up in the project's memory.${web ? ` ${WEB_RULE}` : ''} You can look at and update the user's to-do list for this project (add items, tick them off) and read their notes, when they ask. Answer directly in plain, friendly language and keep it short unless asked for depth. If the question turns out to need changes to the project, say so and suggest they switch to Build mode.\n\n${liveQuestionRule(auto)}\n\n## Key facts\n${keyFacts}`
       const prompt = [relevant, text].filter(Boolean).join('\n\n')
       let answer
-      const blocked = claudeBlockedUntil() !== null || claudeStandsDown()
+      const blocked = claudeBlockedUntil() !== null || claudeStandsDown(projectId)
       if (!blocked) {
         try {
           answer = await askClaude({
@@ -2144,7 +2152,7 @@ ${prompt}`,
           web
         })
         recordUsage(projectId, 'chat', 'codex', answer.counts)
-        emit({ type: 'route', label: 'Answered by Codex', reason: claudeStandsDown() ? "Claude's fader is at Off" : 'Claude is out right now' })
+        emit({ type: 'route', label: 'Answered by Codex', reason: claudeStandsDown(projectId) ? "Claude's fader is at Off" : 'Claude is out right now' })
       }
       if (auto && needsBuild(answer.text)) {
         // It needs a command run (a server's state, say): it goes on as a build request below.

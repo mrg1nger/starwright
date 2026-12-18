@@ -13,6 +13,14 @@ import { join } from 'path'
 import { request as httpRequest } from 'http'
 import { request as httpsRequest } from 'https'
 
+/** A project's own equalizer settings, e.g. " · own faders: Claude 1 · Codex 3 · Cline 3 · local 0". */
+function ownWork(work) {
+  if (!work || (work.mode !== 'auto' && work.mode !== 'manual')) return ''
+  if (work.mode === 'auto') return ' · own equalizer: Auto'
+  const f = work.faders ?? {}
+  return ` · own faders: Claude ${f.claude} · Codex ${f.codex} · Cline ${f.cline} · local ${f.local}`
+}
+
 const API_FILE = process.env.VIBEAPP_API_FILE || join(__dirname, 'remote-api.json')
 
 function config() {
@@ -307,10 +315,10 @@ const server = new McpServer({ name: 'vibeapp', version: '1.0.0' })
 
 server.registerTool(
   'list_projects',
-  { description: 'List the projects in Starwright (name, id, folder, and its tags in brackets).', inputSchema: {} },
+  { description: 'List the projects in Starwright (name, id, folder, its tags in brackets, and its own equalizer settings when it has them instead of the global ones).', inputSchema: {} },
   guard(async () => {
     const projects = await invoke('vibe:project:list')
-    return text(projects.map((p) => `${p.name} (id ${p.id}) - ${p.path}${p.tags?.length ? ` [${p.tags.join(', ')}]` : ''}`).join('\n') || 'No projects yet.')
+    return text(projects.map((p) => `${p.name} (id ${p.id}) - ${p.path}${p.tags?.length ? ` [${p.tags.join(', ')}]` : ''}${ownWork(p.work)}`).join('\n') || 'No projects yet.')
   })
 )
 

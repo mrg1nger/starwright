@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import type { ProjectRecord } from '@shared/types'
+import { projectWorkOf, type ProjectWork } from '@shared/balance'
 
 interface ProjectsFile {
   projects: ProjectRecord[]
@@ -10,7 +11,7 @@ interface ProjectsFile {
    * Projects taken off the list but with their data kept. Adding the same
    * folder again gets its old id back, so its history and memory return.
    */
-  removed?: { id: string; path: string; tags?: string[] }[]
+  removed?: { id: string; path: string; tags?: string[]; work?: ProjectWork }[]
 }
 
 function storePath(): string {
@@ -54,7 +55,9 @@ export function removeProject(projectId: string, keepData: boolean): ProjectReco
   if (!project) return undefined
   data.projects = data.projects.filter((p) => p.id !== projectId)
   const others = (data.removed ?? []).filter((r) => r.id !== projectId && !samePath(r.path, project.path))
-  data.removed = keepData ? [{ id: project.id, path: project.path, ...(project.tags?.length ? { tags: project.tags } : {}) }, ...others].slice(0, 200) : others
+  data.removed = keepData
+    ? [{ id: project.id, path: project.path, ...(project.tags?.length ? { tags: project.tags } : {}), ...(project.work ? { work: project.work } : {}) }, ...others].slice(0, 200)
+    : others
   writeStore(data)
   return project
 }
@@ -67,7 +70,14 @@ export function recordProjectOpened(path: string): ProjectRecord {
 
   const record: ProjectRecord = existing
     ? { ...existing, lastOpened: new Date().toISOString() }
-    : { id: kept?.id ?? randomUUID(), path, name, lastOpened: new Date().toISOString(), ...(kept?.tags?.length ? { tags: kept.tags } : {}) }
+    : {
+        id: kept?.id ?? randomUUID(),
+        path,
+        name,
+        lastOpened: new Date().toISOString(),
+        ...(kept?.tags?.length ? { tags: kept.tags } : {}),
+        ...(kept?.work ? { work: kept.work } : {})
+      }
 
   data.projects = [record, ...data.projects.filter((p) => p.path !== path)]
   if (kept) data.removed = data.removed!.filter((r) => r !== kept)
@@ -151,6 +161,36 @@ export function setProjectTags(projectId: string, tags: string[]): string[] {
   else delete project.tags
   writeStore(data)
   return saved
+}
+
+/**
+ * Gives a project its own equalizer settings, or (null) puts it back on the global ones.
+ * Returns what was saved. Throws when the settings can't be used (Claude and Codex both at Off).
+ */
+export function setProjectWork(projectId: string, work: ProjectWork | null): ProjectWork | null {
+  const data = readStore()
+  const project = data.projects.find((p) => p.id === projectId)
+  if (!project) throw new Error("That project isn't in the list any more.")
+  if (work === null) {
+    delete project.work
+    writeStore(data)
+    return null
+  }
+  const clean = projectWorkOf(work)
+  if (!clean) throw new Error("With Claude off, Codex leads every request, so Codex can't be off too.")
+  project.work = clean
+  writeStore(data)
+  return clean
+}
+
+/** The project's own equalizer settings, or null when it follows the global ones. */
+export function projectWork(projectId: string | undefined | null): ProjectWork | null {
+  if (!projectId) return null
+  try {
+    return projectWorkOf(getProject(projectId)?.work)
+  } catch {
+    return null
+  }
 }
 
 export function setGoNutzMode(projectId: string, enabled: boolean): void {

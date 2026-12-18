@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlanStep } from '@shared/plan'
 import { elapsedText, liveSummary } from '@shared/live'
-import { likelyHelper } from '@shared/balance'
+import { likelyHelper, withProjectWork } from '@shared/balance'
 import { SUBTASK_TOOL_NAME, agentOfRoutedNote } from '@shared/handoff'
 import type {
   QueueState,
@@ -927,10 +927,11 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
   const likely = useCallback(
     (difficulty: TaskDifficulty): string | null => {
       if (!settings) return null
-      const route = likelyHelper(difficulty, settings, { codex: true, cline: settings.clineHandoffs, local: settings.localHandoffs })
+      // The project's own equalizer settings, when it has them.
+      const route = likelyHelper(difficulty, withProjectWork(settings, project.work), { codex: true, cline: settings.clineHandoffs, local: settings.localHandoffs })
       return route ? ({ codex: 'Codex', cline: 'Cline', local: 'Local model' } as const)[route] : null
     },
-    [settings]
+    [settings, project.work]
   )
 
   useEffect(() => {

@@ -10,6 +10,7 @@ import { clineModelFor } from '../cli/clineAcp'
 import { runLocalAgent } from '../local/localAgent'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
+import { workSettingsFor } from '../projects/work'
 import { addedLinesOf } from './redone'
 import { memoryDb } from '../memory/paths'
 import { codeSummariesFor, finishHandoff, keyFactsBlock, latestHandoffModel, noteFactUses, startHandoff, trackRows } from '../memory/store'
@@ -478,7 +479,8 @@ export function createCodexDelegationServer(
     files?: string[]
     timeoutMs?: number
   }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
-    const settings = getSettings()
+    // The project's own equalizer settings, when it has them.
+    const settings = workSettingsFor(memory?.projectId)
     const { available, codexLow, clineLow } = await helperAvailability(settings)
     const faders = workModeOf(settings) === 'manual' ? fadersOf(settings) : undefined
     // Equal faders share the work: whoever took fewer hand-offs this past week goes first.

@@ -218,8 +218,16 @@ test('a project with no commit yet, or nobody to take it, is refused with why', 
   harness(async () => ({ ok: true, report: '' }))
   await assert.rejects(startBackground(P, dir, { text: 'x' }), /git commit/)
   const proj = makeProject({ 'a.js': 'v1\n' })
-  initBackground({ ...quietDeps(mkdtempSync(join(tmpdir(), 'vibeapp-bg-root-'))), chooseAgent: async () => 'Neither Codex nor Cline can take work right now.' })
+  const askedFor: string[] = []
+  initBackground({
+    ...quietDeps(mkdtempSync(join(tmpdir(), 'vibeapp-bg-root-'))),
+    chooseAgent: async (projectId) => {
+      askedFor.push(projectId)
+      return 'Neither Codex nor Cline can take work right now.'
+    }
+  })
   await assert.rejects(startBackground(P, proj, { text: 'x' }), /Neither Codex nor Cline/)
+  assert.deepEqual(askedFor, [P], "the pick is made for this project (its own equalizer settings, when it has them)")
   assert.equal(getBackground(P), null)
 })
 

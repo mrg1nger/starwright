@@ -1663,6 +1663,43 @@ try {
     }
   })
 
+  await step("the equalizer for one project: its own faders, the global ones untouched, and back", async () => {
+    const before = await evaluate(`window.vibe.settings.get()`)
+    const projectWork = () => JSON.parse(readFileSync(join(data, 'projects.json'), 'utf-8')).projects.find((p) => p.id === PROJECT_ID)?.work
+    try {
+      await pressEscape()
+      await click('', '.eq-toggle')
+      await waitFor(`!!document.querySelector('.eq-scope')`, 'the All projects / Only switch', 5000)
+      await click('Only e2e-game', '.eq-scope button')
+      await waitFor(`!!document.querySelector('.eq-own-mark')`, 'the dot on the button', 5000)
+      // A fader moved now changes only this project.
+      await evaluate(`(() => { const r = document.querySelectorAll('.eq-channel input')[3]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '0'); r.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+      await sleep(500)
+      const work = projectWork()
+      if (work?.faders?.local !== 0) throw new Error(`the project's own faders weren't saved: ${JSON.stringify(work)}`)
+      const after = await evaluate(`window.vibe.settings.get()`)
+      if (JSON.stringify(after.workFaders ?? null) !== JSON.stringify(before.workFaders ?? null) || (after.workMode ?? null) !== (before.workMode ?? null)) {
+        throw new Error('the global faders changed too')
+      }
+      await shot('equalizer-own-project')
+      await click('All projects', '.eq-scope button')
+      await waitFor(`!document.querySelector('.eq-own-mark')`, 'the dot to go', 5000)
+      if (projectWork()) throw new Error("the project's own settings were not removed")
+      await pressEscape()
+      // Off the project screens there is no switch: the equalizer is the global one.
+      await click('Projects')
+      await waitFor(`!!document.querySelector('button.project-row')`, 'the Projects list', 5000)
+      await click('', '.eq-toggle')
+      await waitFor(`!!document.querySelector('.eq-panel')`, 'the equalizer panel', 5000)
+      if (await evaluate(`!!document.querySelector('.eq-scope')`)) throw new Error('the switch showed outside a project')
+      await pressEscape()
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+    } finally {
+      await evaluate(`window.vibe.project.setWork(${JSON.stringify(PROJECT_ID)}, null)`).catch(() => undefined)
+    }
+  })
+
   await step('Calibrate: a quick run on the local model (free) shows results and suggested faders that can be put on', async () => {
     const before = await evaluate(`window.vibe.settings.get()`)
     try {

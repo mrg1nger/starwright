@@ -5,7 +5,7 @@ import { join } from 'path'
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { UsageSnapshot, UsageSource, UsageWindow } from '@shared/types'
 import { claudeAtZero } from '@shared/balance'
-import { getSettings } from '../settings/store'
+import { workSettingsFor } from '../projects/work'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { killTree, resolveCodexLaunch, trackChild } from '../cli/codexExec'
 import { fetchClineUsage } from '../cline/clineUsage'
@@ -294,20 +294,20 @@ export function claudeBlockedUntil(): number | null {
   return until > now ? until : null
 }
 
-/** The user set Claude's fader to Off: Codex leads every request (as when Claude's plan is used up). */
-export function claudeStandsDown(): boolean {
+/** The user set Claude's fader to Off (the project's own, when it has them): Codex leads every request (as when Claude's plan is used up). */
+export function claudeStandsDown(projectId?: string | null): boolean {
   try {
-    return claudeAtZero(getSettings())
+    return claudeAtZero(workSettingsFor(projectId))
   } catch {
     return false
   }
 }
 
 /** Whether small optional Haiku jobs (code map, memory saving, tidy-up) may run: not when Claude is nearly out. */
-export function claudeHelpersAllowed(): boolean {
+export function claudeHelpersAllowed(projectId?: string | null): boolean {
   if (claudeBlockedUntil() !== null) return false
   // Claude's fader at Off: nothing uses Claude, the small jobs included.
-  if (claudeStandsDown()) return false
+  if (claudeStandsDown(projectId)) return false
   const left = percentLeft(peekUsage('claude'))
   return left === undefined || left >= HELPERS_STAND_DOWN_BELOW
 }

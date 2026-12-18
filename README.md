@@ -68,6 +68,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT, and optionally C
   - **Ask** answers from your files on a cheaper model. Plain questions typed in Build are answered this way automatically.
 - **The work equalizer** has a fader for each agent, from Off to First choice. Beside each fader, a meter shows what that agent actually built this week.
   - Set the faders by hand, use Auto, or pick a preset: Balanced, Save Claude, Free first or Best quality.
+  - A project can have its own settings instead: with the project open, choose **Only** *its name* in the equalizer. Other projects keep the global settings.
   - If you turn Claude Off, Codex plans, builds and answers everything.
 - **A track record** for each agent and model. An agent that keeps failing at a kind of task is offered it later, and the chat says when that happens and why.
 - **Smart model switching:** Haiku for quick edits, and Sonnet when Claude's plan is running low. The model you choose is the most it will use.

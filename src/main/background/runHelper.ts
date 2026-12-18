@@ -2,6 +2,7 @@ import { runCodexExec, codexReport } from '../cli/codexExec'
 import { runCline } from '../cli/clineExec'
 import { clineModelFor } from '../cli/clineAcp'
 import { getSettings } from '../settings/store'
+import { workSettingsFor } from '../projects/work'
 import { keyFactsBlock } from '../memory/store'
 import { memoryDb, memoryDbPath, memoryServerScriptPath } from '../memory/paths'
 import { briefBlock } from '../memory/brief'
@@ -35,9 +36,9 @@ function attempt<T>(fn: () => T): T | undefined {
   }
 }
 
-/** The equalizer's pick of Codex and Cline for a background to-do (never the local model), or why nobody can take it. */
-export async function chooseBackgroundAgent(): Promise<BackgroundAgent | string> {
-  const settings = getSettings()
+/** The equalizer's pick (the project's own, when it has them) of Codex and Cline for a background to-do (never the local model), or why nobody can take it. */
+export async function chooseBackgroundAgent(projectId?: string): Promise<BackgroundAgent | string> {
+  const settings = workSettingsFor(projectId)
   const { available, codexLow, clineLow } = await helperAvailability(settings)
   const faders = workModeOf(settings) === 'manual' ? fadersOf(settings) : undefined
   const routes = chooseRoutes({

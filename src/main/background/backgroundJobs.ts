@@ -42,7 +42,7 @@ export interface BackgroundDeps {
   /** A request (or a deploy) is running in the project: its files mustn't change under it. */
   busy: (projectId: string) => boolean
   /** Who takes it (the equalizer's pick of Codex and Cline), or why nobody can. */
-  chooseAgent: () => Promise<BackgroundAgent | string>
+  chooseAgent: (projectId: string) => Promise<BackgroundAgent | string>
   /** Runs the helper in the copy. */
   run: (job: HelperRun) => Promise<{ ok: boolean; report: string }>
   /**
@@ -114,7 +114,7 @@ export async function startBackground(projectId: string, projectPath: string, in
   await git(projectPath, ['rev-parse', '--verify', '-q', 'HEAD']).catch(() => {
     throw new Error('Background to-dos need the project to have at least one git commit (Publish or Backup makes one).')
   })
-  const agent = await deps.chooseAgent()
+  const agent = await deps.chooseAgent(projectId)
   if (agent !== 'codex' && agent !== 'cline') throw new Error(agent)
 
   const id = randomUUID()

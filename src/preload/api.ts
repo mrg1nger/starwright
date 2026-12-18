@@ -1,6 +1,7 @@
 import type { ClineModelPrice } from '@shared/clineModels'
 import type { RunRecipe, RunResult, RunState } from '@shared/types'
 import type { CalibrateOptions, CalibrateState } from '@shared/calibrate'
+import type { ProjectWork } from '@shared/balance'
 import type {
   AppSettings,
   LmStudioStatus,
@@ -190,6 +191,8 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
         ipcRenderer.invoke('vibe:project:pickNewFolder'),
       /** Sets a project's tags; returns them as saved (tidied, spelled as other projects spell them). */
       setTags: (projectId: string, tags: string[]): Promise<string[]> => ipcRenderer.invoke('vibe:project:setTags', projectId, tags),
+      /** Gives a project its own equalizer settings, or (null) puts it back on the global ones; returns what was saved. */
+      setWork: (projectId: string, work: ProjectWork | null): Promise<ProjectWork | null> => ipcRenderer.invoke('vibe:project:setWork', projectId, work),
       /** Takes a project off the list (its folder is never touched); erase also deletes VibeApp's data for it. */
       remove: (projectId: string, erase: boolean): Promise<ProjectRecord[]> =>
         ipcRenderer.invoke('vibe:project:remove', projectId, erase),

@@ -192,6 +192,31 @@ export function claudeAtZero(settings: { workMode?: WorkMode | null; workFaders?
   return f.claude === 0 && !faderProblem(f)
 }
 
+/** A project's own equalizer settings, used instead of the global ones (the whole set: mode and all four faders). */
+export interface ProjectWork {
+  mode: WorkMode
+  faders: WorkFaders
+}
+
+/** A saved project setting tidied up, or null when there is none (or it's unusable). */
+export function projectWorkOf(raw: unknown): ProjectWork | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as { mode?: unknown; faders?: unknown }
+  if (r.mode !== 'auto' && r.mode !== 'manual') return null
+  if (!r.faders || typeof r.faders !== 'object') return null
+  const faders = fadersOf({ workFaders: r.faders as Partial<WorkFaders> })
+  if (faderProblem(faders)) return null
+  return { mode: r.mode, faders }
+}
+
+/** The settings with a project's own equalizer laid over them (unchanged when it has none). */
+export function withProjectWork<T extends object>(settings: T, work?: ProjectWork | null): T {
+  const own = projectWorkOf(work)
+  if (!own) return settings
+  // agentBalance 'auto': an old global slider position must not lean a project set to Auto.
+  return { ...settings, workMode: own.mode, workFaders: own.faders, agentBalance: 'auto' }
+}
+
 /** Short form for the request log and the route tag, e.g. "Claude 1 · Codex 3 · Cline 3 · local 3". */
 export function fadersText(f: WorkFaders): string {
   return `Claude ${f.claude} · Codex ${f.codex} · Cline ${f.cline} · local ${f.local}`

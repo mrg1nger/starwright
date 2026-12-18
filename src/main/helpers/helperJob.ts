@@ -73,14 +73,14 @@ export function setHelperJobForTests(answer: ((job: HelperJob) => Promise<Helper
 /** Runs one background job: on LM Studio, then Cline, then Haiku, moving on when one isn't set up or fails. */
 export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
   if (answerForTests) return answerForTests(job)
-  const skipLocal = !!job.strong && ((await clineReady()) || claudeHelpersAllowed())
+  const skipLocal = !!job.strong && ((await clineReady()) || claudeHelpersAllowed(job.projectId))
   if (!skipLocal && (await lmStudioReady())) {
     try {
       return await onLmStudio(job)
     } catch (err) {
       const next = (await clineReady()) ? 'Cline' : 'Haiku'
       console.warn(`Background job (${job.kind}) on LM Studio failed, using ${next} instead:`, (err as Error).message)
-      if (next === 'Haiku' && !claudeHelpersAllowed()) throw err
+      if (next === 'Haiku' && !claudeHelpersAllowed(job.projectId)) throw err
     }
   }
   if (await clineReady()) {
@@ -88,7 +88,7 @@ export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
       return await onCline(job)
     } catch (err) {
       console.warn(`Background job (${job.kind}) on Cline failed, using Haiku instead:`, (err as Error).message)
-      if (!claudeHelpersAllowed()) throw err
+      if (!claudeHelpersAllowed(job.projectId)) throw err
     }
   }
   return onHaiku(job)

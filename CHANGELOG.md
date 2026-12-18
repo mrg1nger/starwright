@@ -2,6 +2,15 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.49.0 (2026-12-17)
+
+- **Faders for each project.** The work equalizer used to be the same for every project. Now a project can have its own settings: Auto or Manual and all four faders. A firmware project can keep the local model off while a website uses it first, for example.
+  - With a project open, the equalizer has a switch: **All projects** or **Only** *the project's name*. Its own settings start as a copy of the global ones; after that, the faders and presets change only that project. A dot on the equalizer button shows when the open project has its own settings.
+  - They apply everywhere the faders do in that project: who gets hand-offs, how much Claude hands off, background to-dos, plan steps, and Claude at Off, which then hands that project's requests to Codex while the others still use Claude.
+  - **All projects** puts it back on the global settings. Changing the global faders doesn't change a project with its own.
+  - Projects with their own settings show **Own faders** on the Projects tab. The request log and the route tag say "(this project)", and the connection for other tools lists them.
+  - They come back if you remove a project but keep its data, then add it again.
+
 ## 0.48.0 (2026-12-17)
 
 - **"Redone" now means the work was actually redone.** A hand-off used to count as redone whenever Claude, or a later hand-off in the same request, changed the same file. In plans that build one step on another, that was nearly every step: on one computer it marked 44 of Codex's 81 hand-offs redone, and the track record, which counts redone as bad, moved Codex down for bugfixes, features and tests although it had failed 2 of 81. The work went to agents that failed more often.
