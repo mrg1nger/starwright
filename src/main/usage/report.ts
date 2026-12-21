@@ -295,7 +295,7 @@ export function buildReport(input: {
       v.runs += u.runs
       kinds.set(u.kind, v)
     }
-    lines.push('', `## LM Studio, by kind of work (${sum(lmRows.map((u) => u.runs))} runs on this computer, free; background jobs here no longer use Claude)`)
+    lines.push('', `## The local model, by kind of work (${sum(lmRows.map((u) => u.runs))} runs on this computer, free; background jobs here no longer use Claude)`)
     for (const [kind, v] of [...kinds].sort((a, b) => b[1].runs - a[1].runs)) lines.push(`- ${kind}: ${v.runs} runs (${k(v.tokens)} tokens)`)
   }
 

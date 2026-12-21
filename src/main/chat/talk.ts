@@ -6,6 +6,7 @@ import type { TalkAgent, TalkAgentsReady, TalkConversation } from '@shared/types
 import { clineModelFor } from '../cli/clineAcp'
 import { clineUnavailable, resolveClineLaunch, runCline } from '../cli/clineExec'
 import { lmStudioAvailable, runLmStudio } from '../cli/lmStudio'
+import { localServerModel, localServerName, modelLabel } from '@shared/localServer'
 import { WEB_RULE } from '../memory/context'
 import { getSettings } from '../settings/store'
 import { claudeBlockedUntil, noteClaudeLimit } from '../usage/usage'
@@ -19,16 +20,16 @@ const SYSTEM = `You are a friendly, knowledgeable assistant inside Starwright, a
  * Who the answering agent is, and that the chat is shared. Without it each agent only had the
  * general instructions above and the earlier replies to go by, and took on another's name.
  */
-export function talkIdentity(agent: TalkAgent, model?: string | null): string {
+export function talkIdentity(agent: TalkAgent, model?: string | null, server = 'LM Studio'): string {
   const self = {
     claude: `You are Claude, made by Anthropic${model ? `, running as the "${model}" model` : ''}.`,
     codex: `You are Codex, OpenAI's coding agent${model ? `, running the model ${model}` : ''}.`,
     cline: `You are Cline, an open-source AI agent, running the model ${model ?? 'chosen in Starwright'} on the user's ClinePass plan. You are not Claude or Codex. If asked what model you are, say Cline running ${model ?? 'that model'}, and go by the model's name for who made it.`,
-    local: `You are the local model: ${model ?? 'the model loaded in LM Studio'}, running in LM Studio on the user's own computer. You are not Claude, Codex or Cline.`
+    local: `You are the local model: ${model ? modelLabel(model) : `the model loaded in ${server}`}, running in ${server} on the user's own computer. You are not Claude, Codex or Cline.`
   }[agent]
   return [
     self,
-    'This chat is shared between four different AI agents: Claude (Anthropic), Codex (OpenAI), Cline (models on the ClinePass plan) and a local model in LM Studio. The user can switch who answers at any time, and each sees the whole conversation.',
+    `This chat is shared between four different AI agents: Claude (Anthropic), Codex (OpenAI), Cline (models on the ClinePass plan) and a local model in ${server}. The user can switch who answers at any time, and each sees the whole conversation.`,
     'In the conversation, each earlier reply is marked with the agent that wrote it. A reply marked "another agent, not you" was written by a different AI: never take on its name or what it said about itself, and if it got wrong how this chat works (for example, claiming the agent names are only labels), say so plainly.'
   ].join('\n')
 }
@@ -39,7 +40,7 @@ async function talkModel(agent: TalkAgent): Promise<string | null> {
   if (agent === 'claude') return settings.claudeModel ?? null
   if (agent === 'codex') return settings.codexModel ?? null
   if (agent === 'cline') return (await clineModelFor('handoff').catch(() => undefined)) ?? null
-  return settings.lmStudioModel ?? null
+  return localServerModel(settings)
 }
 
 /** The prompt for one answer: the conversation, marked from the answering agent's side. */
@@ -83,7 +84,7 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
     // Claude and Codex can look things up on the web. Cline can't: run without a window it uses its
     // "yolo" tool set, which has no web tools whatever its settings say (Cline 3.0.76). Nor can the local model.
     const web = getSettings().webSearch && (agent === 'claude' || agent === 'codex')
-    const system = `${SYSTEM}\n\n${talkIdentity(agent, model)}${web ? `\n\n${WEB_RULE}` : ''}`
+    const system = `${SYSTEM}\n\n${talkIdentity(agent, model, localServerName(getSettings()))}${web ? `\n\n${WEB_RULE}` : ''}`
     // Cline and the local model record their own usage (even for a failed answer).
     let answer: { text: string; counts?: Parameters<typeof recordUsage>[3] }
     if (agent === 'claude') {
@@ -154,10 +155,10 @@ async function askCline(prompt: string, system: string, model: string | null, ab
   }
 }
 
-/** The local model in LM Studio: free, on this computer. */
+/** The local model (LM Studio or llama.cpp): free, on this computer. */
 async function askLocal(prompt: string, system: string, abort: AbortController): Promise<{ text: string }> {
   if (!(await lmStudioAvailable())) {
-    throw new Error("The local model isn't reachable: start LM Studio (Settings → LM Studio), or pick another agent.")
+    throw new Error(`The local model isn't reachable: start ${localServerName(getSettings())} (Settings → Local model), or pick another agent.`)
   }
   try {
     const result = await runLmStudio({ system, prompt, temperature: 0.6, timeoutMs: 5 * 60_000, signal: abort.signal })

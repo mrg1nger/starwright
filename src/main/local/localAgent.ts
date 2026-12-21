@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'pat
 import { OUTSIDE_PROJECT, commandDanger } from '../cline/hookPolicy'
 import { killTree, trackChild } from '../cli/codexExec'
 import { bashPath } from '../deploy/deploy'
-import { countsFromChatUsage, ensureModelLoaded, holdModel, lmStudioBase, lmStudioStatus, pickModel, type ModelReady } from '../cli/lmStudio'
+import { countsFromChatUsage, ensureModelLoaded, holdModel, localBase, lmStudioStatus, pickModel, serverName, type ModelReady } from '../cli/lmStudio'
+import { localServerModel, localServerOf, modelLabel } from '@shared/localServer'
 import { getSettings } from '../settings/store'
 import { maskText } from '../secrets/maskSecrets'
 import type { TokenCounts } from '../usage/tokens'
@@ -744,7 +745,8 @@ export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResu
 
 async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const settings = getSettings()
-  const base = lmStudioBase(settings.lmStudioUrl)
+  const base = localBase(settings)
+  const name = serverName(settings)
   const usage: TokenCounts = { fresh: 0, cached: 0, output: 0, steps: 0 }
   const blocked: string[] = []
   const startedAt = run.startedAt ?? Date.now()
@@ -782,16 +784,17 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     return fail(`The local model ran out of time (${minutes(limit)}${why}).`, steps, model)
   }
 
-  const status = await lmStudioStatus(base)
-  if (!status.running) return fail(status.error ?? 'LM Studio is not running.', 0)
-  const model = run.model ?? pickModel(status.models, settings.lmStudioModel)
-  if (!model) return fail('LM Studio has no chat model downloaded.', 0)
+  const status = await lmStudioStatus(base, localServerOf(settings))
+  if (!status.running) return fail(status.error ?? `${name} is not running.`, 0)
+  const model = run.model ?? pickModel(status.models, localServerModel(settings))
+  if (!model) return fail(`${name} has no chat model to use.`, 0)
+  const shown = modelLabel(model)
   let activityId = 0
   const emit = (a: Omit<DelegationActivity, 'id' | 'done'>, done = true): void => run.onActivity?.({ id: `local-${++activityId}`, done, ...a })
   let ready: ModelReady
   try {
     ready = await ensureModelLoaded(model, (size) =>
-      emit({ step: 'tool', text: size ? `Loading ${model} in LM Studio (${size.toLocaleString()} tokens of context)…` : `Waiting for LM Studio to load ${model}…` }, false)
+      emit({ step: 'tool', text: size ? `Loading ${shown} in ${name} (${size.toLocaleString()} tokens of context)…` : `Waiting for ${name} to load ${shown}…` }, false)
     )
   } catch (err) {
     return fail((err as Error).message, 0, model)
@@ -801,7 +804,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   // Known from an earlier task: the limit fits this model from the start.
   setSpeed(writeRates.get(model))
   if (ready.loadedNow) {
-    emit({ step: 'tool', text: `Loaded ${model} in LM Studio${ready.seconds ? ` in ${Math.round(ready.seconds)} s` : ''} (${(ready.contextLength ?? 0).toLocaleString()} tokens of context)`, ok: true })
+    emit({ step: 'tool', text: `Loaded ${shown} in ${name}${ready.seconds ? ` in ${Math.round(ready.seconds)} s` : ''} (${(ready.contextLength ?? 0).toLocaleString()} tokens of context)`, ok: true })
   }
   const listed = status.models.find((m) => m.id === model)
   // Only a loaded model's size is its real one (otherwise it's the most the model supports).
@@ -969,7 +972,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       end('Local model step ended')
       if (run.signal?.aborted) return fail('The local model run was cancelled.', step - 1, model)
       if ((err as Error).name === 'TimeoutError') return outOfTime(step - 1, model)
-      return fail(`Couldn't reach LM Studio (${(err as Error).message}).`, step - 1, model)
+      return fail(`Couldn't reach ${name} (${(err as Error).message}).`, step - 1, model)
     }
     const { reply, firstTokenMs, totalMs } = streamed
     const counts = countsFromChatUsage(reply.usage)
@@ -981,7 +984,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (live) run.onActivity?.({ id: liveId, step: 'tool', done: true, ok: true, text: stepSummary(firstTokenMs, totalMs, counts.output, toRead) })
     if (reply.error) {
       const message = typeof reply.error === 'string' ? reply.error : (reply.error.message ?? 'unknown error')
-      return fail(`LM Studio refused the request: ${message.slice(0, 300)}`, step, model)
+      return fail(`${name} refused the request: ${message.slice(0, 300)}`, step, model)
     }
     const choice = reply.choices?.[0]
     const said = (choice?.message?.content ?? '').trim()
@@ -1147,8 +1150,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
 
     // Keep the conversation inside the model's context.
     if (!contextKnown && step === 1) {
-      // LM Studio loaded it for the first request: now it can say with how much.
-      const now = (await lmStudioStatus(base).catch(() => null))?.models.find((m) => m.id === model)
+      // The server loaded it for the first request: now it can say with how much.
+      const now = (await lmStudioStatus(base, localServerOf(settings)).catch(() => null))?.models.find((m) => m.id === model)
       if (now?.loaded && now.contextLength) context = now.contextLength
     }
     const prompt = counts.fresh + counts.cached

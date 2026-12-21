@@ -30,7 +30,7 @@ const AGENT_TIPS: Record<TalkAgent, string> = {
   claude: "Send your next message to Claude (your Claude plan)",
   codex: 'Send your next message to Codex (your ChatGPT plan)',
   cline: 'Send your next message to Cline (your ClinePass plan)',
-  local: 'Send your next message to the local model in LM Studio (free, on this computer)'
+  local: 'Send your next message to the local model (free, on this computer)'
 }
 
 /** A general chat that isn't tied to any project, with Claude, Codex, Cline or the local model answering. */

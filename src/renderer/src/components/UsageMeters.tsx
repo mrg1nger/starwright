@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { AppSettings, CliName, CliStatus, LmStudioStatus, UsageSnapshot, UsageSource } from '@shared/types'
+import { localServerModel, localServerName, modelLabel } from '@shared/localServer'
 
 interface UsageMetersProps {
   statuses: Record<CliName, CliStatus>
@@ -38,11 +39,12 @@ const LOCAL_POLL_MS = 30_000
 
 /** "qwen/qwen3.6-35b-a3b" → "qwen3.6-35b-a3b": the publisher prefix only takes room. */
 function shortModel(id: string): string {
-  return id.split('/').pop() || id
+  // llama.cpp names a model by its file path (either slash, .gguf at the end).
+  return modelLabel(id).split(/[\\/]/).pop() || id
 }
 
 /**
- * The local model (LM Studio): a green or red light for whether its server answers, and the model
+ * The local model (LM Studio or llama.cpp): a green or red light for whether its server answers, and the model
  * loaded. Shown only when the local model is in use (background jobs or coding hand-offs turned on).
  */
 function LocalModelIndicator() {
@@ -71,12 +73,13 @@ function LocalModelIndicator() {
       clearInterval(interval)
       window.removeEventListener('focus', refresh)
     }
-  }, [inUse, settings?.lmStudioUrl, refresh])
+  }, [inUse, settings?.lmStudioUrl, settings?.llamaCppUrl, settings?.localServer, refresh])
 
   if (!inUse) return null
   const online = !!status?.running
   const loaded = status?.models.filter((m) => m.loaded) ?? []
-  const chosen = settings?.lmStudioModel ?? null
+  const chosen = settings ? localServerModel(settings) : null
+  const server = settings ? localServerName(settings) : 'The local server'
   // The model Starwright uses: the one picked in Settings, else the first one loaded.
   const model = chosen ? (loaded.find((m) => m.id === chosen) ?? null) : (loaded[0] ?? null)
   const label = !status
@@ -91,10 +94,10 @@ function LocalModelIndicator() {
   const tooltip = !status
     ? 'Checking the local model…'
     : [
-        online ? `LM Studio is answering at ${status.url}` : (status.error ?? `LM Studio isn't answering at ${status.url}.`),
+        online ? `${server} is answering at ${status.url}` : (status.error ?? `${server} isn't answering at ${status.url}.`),
         ...(online
           ? [
-              loaded.length ? `Loaded: ${loaded.map((m) => m.id).join(', ')}` : 'No model loaded (LM Studio loads one on first use, which takes a while).',
+              loaded.length ? `Loaded: ${loaded.map((m) => modelLabel(m.id)).join(', ')}` : `No model loaded (${server} loads one on first use, which takes a while).`,
               ...(model?.contextLength ? [`Context: ${model.contextLength.toLocaleString()} tokens`] : [])
             ]
           : []),

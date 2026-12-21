@@ -14,7 +14,7 @@ Around the agents, Starwright has what a project needs day to day:
 - plugins you or the agents write
 - Remote access from a phone or another computer
 
-It runs on the subscriptions you already have (Claude, ChatGPT, and optionally ClinePass) and LM Studio on your own PC, so there are no API keys to paste.
+It runs on the subscriptions you already have (Claude, ChatGPT, and optionally ClinePass) and a local model on your own PC (LM Studio or llama.cpp), so there are no API keys to paste.
 
 > **Status:** a personal project, shared as is, and used daily on Windows 11. macOS and Linux build targets are set up but have never been tried.
 >
@@ -50,7 +50,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT, and optionally C
 | **Claude Code** | Leads: talks with you, plans, builds, and decides what to hand off | A Claude subscription (Pro or Max) |
 | **Codex** | Takes harder hand-offs, reviews Claude's changes, and takes over when Claude's plan runs out | A ChatGPT plan with Codex |
 | **Cline** *(optional)* | Takes routine hand-offs and runs the background memory jobs | A ClinePass plan |
-| **Local model** *(optional)* | Takes simple jobs for free, on your own computer | [LM Studio](https://lmstudio.ai) with a model loaded |
+| **Local model** *(optional)* | Takes simple jobs for free, on your own computer | [LM Studio](https://lmstudio.ai) with a model loaded, or [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` |
 
 - **Hand-offs carry the full context:** your own words, pasted images, the project brief and the key facts. The result comes back with the files changed and a short diff. Starwright then checks it: script syntax, JSON, and the project's `npm test`.
 - **Every change gets a second look.** Codex reviews Claude's changes, and Claude checks what every hand-off sends back.
@@ -196,7 +196,7 @@ Settings shows the exact command. The server's tools can:
 | Anthropic | What Claude reads and writes |
 | OpenAI | What Codex reads and writes |
 | ClinePass *(only if Cline is switched on)* | Chat and code excerpts for background jobs and hand-offs, sent to Cline's model providers. Each use can be switched off in Settings. |
-| LM Studio *(only if set up)* | Hand-offs and chat sent to the local model, on your computer or one you choose |
+| LM Studio or llama.cpp *(only if set up)* | Hand-offs and chat sent to the local model, on your computer or one you choose |
 | ntfy *(only if phone alerts are on)* | A project name and what's waiting, never code or chat text |
 
 **How it's protected**
@@ -240,6 +240,7 @@ The optional agents:
 
 - **Cline:** run `npm i -g cline`, then `cline auth`, and choose ClinePass. Then press **Test Cline** under **Settings → Cline (ClinePass)**.
 - **Local model:** start LM Studio's server with a model loaded. Starwright finds it, and you can point it at LM Studio on another computer.
+  - **Or llama.cpp:** in Settings → Local model, choose llama.cpp and give the server's address (default `http://localhost:8080`). Start it with one model, e.g. `llama-server -m model.gguf -c 32768 --jinja`, or with `--models-dir` for several (router mode): Starwright then loads the chosen model when a job needs it and unloads it when idle. Add `--host 0.0.0.0` to reach it from another computer. The context comes from how it was started (`-c`).
 
 Then go to **Projects**. Start a new project in an empty folder, open an existing one, or get one from GitHub. Give projects tags to filter the list by.
 
@@ -279,7 +280,7 @@ The release script uploads the installer, its `.blockmap` and `latest.yml`. The 
 - **`ELECTRON_RUN_AS_NODE` must not be set.** If it is, Electron starts as plain Node and `electron.app` is undefined. Clear the variable and run it again.
 - **The node-pty patch** drops the old winpty build target, which doesn't build on modern Windows. node-pty uses ConPTY instead.
 
-**Built with** Electron, electron-vite, React, TypeScript, the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), the Codex CLI, the Cline CLI, LM Studio's OpenAI-compatible server, SQLite (`node:sqlite`) with [sqlite-vec](https://github.com/asg017/sqlite-vec), the [gte-small](https://huggingface.co/Xenova/gte-small) language model on the ONNX runtime, highlight.js, xterm.js and node-pty. The language model isn't in this repository: `npm install` fetches it (34 MB, checked against a checksum) into `resources/models/`.
+**Built with** Electron, electron-vite, React, TypeScript, the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), the Codex CLI, the Cline CLI, LM Studio's and llama.cpp's OpenAI-compatible servers, SQLite (`node:sqlite`) with [sqlite-vec](https://github.com/asg017/sqlite-vec), the [gte-small](https://huggingface.co/Xenova/gte-small) language model on the ONNX runtime, highlight.js, xterm.js and node-pty. The language model isn't in this repository: `npm install` fetches it (34 MB, checked against a checksum) into `resources/models/`.
 
 ---
 

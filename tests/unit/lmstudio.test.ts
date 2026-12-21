@@ -170,13 +170,13 @@ test('failures say why (refused, ran out of room, wrong format)', async () => {
   )
 })
 
-test('the usage report has an LM Studio section', () => {
+test('the usage report has a section for the local model', () => {
   const report = buildReport({
     days: 7,
     usage: [{ projectId: '', kind: 'scribe', agent: 'lmstudio', model: null, runs: 12, fresh: 9000, cached: 0, output: 1500 }],
     requests: [],
     projectNames: new Map()
   } as unknown as Parameters<typeof buildReport>[0])
-  assert.match(report, /## LM Studio, by kind of work \(12 runs on this computer, free/)
+  assert.match(report, /## The local model, by kind of work \(12 runs on this computer, free/)
   assert.match(report, /- scribe: 12 runs \(11k tokens\)/)
 })

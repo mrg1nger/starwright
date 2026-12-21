@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.50.0 (2026-12-21)
+
+- **The local model can run on llama.cpp.** Until now the local model had to be in LM Studio. Settings → Local model now has a choice: **LM Studio** or **llama.cpp** (its `llama-server`), each with its own address and model, so switching back loses nothing. Background jobs, the Chat tab, coding hand-offs and Calibrate work the same on either.
+  - **One model** (`llama-server -m model.gguf -c 32768 --jinja`): Starwright uses that model and reads the context it was started with, and fits each hand-off to it. llama.cpp names the model by its file path; Starwright shows the file name.
+  - **Router mode** (`--models-dir`): Starwright lists the models, loads the one you chose when a job needs it, and unloads it once it's been unused for the time set. A model you loaded yourself is never unloaded.
+  - The default address is `http://localhost:8080`, llama-server's own. Start it with `--host 0.0.0.0` to use it from another computer.
+  - Labels say which server is in use: the top bar's light, the Test button, and the messages when it can't be reached.
+
 ## 0.49.0 (2026-12-17)
 
 - **Faders for each project.** The work equalizer used to be the same for every project. Now a project can have its own settings: Auto or Manual and all four faders. A firmware project can keep the local model off while a website uses it first, for example.

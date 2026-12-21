@@ -79,7 +79,7 @@ export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
       return await onLmStudio(job)
     } catch (err) {
       const next = (await clineReady()) ? 'Cline' : 'Haiku'
-      console.warn(`Background job (${job.kind}) on LM Studio failed, using ${next} instead:`, (err as Error).message)
+      console.warn(`Background job (${job.kind}) on the local model failed, using ${next} instead:`, (err as Error).message)
       if (next === 'Haiku' && !claudeHelpersAllowed(job.projectId)) throw err
     }
   }
@@ -152,7 +152,7 @@ export async function onLmStudio(job: HelperJob): Promise<HelperResult> {
   const raw = extractJson(result.text)
   const structured = raw === undefined ? undefined : fillEmptyLists(raw, job.schema)
   const problem = structured === undefined ? 'the answer had no JSON in it' : schemaProblem(structured, job.schema)
-  if (problem) throw new Error(`LM Studio's answer didn't follow the format (${problem}).`)
+  if (problem) throw new Error(`The local model's answer didn't follow the format (${problem}).`)
   return { text: result.text, structured, by: 'lmstudio' }
 }
 

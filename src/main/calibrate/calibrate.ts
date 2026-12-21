@@ -12,7 +12,7 @@ import { checkCodexStatus } from '../cli/codex'
 import { checkClaudeStatus } from '../cli/claude'
 import { clineStatus, runCline } from '../cli/clineExec'
 import { clineModelFor } from '../cli/clineAcp'
-import { lmStudioStatus } from '../cli/lmStudio'
+import { lmStudioStatus, serverName } from '../cli/lmStudio'
 import { runLocalAgent, type LocalAgentRun } from '../local/localAgent'
 import { CLINE_INSTRUCTIONS, HANDOFF_TIMEOUT_MS, carryOnPrompt } from '../delegation/codexTool'
 import { NO_BROWSER_RULE } from '../memory/context'
@@ -189,7 +189,7 @@ async function readiness(agent: CalibrateAgent): Promise<{ ok: true; model?: str
     return { ok: true, model: await clineModelFor('handoff') }
   }
   const status = await lmStudioStatus()
-  return status.running && status.models.some((m) => m.loaded) ? { ok: true } : { ok: false, why: 'LM Studio is not running with a model loaded' }
+  return status.running && status.models.some((m) => m.loaded) ? { ok: true } : { ok: false, why: `${serverName()} is not running with a model loaded` }
 }
 
 // ---- The one calibration at a time, its state and its saved result ----

@@ -3,20 +3,41 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { getSettings } from '../settings/store'
 import type { TokenCounts } from '../usage/tokens'
-import type { LmStudioModel, LmStudioStatus } from '@shared/types'
+import type { AppSettings, LmStudioModel, LmStudioStatus } from '@shared/types'
+import {
+  LLAMA_CPP_DEFAULT_URL,
+  LM_STUDIO_DEFAULT_URL,
+  localServerModel,
+  localServerName,
+  localServerOf,
+  localServerUrl,
+  serverBase,
+  modelLabel,
+  type LocalServerKind
+} from '@shared/localServer'
+import { llamaCppEnsureLoaded, llamaCppLoaded, llamaCppModels, llamaCppUnload } from './llamaCpp'
 
-// LM Studio: a model running on the user's own computer, reached through the
-// local server LM Studio starts (Developer → Start Server, port 1234 by default).
-// It speaks the OpenAI chat API, so VibeApp's background jobs (short text in,
-// JSON out, no tools) can run there for free instead of on Haiku or ClinePass.
+// The local model: a model running on the user's own computer (or one they reach), through the
+// server LM Studio starts (Developer → Start Server, port 1234 by default) or llama.cpp's
+// llama-server (src/main/cli/llamaCpp.ts). Both speak the OpenAI chat API, so VibeApp's background
+// jobs (short text in, JSON out, no tools), Talk and the local coding agent run there for free.
+// Settings → Local model says which; every function here goes to that one.
 
-export const LM_STUDIO_DEFAULT_URL = 'http://localhost:1234'
+export { LM_STUDIO_DEFAULT_URL }
 
 /** The server's address without a trailing slash or /v1 (people paste either). */
 export function lmStudioBase(url?: string | null): string {
-  const raw = (url ?? '').trim() || LM_STUDIO_DEFAULT_URL
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`
-  return withScheme.replace(/\/+$/, '').replace(/\/v1$/i, '').replace(/\/api\/v0$/i, '')
+  return serverBase(url, LM_STUDIO_DEFAULT_URL)
+}
+
+/** The chosen server's address, tidied. */
+export function localBase(settings: AppSettings = getSettings()): string {
+  return serverBase(localServerUrl(settings), localServerOf(settings) === 'llamacpp' ? LLAMA_CPP_DEFAULT_URL : LM_STUDIO_DEFAULT_URL)
+}
+
+/** "LM Studio" or "llama.cpp", for messages. */
+export function serverName(settings: AppSettings = getSettings()): string {
+  return localServerName(settings)
 }
 
 interface V0Model {
@@ -49,9 +70,21 @@ async function getJson(url: string, timeoutMs: number): Promise<unknown> {
   return res.json()
 }
 
-/** Whether LM Studio's server answers at this address, and the chat models it has. Never throws. */
-export async function lmStudioStatus(url?: string | null): Promise<LmStudioStatus> {
-  const base = lmStudioBase(url ?? getSettings().lmStudioUrl)
+/** Whether the local server answers at this address (the chosen one's when not given), and the chat models it has. Never throws. */
+export async function lmStudioStatus(url?: string | null, kind?: LocalServerKind): Promise<LmStudioStatus> {
+  const settings = getSettings()
+  const server = kind ?? localServerOf(settings)
+  const base = url ? lmStudioBase(url) : localBase(settings)
+  if (server === 'llamacpp') {
+    try {
+      const { models, router } = await llamaCppModels(base)
+      models.sort((a, b) => Number(b.loaded) - Number(a.loaded) || a.id.localeCompare(b.id))
+      return { running: true, url: base, models, server, router }
+    } catch (err) {
+      const message = (err as Error).name === 'TimeoutError' ? 'no answer within 3 s' : (err as Error).message
+      return { running: false, url: base, models: [], server, error: `llama.cpp's server isn't answering at ${base} (${message}).` }
+    }
+  }
   try {
     // LM Studio's own list says which models are loaded; the OpenAI-style one is the fallback.
     let v0: V0Model[] | undefined
@@ -62,10 +95,10 @@ export async function lmStudioStatus(url?: string | null): Promise<LmStudioStatu
       v1 = ((await getJson(`${base}/v1/models`, 3000)) as { data?: { id: string }[] }).data
     }
     const models = chatModelsFrom(v0, v1)
-    return { running: true, url: base, models }
+    return { running: true, url: base, models, server }
   } catch (err) {
     const message = (err as Error).name === 'TimeoutError' ? 'no answer within 3 s' : (err as Error).message
-    return { running: false, url: base, models: [], error: `LM Studio's server isn't answering at ${base} (${message}).` }
+    return { running: false, url: base, models: [], server, error: `LM Studio's server isn't answering at ${base} (${message}).` }
   }
 }
 
@@ -86,10 +119,11 @@ export async function localHandoffsReady(): Promise<boolean> {
 /** The server is answering and there's a chat model to use (looked at most every 15-30 s). */
 export async function lmStudioAvailable(): Promise<boolean> {
   const settings = getSettings()
-  const key = lmStudioBase(settings.lmStudioUrl)
+  const kind = localServerOf(settings)
+  const key = `${kind} ${localBase(settings)}`
   const fresh = cached && cached.key === key && Date.now() - cached.at < (cached.status.running ? 30_000 : 15_000)
-  if (!fresh) cached = { key, at: Date.now(), status: await lmStudioStatus(key) }
-  return cached!.status.running && !!pickModel(cached!.status.models, settings.lmStudioModel)
+  if (!fresh) cached = { key, at: Date.now(), status: await lmStudioStatus(localBase(settings), kind) }
+  return cached!.status.running && !!pickModel(cached!.status.models, localServerModel(settings))
 }
 
 // ---- loading the model ------------------------------------------------------------------
@@ -137,7 +171,7 @@ export function findV1Model(models: V1Model[], model: string): V1Model | undefin
  */
 export function ensureModelLoaded(model: string, onLoading?: (contextLength: number) => void): Promise<ModelReady> {
   const settings = getSettings()
-  const base = lmStudioBase(settings.lmStudioUrl)
+  const base = localBase(settings)
   const key = `${base} ${model}`
   const running = loading.get(key)
   if (running) {
@@ -145,6 +179,18 @@ export function ensureModelLoaded(model: string, onLoading?: (contextLength: num
     return running
   }
   const work = (async (): Promise<ModelReady> => {
+    if (localServerOf(settings) === 'llamacpp') {
+      const ready = await llamaCppEnsureLoaded(base, model, onLoading)
+      if (ready.loadedNow) {
+        // Router mode loaded it for Starwright: unloaded again once it's been unused a while.
+        forgetLmStudioStatus()
+        const loads = readOwnLoads()
+        loads[key] = { base, model, instanceId: model, lastUsed: Date.now(), server: 'llamacpp' }
+        writeOwnLoads(loads)
+        startIdleWatch()
+      } else if (readOwnLoads()[key]) touchModel(model)
+      return ready
+    }
     let list: V1Model[]
     try {
       const res = await fetch(`${base}/api/v1/models`, { signal: AbortSignal.timeout(5_000) })
@@ -217,6 +263,8 @@ interface OwnLoad {
   model: string
   instanceId: string
   lastUsed: number
+  /** Loaded through llama.cpp's router (none: LM Studio). */
+  server?: LocalServerKind
 }
 
 const ownLoadsFile = (): string => join(app.getPath('userData'), 'lmstudio-loads.json')
@@ -240,7 +288,7 @@ function writeOwnLoads(loads: Record<string, OwnLoad>): void {
 }
 
 const inUse = new Map<string, number>()
-const modelKey = (model: string): string => `${lmStudioBase(getSettings().lmStudioUrl)} ${model}`
+const modelKey = (model: string): string => `${localBase()} ${model}`
 
 /** The model was just used: its idle time starts again (only matters for a copy Starwright loaded). */
 export function touchModel(model: string): void {
@@ -275,6 +323,19 @@ export async function unloadIdleModels(now = Date.now()): Promise<string[]> {
   const unloaded: string[] = []
   for (const [key, own] of Object.entries(loads)) {
     if ((inUse.get(key) ?? 0) > 0 || loading.has(key)) continue
+    if (own.server === 'llamacpp') {
+      const loaded = await llamaCppLoaded(own.base, own.model)
+      if (loaded === undefined) continue // not answering: try again later
+      if (!loaded) {
+        delete loads[key] // unloaded elsewhere (or the server restarted)
+        continue
+      }
+      if (!(minutes > 0) || now - own.lastUsed < minutes * 60_000) continue
+      if (!(await llamaCppUnload(own.base, own.model))) continue
+      delete loads[key]
+      unloaded.push(own.model)
+      continue
+    }
     let list: V1Model[]
     try {
       const res = await fetch(`${own.base}/api/v1/models`, { signal: AbortSignal.timeout(5_000) })
@@ -321,7 +382,7 @@ export function startIdleWatch(): void {
   idleTimer = setInterval(() => {
     void unloadIdleModels()
       .then((models) => {
-        if (models.length) console.log(`Unloaded ${models.join(', ')} from LM Studio (unused for ${getSettings().lmStudioUnloadMinutes} min).`)
+        if (models.length) console.log(`Unloaded ${models.join(', ')} from the local server (unused for ${getSettings().lmStudioUnloadMinutes} min).`)
         if (!Object.keys(readOwnLoads()).length && idleTimer) {
           clearInterval(idleTimer)
           idleTimer = undefined
@@ -380,13 +441,13 @@ export function countsFromChatUsage(usage: ChatResponse['usage'], model?: string
 /** One request to LM Studio. Throws with a reason when it can't answer. */
 export async function runLmStudio(run: LmStudioRun): Promise<LmStudioResult> {
   const settings = getSettings()
-  const base = lmStudioBase(settings.lmStudioUrl)
-  let model = run.model ?? settings.lmStudioModel ?? undefined
+  const base = localBase(settings)
+  let model = run.model ?? localServerModel(settings) ?? undefined
   if (!model) {
-    const status = await lmStudioStatus(base)
+    const status = await lmStudioStatus(base, localServerOf(settings))
     if (!status.running) throw new Error(status.error)
     model = pickModel(status.models, null)
-    if (!model) throw new Error('LM Studio has no chat model downloaded.')
+    if (!model) throw new Error(`${serverName(settings)} has no chat model ${localServerOf(settings) === 'llamacpp' ? 'to use' : 'downloaded'}.`)
   }
   // Loaded with the context Starwright plans for, rather than whatever LM Studio would pick.
   await ensureModelLoaded(model)
@@ -399,6 +460,7 @@ export async function runLmStudio(run: LmStudioRun): Promise<LmStudioResult> {
 }
 
 async function askLmStudio(run: LmStudioRun, base: string, model: string): Promise<LmStudioResult> {
+  const name = serverName()
   const body: Record<string, unknown> = {
     model,
     messages: [
@@ -440,18 +502,18 @@ async function askLmStudio(run: LmStudioRun, base: string, model: string): Promi
   } catch (err) {
     if (run.signal?.aborted) throw new Error('Stopped.')
     forgetLmStudioStatus()
-    if ((err as Error).name === 'TimeoutError') throw new Error('LM Studio took too long to answer.')
-    throw new Error(`Couldn't reach LM Studio at ${base} (${(err as Error).message}).`)
+    if ((err as Error).name === 'TimeoutError') throw new Error(`${name} took too long to answer.`)
+    throw new Error(`Couldn't reach ${name} at ${base} (${(err as Error).message}).`)
   }
   const usage = countsFromChatUsage(reply.json.usage, reply.json.model ?? model)
   if (reply.status >= 400 || reply.json.error) {
-    throw Object.assign(new Error(`LM Studio refused the job: ${errorText(reply.json) || `HTTP ${reply.status}`}`), { usage })
+    throw Object.assign(new Error(`${name} refused the job: ${errorText(reply.json) || `HTTP ${reply.status}`}`), { usage })
   }
   const choice = reply.json.choices?.[0]
   const text = (choice?.message?.content ?? '').trim()
   if (!text) {
     const why = choice?.finish_reason === 'length' ? ' (it ran out of room: load the model with a longer context)' : ''
-    throw Object.assign(new Error(`LM Studio returned nothing${why}.`), { usage })
+    throw Object.assign(new Error(`${name} returned nothing${why}.`), { usage })
   }
   return { text, model: reply.json.model ?? model, usage }
 }
@@ -472,7 +534,7 @@ export async function checkLmStudio(): Promise<{ ok: boolean; message: string; m
       timeoutMs: 3 * 60_000
     })
     // The first request after LM Studio starts loads the model, which can take a while.
-    return { ok: true, message: `LM Studio answered in ${seconds()} s (${result.model}).`, model: result.model, seconds: seconds() }
+    return { ok: true, message: `${serverName()} answered in ${seconds()} s (${modelLabel(result.model)}).`, model: result.model, seconds: seconds() }
   } catch (err) {
     return { ok: false, message: (err as Error).message, seconds: seconds() }
   }

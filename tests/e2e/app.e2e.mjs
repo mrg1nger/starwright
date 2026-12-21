@@ -1993,6 +1993,45 @@ try {
     }
   })
 
+  // VIBEAPP_LLAMACPP_URL: a running llama-server to find (otherwise only an address nothing answers at).
+  await step('llama.cpp in Settings: the server choice saves, its own address, its model and context, the test, and back to LM Studio', async () => {
+    const settingsNow = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8'))
+    const panel = `document.querySelector('.lmstudio-settings')`
+    const llamaUrl = process.env.VIBEAPP_LLAMACPP_URL ?? 'http://127.0.0.1:9'
+    const before = settingsNow()
+    try {
+      await click('Settings', '.app-nav-tabs button')
+      await waitFor(`!!${panel}`, 'the local model panel', 15_000)
+      await evaluate(`${panel}.scrollIntoView()`)
+      await evaluate(`${panel}.querySelectorAll('.local-server-choice input')[1].click()`)
+      await waitFor(`(async () => (await window.vibe.settings.get()).localServer === 'llamacpp')()`, 'llama.cpp chosen', 5000)
+      await evaluate(`window.vibe.settings.update({ llamaCppUrl: ${JSON.stringify(llamaUrl)}, lmStudioHelpers: true })`)
+      await waitFor(`/llama\\.cpp is running|llama\\.cpp's server isn't answering/.test(${panel}.innerText)`, 'the llama.cpp status', 20_000)
+      const text = await evaluate(`${panel}.querySelector('p.settings-hint').innerText`)
+      console.log(`  (${text})`)
+      if (settingsNow().lmStudioUrl !== before.lmStudioUrl) throw new Error("LM Studio's address changed")
+      if (await evaluate(`!!${panel}.querySelector('.lmstudio-context')`)) throw new Error('the LM Studio context field shows for llama.cpp')
+      if (process.env.VIBEAPP_LLAMACPP_URL) {
+        if (!/llama\.cpp is running/.test(text)) throw new Error(`llama.cpp wasn't found: ${text}`)
+        await click('Test llama.cpp', '.lmstudio-settings button')
+        await waitFor(`/answered in|refused|reach|nothing|too long/.test(${panel}.querySelector('.settings-row').innerText)`, 'the llama.cpp test', 300_000)
+        const result = await evaluate(`${panel}.querySelector('.settings-row').innerText`)
+        console.log(`  (${result.replace(/\s+/g, ' ')})`)
+        if (!/llama\.cpp answered in/.test(result)) throw new Error(`the test failed: ${result}`)
+        const indicator = `document.querySelector('.usage-meters .local-model')`
+        await waitFor(`${indicator}?.classList.contains('local-model-online')`, 'the light to go green', 20_000)
+        console.log(`  (top bar: ${await evaluate(`${indicator}.innerText.replace(/\\s+/g, ' ')`)})`)
+      } else if (!/start llama-server/.test(text)) throw new Error(`no way to start it is suggested: ${text}`)
+      await shot('llamacpp-settings')
+      await evaluate(`${panel}.querySelectorAll('.local-server-choice input')[0].click()`)
+      await waitFor(`(async () => (await window.vibe.settings.get()).localServer === 'lmstudio')()`, 'back to LM Studio', 5000)
+      await waitFor(`/LM Studio/.test(${panel}.querySelector('p.settings-hint').innerText)`, "LM Studio's status again", 15_000)
+      if (settingsNow().llamaCppUrl !== llamaUrl) throw new Error("llama.cpp's address wasn't kept")
+    } finally {
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ localServer: 'lmstudio', lmStudioHelpers: before.lmStudioHelpers ?? false })})`).catch(() => undefined)
+    }
+  })
+
   await step('Cline and the local model get an extension only when switched on, never the browser', async () => {
     await click('Extensions', '.app-nav-tabs button')
     const switches = (name) =>

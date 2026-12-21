@@ -1784,6 +1784,19 @@ textarea {
   flex-shrink: 0;
 }
 
+.local-server-choice {
+  display: flex;
+  gap: 1.2rem;
+  margin-bottom: 0.6rem;
+}
+
+.settings-radio {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
 .settings-toggle {
   display: flex;
   align-items: flex-start;

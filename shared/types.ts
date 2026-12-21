@@ -1,3 +1,4 @@
+import type { LocalServerKind } from './localServer'
 import type { AgentBalance, ProjectWork, WorkFaders, WorkMode } from './balance'
 import type { PlanStep } from './plan'
 
@@ -906,8 +907,14 @@ export interface AppSettings {
   clineHelperModel: string | null
   /** VibeApp's background jobs run on a model in LM Studio on this computer (first choice, before Cline and Haiku). */
   lmStudioHelpers: boolean
+  /** Which server runs the local model: LM Studio, or llama.cpp's llama-server. */
+  localServer: LocalServerKind
   /** LM Studio's server address (Developer → Start Server). */
   lmStudioUrl: string
+  /** llama-server's address (one model started with -m, or several with --models-dir). */
+  llamaCppUrl: string
+  /** llama.cpp model to use (router mode); null = the one loaded now. */
+  llamaCppModel: string | null
   /** LM Studio model for background jobs and hand-offs; null = the one loaded now. */
   lmStudioModel: string | null
   /** The context (tokens) Starwright loads the model with when it isn't loaded yet (capped at what the model supports). */
@@ -933,6 +940,8 @@ export interface LmStudioModel {
   loaded: boolean
   /** How much text it takes at once, in tokens. */
   contextLength?: number
+  /** Its name for people, when the id isn't one (llama.cpp's file paths). */
+  label?: string
 }
 
 /** Whether LM Studio's server answers, and with which models. */
@@ -942,6 +951,10 @@ export interface LmStudioStatus {
   url: string
   models: LmStudioModel[]
   error?: string
+  /** The kind of server asked. */
+  server?: LocalServerKind
+  /** llama.cpp in router mode (--models-dir): it lists, loads and unloads models; otherwise it serves the one it was started with. */
+  router?: boolean
 }
 
 /** A new VibeApp version on GitHub Releases, and how far installing it has got. */
