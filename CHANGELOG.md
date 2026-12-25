@@ -2,6 +2,10 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.51.1 (2026-12-25)
+
+- **Cline can answer questions and make plans again.** Newer versions of Cline refuse a one-off run in a folder that isn't on Cline's own trusted list, so a question or a plan given to Cline (and a review by Cline) stopped with "is not a trusted folder". Starwright now tells Cline to trust the project you opened. What Cline may do there is still decided by Starwright's rules. Building wasn't affected.
+
 ## 0.51.0 (2026-12-25)
 
 - **Cline or the local model can lead, and Local only.** With Claude's fader at Off, Codex used to take every request, and Codex couldn't be turned off too. Now whichever of Codex, Cline and the local model has the highest fader leads: it plans, builds and answers questions itself. Codex wins a tie, then Cline. If the one in front isn't available (Cline not set up, the local model's server not answering), the next one takes the request.

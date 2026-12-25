@@ -1713,6 +1713,57 @@ try {
     }
   })
 
+  // Spends a little ClinePass usage: Cline answers, plans and builds one small change.
+  await step('Cline leads: Cline answers, plans and builds the plan, with Claude off', async () => {
+    const before = await evaluate(`window.vibe.settings.get()`)
+    const shopBefore = readFileSync(join(project, 'shop.js'), 'utf-8')
+    const chat = () => evaluate(`document.querySelector('.chat-log').innerText`)
+    try {
+      await click('', '.eq-toggle')
+      await waitFor(`!!document.querySelector('.eq-panel')`, 'the equalizer panel', 5000)
+      await click('Cline leads', '.eq-presets button')
+      await waitFor(`(async () => { const s = await window.vibe.settings.get(); return s.workMode === 'manual' && s.workFaders.claude === 0 && s.workFaders.cline === 4 })()`, 'the preset saved', 5000)
+      await waitFor(`/Claude is at Off: Cline plans, builds and answers/.test(document.querySelector('.eq-panel').innerText)`, 'the note naming Cline as leader', 5000)
+      await shot('equalizer-cline-leads')
+      await pressEscape()
+
+      await click('Ask', '.chat-mode-switch button')
+      await send('What does a potion cost in shop.js? Answer in one short sentence.')
+      await idle(600_000)
+      if (!/Answered by Cline/.test(await chat())) throw new Error('the question was not answered by Cline')
+      const answer = await lastReply()
+      console.log(`  (answer: ${answer.replace(/\s+/g, ' ').slice(0, 160)})`)
+      if (!/25/.test(answer)) throw new Error(`the answer doesn't give the price: ${answer.slice(0, 200)}`)
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== shopBefore) throw new Error('shop.js changed while answering a question')
+
+      await click('Plan', '.chat-mode-switch button')
+      await send("Add a function doublePrice(item) to shop.js that returns twice the item's price, and export it alongside the prices.")
+      await waitFor(`!!document.querySelector('.plan-card-pending')`, 'a proposed plan', 600_000)
+      await idle(120_000)
+      const card = await evaluate(`document.querySelector('.plan-card-pending').innerText`)
+      console.log(`  (plan: ${card.replace(/\s+/g, ' ').slice(0, 200)})`)
+      if (!/by Cline/.test(card)) throw new Error("the plan is not marked as Cline's")
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== shopBefore) throw new Error('shop.js changed before the plan was approved')
+
+      await click('Approve and build', '.plan-card-pending button')
+      await waitFor(`!!document.querySelector('.chat-stop')`, 'building to start', 15_000)
+      await idle(1_500_000)
+      const log = await chat()
+      const tail = log.split('doublePrice').slice(1).join('doublePrice')
+      if (!/Cline is handling this directly/.test(tail)) throw new Error('no notice that Cline is handling it')
+      if (/Codex is handling|the local model is handling/.test(tail)) throw new Error('another agent led instead')
+      const shop = readFileSync(join(project, 'shop.js'), 'utf-8')
+      if (!/doublePrice/.test(shop)) throw new Error('doublePrice was not added')
+      console.log(`  (built: ${(await lastReply()).replace(/\s+/g, ' ').slice(0, 200)})`)
+    } finally {
+      await click('Build', '.chat-mode-switch button').catch(() => undefined)
+      writeFileSync(join(project, 'shop.js'), shopBefore)
+      await evaluate(
+        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`
+      ).catch(() => undefined)
+    }
+  })
+
   await step("the equalizer for one project: its own faders, the global ones untouched, and back", async () => {
     const before = await evaluate(`window.vibe.settings.get()`)
     const projectWork = () => JSON.parse(readFileSync(join(data, 'projects.json'), 'utf-8')).projects.find((p) => p.id === PROJECT_ID)?.work

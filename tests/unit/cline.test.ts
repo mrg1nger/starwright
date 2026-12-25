@@ -4,7 +4,7 @@ import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { decideToolCall, hookOutput, type ClinePolicy } from '../../src/main/cline/hookPolicy'
-import { clineFailure, countsFromClineResult, describeClineActivity, finalAnswer, submittedAnswer } from '../../src/main/cli/clineExec'
+import { clineEnv, clineFailure, countsFromClineResult, describeClineActivity, finalAnswer, submittedAnswer } from '../../src/main/cli/clineExec'
 import { extractJson, fillEmptyLists, schemaProblem, type JsonSchema } from '../../src/main/helpers/helperJob'
 import { routeMessage } from '../../src/main/orchestrator/routing'
 import { stepKind } from '../../src/main/usage/requestLog'
@@ -252,4 +252,10 @@ test('Cline hand-offs are counted in the request log and the report', () => {
   assert.match(report, /- scribe: 100% \(5 runs\)/)
   assert.match(report, /Cline: 1 request handed work to Cline/)
   assert.doesNotMatch(report.split('## Cline')[0], /scribe/, "Cline's background jobs aren't counted as Claude's")
+})
+
+test("Cline's runs trust the project folder, so one-off (non-interactive) runs aren't refused", () => {
+  const home = { dir: tmpdir(), node: join(tmpdir(), 'node.exe') } as Parameters<typeof clineEnv>[1]
+  const env = clineEnv({ file: 'cline', prefixArgs: [], env: {} }, home, 'review', 'mcp.json', { mode: 'review', projectPath: tmpdir() } as ClinePolicy, 'hook.log', { CLINE_TRUST_WORKSPACE: '0' })
+  assert.equal(env.CLINE_TRUST_WORKSPACE, '1')
 })

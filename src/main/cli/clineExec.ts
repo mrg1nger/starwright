@@ -551,6 +551,9 @@ export function clineEnv(
     CLINE_MCP_SETTINGS_PATH: mcpPath,
     VIBEAPP_CLINE_POLICY: JSON.stringify(policy),
     VIBEAPP_CLINE_HOOK_LOG: hookLog,
+    // Cline refuses one-off (-p, non-interactive) runs in a folder not on its own trusted list.
+    // The user chose this project in Starwright, and Starwright's hook policy decides what Cline may do.
+    CLINE_TRUST_WORKSPACE: '1',
     PATH: `${dirname(home.node)}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? process.env.Path ?? ''}`
   }
   delete env.Path
