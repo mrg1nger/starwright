@@ -10,20 +10,30 @@ import { verifyChanges } from '../review/checks'
 import { getSettings } from '../settings/store'
 import { workSettingsFor } from '../projects/work'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
-import { peekUsage, percentLeft } from '../usage/usage'
 import { runCline } from '../cli/clineExec'
 import { clineModelFor } from '../cli/clineAcp'
 import { clineReadyForHandoffs } from './routing'
-import { fadersOf, workModeOf } from '@shared/balance'
+import { claudeAtZero, fadersOf, localOnly } from '@shared/balance'
 import { agentSecretEnv, helperSecretsNote } from '../secrets/vault'
+import { runLocalAgent } from '../local/localAgent'
+import { localRecall } from '../delegation/codexTool'
+import { helperTempEnv } from '../delegation/helperTemp'
+import { helperExtensionNote } from '../delegation/helperTools'
+import { helperExtensions } from '../extensions/store'
+import { chooseLeader } from './leader'
 
 // When Claude's plan is used up, Codex takes the user's request directly:
 // same chat, same memory, same checks, just without Claude in the middle.
-// When Codex is out too, Cline does (if it's set up).
+// When Codex is out too, Cline does (if it's set up). With Claude's fader at
+// Off, whoever the faders put first leads instead: Codex, Cline or the local
+// model (chooseLeader in leader.ts).
 
 const DELEGATION_TOOL_NAME = 'mcp__vibe_tools__run_codex_subtask'
 const CLINE_TOOL_NAME = 'mcp__vibe_tools__run_cline_subtask'
+const LOCAL_TOOL_NAME = 'mcp__vibe_tools__run_local_subtask'
 const TIMEOUT_MS = 15 * 60_000
+/** A whole request on the local model: twice a hand-off's time (it grows further for a slow writer). */
+const LOCAL_TAKEOVER_MS = 30 * 60_000
 
 /** Per project: the Codex session takeovers continue, so follow-ups keep their context. */
 const threads = new Map<string, { id: string; unsandboxed: boolean; turns: number; tokens: number }>()
@@ -77,6 +87,8 @@ export interface TakeoverRequest {
   /** The project as it was before this request (the Undo snapshot). */
   snapshot?: string
   unsandboxed: boolean
+  /** Asks the user about a helper's command that only failed the folder check (Allow/Deny), as for Claude. None: refused. */
+  ask?: (agent: string, command: string) => Promise<boolean>
   emit: (event: VibeEvent) => void
   signal: AbortSignal
 }
@@ -104,7 +116,7 @@ export function takeCatchUpNote(projectId: string): string | undefined {
   const first = items.find((i) => i.snapshot)?.snapshot
   return [
     `[VibeApp note: while Claude was out (its plan limit was reached, or the user had set Claude's fader to Off), Codex handled ${many ? 'these requests' : 'this request'} directly, so ${many ? 'they are' : 'it is'} not in this conversation.`,
-    "(Where an outcome says \"by Cline\", Cline did it because Codex was out too.) Those changes are in the working tree as uncommitted edits (Starwright doesn't commit for the user), so git status and git diff will show them mixed in with everything else. That is expected and is not part of the new request unless the user says so; don't try to untangle or revert them.",
+    "(Where an outcome says \"by Cline\" or \"by the local model\", that agent did it instead of Codex.) Those changes are in the working tree as uncommitted edits (Starwright doesn't commit for the user), so git status and git diff will show them mixed in with everything else. That is expected and is not part of the new request unless the user says so; don't try to untangle or revert them.",
     first ? `To see exactly what Codex changed in that time: git diff ${first} (plus git status --short for new files).` : '',
     'Judge what changed during a request from the hand-off results (they list their own files and diff), not from a whole-tree git diff. The handoffs tool has the full reports.',
     'What Codex did:',
@@ -126,16 +138,21 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
   const request = { text: req.text, element: req.element, images: req.images }
   const prompt = [req.text, req.element].filter(Boolean).join('\n\n')
 
-  // Codex takes it; Cline only when Codex's plan is used up too (and Cline is set up).
-  const codexLeft = percentLeft(peekUsage('codex'))
-  // Codex's fader at Off counts as out (Claude can't be at Off with Codex off too).
+  // Who leads: Codex, Cline or the local model (chooseLeader), or why nobody can.
+  const choice = await chooseLeader(projectId)
+  if ('problem' in choice) {
+    emit({ type: 'error', message: choice.problem })
+    emit({ type: 'turn_complete' })
+    return
+  }
+  if (choice.leader === 'cline') return runClineTakeover(req)
+  if (choice.leader === 'local') return runLocalTakeover(req)
+  // Codex turned away mid-request: Cline carries on, unless the faders keep Cline out.
   const settings = workSettingsFor(projectId)
-  const codexOff = workModeOf(settings) === 'manual' && fadersOf(settings).codex === 0
-  const codexOut = codexOff || (codexLeft !== undefined && codexLeft < CODEX_OUT_BELOW)
-  const clineReady = await clineReadyForHandoffs(settings)
-  if (codexOut && clineReady) return runClineTakeover(req)
+  const clineAllowed = !localOnly(settings) && (!claudeAtZero(settings) || fadersOf(settings).cline > 0)
+  const clineReady = clineAllowed && (await clineReadyForHandoffs(settings))
 
-  emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why })
+  emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: 'codex' })
   emit({
     type: 'tool_call',
     toolUseId,
@@ -283,21 +300,19 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
   if (passToCline) await runClineTakeover(req, true)
 }
 
-/** Below this share of Codex's plan left, a takeover goes to Cline (when it's set up). */
-const CODEX_OUT_BELOW = 3
-
-/** The request on Cline, when Claude and Codex are both out. */
+/** The request on Cline: Claude and Codex are both out, or the faders put Cline first with Claude off. */
 async function runClineTakeover(req: TakeoverRequest, afterCodex = false): Promise<void> {
   const { projectId, projectPath, emit, signal } = req
   const toolUseId = `takeover-cline-${Date.now()}`
   const prompt = [req.text, req.element].filter(Boolean).join('\n\n')
-  if (!afterCodex) emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why })
+  const chosen = req.why === 'faders' && !afterCodex
+  if (!afterCodex) emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: 'cline' })
   emit({
     type: 'tool_call',
     toolUseId,
     name: CLINE_TOOL_NAME,
     input: { prompt: req.text },
-    friendlyLabel: 'Cline is handling your request (Claude and Codex are both out)'
+    friendlyLabel: chosen ? 'Cline is handling your request' : 'Cline is handling your request (Claude and Codex are both out)'
   })
   const handoffId = attempt(() => startHandoff(memoryDb(), projectId, 'cline', prompt, req.text))
   const before = await takeSnapshot(projectPath, 'before takeover').catch(() => undefined)
@@ -313,7 +328,7 @@ async function runClineTakeover(req: TakeoverRequest, afterCodex = false): Promi
     const result = await runCline(
       {
         prompt: [
-          "You are working inside Starwright on the user's project in the current folder, because Claude and Codex are both at their plan limits. Do the user's request below completely, check it (run the project's tests if it has them), and finish with a short report of what you changed, file by file. Stay inside the project folder. If a command comes back \"BLOCKED by Starwright\", don't try another way: say in your report what the user needs to do. You share a memory with Claude and Codex through the vibe_memory tools (recall, where, history, handoffs); save anything worth keeping with remember.",
+          `You are working inside Starwright on the user's project in the current folder, ${chosen ? 'leading this request yourself: the user has switched Claude off and put you first' : 'because Claude and Codex are both at their plan limits'}. Do the user's request below completely, check it (run the project's tests if it has them), and finish with a short report of what you changed, file by file. Stay inside the project folder. If a command comes back \"BLOCKED by Starwright\", don't try another way: say in your report what the user needs to do. You share a memory with Claude and Codex through the vibe_memory tools (recall, where, history, handoffs); save anything worth keeping with remember.`,
           `Key facts:\n${attempt(() => keyFactsBlock(memoryDb(), projectId)) ?? '(none yet)'}`,
           attempt(() => briefBlock(projectId)),
           context,
@@ -329,6 +344,7 @@ async function runClineTakeover(req: TakeoverRequest, afterCodex = false): Promi
         goNutz: req.unsandboxed,
         timeoutMs: TIMEOUT_MS,
         signal,
+        ask: req.ask ? (command) => req.ask!('Cline', command) : undefined,
         memory: { scriptPath: memoryServerScriptPath(), dbPath: memoryDbPath(), projectId, projectPath }
       },
       (activity) => emit({ type: 'delegation_activity', activity })
@@ -373,6 +389,87 @@ async function runClineTakeover(req: TakeoverRequest, afterCodex = false): Promi
     writeCatchUp(projectId, [
       ...readCatchUp(projectId),
       { request: req.text, outcome: `${status} (by Cline). ${report}`, files: changes?.map((c) => c.path) ?? [], snapshot: req.snapshot }
+    ])
+    emit({ type: 'turn_complete' })
+  }
+}
+
+/** The request on the local model: the faders put it first with Claude off (or Local only). */
+async function runLocalTakeover(req: TakeoverRequest): Promise<void> {
+  const { projectId, projectPath, emit, signal } = req
+  const toolUseId = `takeover-local-${Date.now()}`
+  const prompt = [req.text, req.element].filter(Boolean).join('\n\n')
+  emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: 'local' })
+  emit({ type: 'tool_call', toolUseId, name: LOCAL_TOOL_NAME, input: { prompt: req.text }, friendlyLabel: 'The local model is handling your request' })
+  const handoffId = attempt(() => startHandoff(memoryDb(), projectId, 'local', prompt, req.text))
+  const before = await takeSnapshot(projectPath, 'before takeover').catch(() => undefined)
+  let status: 'done' | 'error' | 'stopped' = 'error'
+  let report = ''
+  let changes: FileChange[] | null = null
+  let checksResult: boolean | null = null
+  try {
+    const context = await handoffContext(projectId, prompt, { text: req.text, element: req.element, images: req.images }, 'local').catch(() => undefined)
+    // The extensions the user gave the local model (Extensions screen), as in a hand-off; never the browser.
+    const extensions = attempt(() => helperExtensions('local')) ?? []
+    const images = req.images.length ? `(The user attached ${req.images.length === 1 ? 'an image' : `${req.images.length} images`}, which you can't see. If the request depends on ${req.images.length === 1 ? 'it' : 'them'}, say so in your report.)` : ''
+    const result = await runLocalAgent({
+      task: [
+        `Key facts:\n${attempt(() => keyFactsBlock(memoryDb(), projectId)) ?? '(none yet)'}`,
+        attempt(() => briefBlock(projectId)),
+        context,
+        attempt(() => helperSecretsNote(projectId)),
+        helperExtensionNote(extensions),
+        `The user's request:\n${prompt}`,
+        images,
+        'Do all of it, check it (run the project\'s tests if it has them), and finish with a short report for the user: what you changed, file by file, and anything left for them to do.'
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      lead: true,
+      extensions,
+      ask: req.ask ? (command) => req.ask!('The local model', command) : undefined,
+      cwd: projectPath,
+      env: attempt(() => agentSecretEnv(projectId)),
+      temp: helperTempEnv(projectId),
+      goNutz: req.unsandboxed,
+      signal,
+      timeoutMs: LOCAL_TAKEOVER_MS,
+      scaleToSpeed: true,
+      recall: (query) => localRecall(projectId, query),
+      onActivity: (activity) => emit({ type: 'delegation_activity', activity })
+    })
+    recordUsage(projectId, 'takeover', 'lmstudio', result.usage)
+    if (signal.aborted) throw new Error('Stopped by the user.')
+    status = result.ok ? 'done' : 'error'
+    // Its own checks ran inside the run (sent back to it to fix when they failed).
+    checksResult = result.ok ? null : false
+    const why = !result.ok && result.error ? result.error : ''
+    report = [why, result.text || (result.ok ? '' : '(The local model finished with no report.)')].filter(Boolean).join('\n\nIts last report: ')
+    if (result.blocked.length) report += `\n\nStarwright refused: ${[...new Set(result.blocked)].join('; ')}.`
+    if (before) {
+      const after = await takeSnapshot(projectPath, 'after takeover').catch(() => undefined)
+      if (after) changes = await changeStats(projectPath, before, after).catch(() => null)
+    }
+    emit({ type: 'tool_result', toolUseId, ok: result.ok, summary: report.slice(0, 300), raw: null })
+    emit({ type: 'assistant_text', text: result.ok ? report : `The local model couldn't finish this. ${report}`, partial: false })
+  } catch (err) {
+    if (signal.aborted) {
+      status = 'stopped'
+      report = 'Stopped by the user.'
+      emit({ type: 'tool_result', toolUseId, ok: false, summary: 'Stopped.', raw: null })
+      emit({ type: 'stopped' })
+    } else {
+      report = (err as Error).message
+      emit({ type: 'tool_result', toolUseId, ok: false, summary: report, raw: null })
+      emit({ type: 'error', message: `The local model couldn't finish this: ${report}` })
+    }
+  } finally {
+    if (handoffId !== undefined) {
+      attempt(() => finishHandoff(memoryDb(), handoffId, { status, report, files: changes?.map((c) => c.path) ?? null, checksOk: checksResult }))
+    }
+    writeCatchUp(projectId, [
+      ...readCatchUp(projectId),
+      { request: req.text, outcome: `${status} (by the local model). ${report}`, files: changes?.map((c) => c.path) ?? [], snapshot: req.snapshot }
     ])
     emit({ type: 'turn_complete' })
   }

@@ -34,6 +34,10 @@ export interface LocalAgentRun {
   cwd: string
   /** Go Nutz: commands may reach outside the project (pushing and account changes still can't). */
   goNutz?: boolean
+  /** Leading a whole request (Claude is off): told it works for the user, not Claude. */
+  lead?: boolean
+  /** Only looking (an Ask or a plan): list, read, search and recall; no edits, commands or extensions, and its reply is the answer. */
+  readOnly?: boolean
   signal?: AbortSignal
   timeoutMs?: number
   /** A hand-off: the time limit grows when the model writes slower than the limits were set for (limitForSpeed). */
@@ -98,6 +102,21 @@ const SYSTEM = `You are a coding agent working for Claude inside Starwright, on 
 3. Check it the way the task says (run the tests it names with run_command). If something fails, fix it and check again.
 4. When done, reply WITHOUT calling a tool: a short report of what you changed, file by file, and how the checks went.
 Rules: paths are relative to the project folder. Stay inside the project. Don't start servers or watchers that keep running (commands time out). Some commands are refused by Starwright (deleting folders, pushing, anything outside the project): if a result says "BLOCKED by Starwright", don't try another way, say in your report what was needed. Keep going until the task is done or you are truly stuck; then say what's left.`
+
+/** Leading (Claude is off): the request comes from the user, and the report goes to them. */
+const LEAD_START = `You are a coding agent inside Starwright, doing the user's request yourself on their project in the current folder: Claude is switched off, so nobody checks your work before the user sees it. You can only act through the tools. Work like this:`
+
+/** Answering a question or making a plan: it can look but not change anything. */
+const READ_ONLY_SYSTEM = `You are a coding agent inside Starwright, looking at the user's project in the current folder to answer them. You can only look: list_files, read_file and search (and recall, if offered). You can't change files or run commands. Find what you need, then reply WITHOUT calling a tool, with exactly what the user asked for (an answer, or a plan in the form asked). Paths are relative to the project folder. Don't guess about code you haven't read; say what you looked at.`
+
+/** The tools that can only look. */
+const LOOK_TOOLS = new Set(['list_files', 'read_file', 'search', 'recall'])
+
+function systemFor(run: LocalAgentRun): string {
+  if (run.readOnly) return run.recall ? READ_ONLY_SYSTEM + RECALL_NOTE : READ_ONLY_SYSTEM
+  const base = run.lead ? SYSTEM.replace(/^[^\n]*\n/, `${LEAD_START}\n`) : SYSTEM
+  return run.recall ? base + RECALL_NOTE : base
+}
 
 /**
  * Added when memory is there to search. On Lazarus (3 weeks to 2026-12-17) the local model made no
@@ -396,6 +415,10 @@ export function runShell(
 
 async function runTool(name: string, args: Record<string, unknown>, run: LocalAgentRun): Promise<ToolOutcome> {
   const { cwd } = run
+  // Only looking: it isn't offered anything else, but a model may call a tool it saw earlier anyway.
+  if (run.readOnly && !LOOK_TOOLS.has(name)) {
+    return { text: `BLOCKED by Starwright: ${name} isn't available here; you can only look (list_files, read_file, search). Reply with your answer.`, activity: { step: 'tool', text: `Refused ${name} (only looking)`, ok: false } }
+  }
   // One of the user's extensions: passed on, and what it said masked like a command's output.
   const ext = run.bridge?.describe(name)
   if (ext) {
@@ -813,10 +836,11 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   context ??= 8_192
 
   // The user's extensions for the local model: started now, their tools offered next to its own.
-  const own: (typeof TOOLS[number] | typeof RECALL_TOOL)[] = run.recall ? [...TOOLS, RECALL_TOOL] : TOOLS
+  const all: (typeof TOOLS[number] | typeof RECALL_TOOL)[] = run.recall ? [...TOOLS, RECALL_TOOL] : TOOLS
+  const own = run.readOnly ? all.filter((t) => LOOK_TOOLS.has(t.function.name)) : all
   let tools: (typeof TOOLS[number] | typeof RECALL_TOOL | BridgeTool)[] = own
   let task = run.task
-  if (run.extensions?.length) {
+  if (run.extensions?.length && !run.readOnly) {
     const names = run.extensions.map((e) => e.name).join(', ')
     emit({ step: 'tool', text: `Starting the extensions: ${names}…` }, false)
     run.bridge = await startExtensionBridge(run.extensions, { cwd: run.cwd, env: run.temp, signal: run.signal })
@@ -830,7 +854,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   }
 
   const messages: Message[] = [
-    { role: 'system', content: run.recall ? SYSTEM + RECALL_NOTE : SYSTEM },
+    { role: 'system', content: systemFor(run) },
     { role: 'user', content: task }
   ]
   let lastCall = ''
@@ -879,6 +903,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
    * don't fail, with its report. No sending back: there's no time or leeway left for it.
    */
   const wrappedUp = async (said: string, step: number): Promise<LocalAgentResult> => {
+    // Only looking: what it found is the answer, however it got there.
+    if (run.readOnly) return { ok: true, text: said, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes }
     const why = wrapUp === 'time' ? 'its time was nearly up' : `it ran ${PROBES_TO_WRAP_UP} commands in a row without changing the project`
     const kept = [...changed].filter((f) => !looksLeftOver(f))
     if (!kept.length) return fail(`The local model didn't finish: Starwright asked for its report because ${why}.`, step, model, said)
@@ -1039,7 +1065,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       }
       if (nudged) return fail('The local model stopped without a report.', step, model)
       nudged = true
-      messages.push({ role: 'user', content: 'Reply with your final report now: what you changed, file by file, and how the checks went.' })
+      messages.push({ role: 'user', content: run.readOnly ? 'Reply with your answer now, without calling a tool.' : 'Reply with your final report now: what you changed, file by file, and how the checks went.' })
       continue
     }
 

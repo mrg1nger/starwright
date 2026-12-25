@@ -1643,9 +1643,11 @@ try {
       await waitFor(`(async () => { const s = await window.vibe.settings.get(); return s.workMode === 'manual' && s.workFaders.claude === 1 })()`, 'the preset saved', 5000)
       await waitFor(`/Save Claude/.test(document.querySelector('.eq-toggle').innerText)`, 'the button naming the preset', 5000)
       await shot('equalizer-panel')
-      // Codex Off with Claude Off is refused, with a message.
-      await evaluate(`(() => { const set = (i, v) => { const r = document.querySelectorAll('.eq-channel input')[i]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })) }; set(1, 0); })()`)
-      await sleep(300)
+      // Everyone Off is refused, with a message (with Claude off, someone has to lead).
+      for (const i of [1, 2, 3]) {
+        await evaluate(`(() => { const r = document.querySelectorAll('.eq-channel input')[${i}]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '0'); r.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+        await sleep(300)
+      }
       await evaluate(`(() => { const r = document.querySelectorAll('.eq-channel input')[0]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '0'); r.dispatchEvent(new Event('input', { bubbles: true })) })()`)
       await waitFor(`/can't be off too/.test(document.querySelector('.eq-panel').innerText)`, 'the refusal', 5000)
       // Codex back up, then Claude Off.
@@ -1659,6 +1661,54 @@ try {
     } finally {
       await evaluate(
         `window.vibe.settings.update(${JSON.stringify({ limitTakeover: before.limitTakeover, workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`
+      ).catch(() => undefined)
+    }
+  })
+
+  // VIBEAPP_LLAMACPP_URL: a running llama-server for the local model (the step is skipped without one).
+  await step('Local only: the local model answers, plans and builds the plan, with nobody else used', async () => {
+    const llamaUrl = process.env.VIBEAPP_LLAMACPP_URL
+    if (!llamaUrl) return console.log('  (skipped: VIBEAPP_LLAMACPP_URL is not set)')
+    const before = await evaluate(`window.vibe.settings.get()`)
+    const shopBefore = readFileSync(join(project, 'shop.js'), 'utf-8')
+    const chat = () => evaluate(`document.querySelector('.chat-log').innerText`)
+    try {
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: 'manual', workFaders: { claude: 0, codex: 0, cline: 0, local: 4 }, localServer: 'llamacpp', llamaCppUrl: llamaUrl, localHandoffs: true, lmStudioHelpers: true })})`)
+      await click('', '.eq-toggle')
+      await waitFor(`/Local only/.test(document.querySelector('.eq-panel').innerText)`, 'the Local only note', 5000)
+      await shot('equalizer-local-only')
+      await pressEscape()
+
+      await click('Ask', '.chat-mode-switch button')
+      await send('What does a potion cost in shop.js? Answer in one short sentence.')
+      await idle(600_000)
+      if (!/Answered by the local model/.test(await chat())) throw new Error('the question was not answered by the local model')
+      const answer = await lastReply()
+      console.log(`  (answer: ${answer.replace(/\s+/g, ' ').slice(0, 160)})`)
+      if (!/25/.test(answer)) throw new Error(`the answer doesn't give the price: ${answer.slice(0, 200)}`)
+
+      await click('Plan', '.chat-mode-switch button')
+      await send("Add a function halfPrice(item) to shop.js that returns half the item's price, and export it alongside the prices.")
+      await waitFor(`!!document.querySelector('.plan-card-pending')`, 'a proposed plan', 600_000)
+      await idle(120_000)
+      const card = await evaluate(`document.querySelector('.plan-card-pending').innerText`)
+      if (!/by the local model/.test(card)) throw new Error('the plan is not marked as the local model\'s')
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== shopBefore) throw new Error('shop.js changed before the plan was approved')
+
+      await click('Approve and build', '.plan-card-pending button')
+      await waitFor(`!!document.querySelector('.chat-stop')`, 'building to start', 15_000)
+      await idle(1_500_000)
+      const log = await chat()
+      if (!/the local model is handling this directly/.test(log)) throw new Error('no notice that the local model is handling it')
+      if (/Codex is handling|Cline is handling/.test(log.split('halfPrice').at(-1) ?? '')) throw new Error('another agent took part')
+      const shop = readFileSync(join(project, 'shop.js'), 'utf-8')
+      if (!/halfPrice/.test(shop)) throw new Error('halfPrice was not added')
+      console.log(`  (built: ${(await lastReply()).replace(/\s+/g, ' ').slice(0, 200)})`)
+    } finally {
+      await click('Build', '.chat-mode-switch button').catch(() => undefined)
+      writeFileSync(join(project, 'shop.js'), shopBefore)
+      await evaluate(
+        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 }, localServer: before.localServer ?? 'lmstudio', localHandoffs: before.localHandoffs ?? false, lmStudioHelpers: before.lmStudioHelpers ?? false })})`
       ).catch(() => undefined)
     }
   })

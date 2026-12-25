@@ -13,10 +13,10 @@ import { routeMessage } from '../../src/main/orchestrator/routing'
 
 const folder = (name: string): string => join(mkdtempSync(join(tmpdir(), 'vibeapp-faders-')), name)
 
-test("a project's own settings are the whole set, tidied, and never Claude and Codex both off", () => {
+test("a project's own settings are the whole set, tidied, and never everyone off", () => {
   assert.equal(projectWorkOf(null), null)
   assert.equal(projectWorkOf({ mode: 'sideways', faders: {} }), null)
-  assert.equal(projectWorkOf({ mode: 'manual', faders: { claude: 0, codex: 0, cline: 4, local: 4 } }), null, 'nobody to lead')
+  assert.equal(projectWorkOf({ mode: 'manual', faders: { claude: 0, codex: 0, cline: 0, local: 0 } }), null, 'nobody to lead')
   assert.deepEqual(projectWorkOf({ mode: 'manual', faders: { claude: 9, codex: -2, cline: 2.4 } }), {
     mode: 'manual',
     faders: { claude: 4, codex: 0, cline: 2, local: 3 }
@@ -35,7 +35,7 @@ test("setting a project's own faders, going back to the global ones, and keeping
   const dir = folder('own-faders')
   const p = recordProjectOpened(dir)
   assert.equal(projectWork(p.id), null)
-  assert.throws(() => setProjectWork(p.id, { mode: 'manual', faders: { claude: 0, codex: 0, cline: 3, local: 3 } }), /Codex can't be off/)
+  assert.throws(() => setProjectWork(p.id, { mode: 'manual', faders: { claude: 0, codex: 0, cline: 0, local: 0 } }), /can't all be off too/)
   assert.equal(getProject(p.id)?.work, undefined, 'nothing saved when refused')
 
   const saved = setProjectWork(p.id, { mode: 'manual', faders: { claude: 1, codex: 3, cline: 4, local: 0 } })
@@ -63,7 +63,7 @@ test("each project follows its own equalizer: Claude at Off in one project leave
   assert.deepEqual(fadersOf(workSettingsFor(other.id)), { claude: 3, codex: 3, cline: 3, local: 3 })
   assert.deepEqual(fadersOf(workSettingsFor()), { claude: 3, codex: 3, cline: 3, local: 3 }, 'no project: the global ones')
   assert.ok(claudeAtZero(workSettingsFor(own.id)))
-  assert.equal(claudeStandsDown(own.id), true, 'Codex leads every request in that project')
+  assert.equal(claudeStandsDown(own.id), true, 'Codex (the highest helper) leads every request in that project')
   assert.equal(claudeStandsDown(other.id), false)
   assert.equal(claudeStandsDown(), false)
   assert.equal(ownWorkMark(own.id), ' (this project)')

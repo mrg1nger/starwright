@@ -83,7 +83,7 @@ export const FADER_MAX = 4
 export const FADER_LABELS = ['Off', 'Rarely', 'Sometimes', 'Often', 'First choice'] as const
 
 export const FADER_HELP: Record<WorkRoute, string> = {
-  claude: 'How much Claude builds itself. It always plans, leads and reviews; at Off, Codex takes every request instead (no Claude usage at all).',
+  claude: 'How much Claude builds itself. It always plans, leads and reviews; at Off, whichever of Codex, Cline and the local model is highest takes every request instead (no Claude usage at all).',
   codex: 'Hand-offs to Codex: any difficulty, and it reviews Claude\'s work.',
   cline: 'Hand-offs to Cline, on its own ClinePass plan: well-specified building, tests, background jobs.',
   local: 'Hand-offs to the local model in LM Studio (free): simple, clearly specified parts only, never hard work.'
@@ -103,7 +103,9 @@ export const FADER_PRESETS: FaderPreset[] = [
   { id: 'balanced', label: 'Balanced', help: 'Claude and the helpers share the work; simple parts go to the cheaper agents first.', faders: DEFAULT_FADERS },
   { id: 'save-claude', label: 'Save Claude', help: 'Claude plans and reviews; the helpers do nearly all the building.', faders: { claude: 1, codex: 3, cline: 3, local: 3 } },
   { id: 'free-first', label: 'Free first', help: 'The free local model and Cline before Codex wherever the work allows.', faders: { claude: 2, codex: 2, cline: 3, local: 4 } },
-  { id: 'best-quality', label: 'Best quality', help: 'Claude and Codex do the work; Cline only as a fallback, the local model not at all.', faders: { claude: 4, codex: 4, cline: 1, local: 0 } }
+  { id: 'best-quality', label: 'Best quality', help: 'Claude and Codex do the work; Cline only as a fallback, the local model not at all.', faders: { claude: 4, codex: 4, cline: 1, local: 0 } },
+  { id: 'cline-leads', label: 'Cline leads', help: 'Claude off: Cline plans, builds and answers every request, on your ClinePass plan. Codex and the local model still take hand-offs.', faders: { claude: 0, codex: 2, cline: 4, local: 2 } },
+  { id: 'local-only', label: 'Local only', help: 'Everything on the local model, for free: no Claude, Codex or Cline, and no plan usage at all. If it can\'t do something, nothing else takes over.', faders: { claude: 0, codex: 0, cline: 0, local: 4 } }
 ]
 
 export function presetOf(faders: WorkFaders): FaderPreset | undefined {
@@ -142,8 +144,27 @@ export function workModeOf(settings: { workMode?: WorkMode | null; agentBalance?
 
 /** Why these faders can't be used as they are, or null. */
 export function faderProblem(f: WorkFaders): string | null {
-  if (f.claude === 0 && f.codex === 0) return 'With Claude off, Codex leads every request, so Codex can\'t be off too.'
+  if (f.claude === 0 && f.codex === 0 && f.cline === 0 && f.local === 0) {
+    return "With Claude off, Codex, Cline or the local model leads every request, so they can't all be off too."
+  }
   return null
+}
+
+/**
+ * Who leads each request when Claude is at Off, in the order to try: the highest fader first, Codex
+ * winning a tie, then Cline (Codex plans best, and the local model is the slowest and weakest at
+ * whole requests). Off ones are left out.
+ */
+export function leadersInOrder(f: WorkFaders): HelperRoute[] {
+  const order: HelperRoute[] = ['codex', 'cline', 'local']
+  return order.filter((r) => f[r] > 0).sort((a, b) => f[b] - f[a] || order.indexOf(a) - order.indexOf(b))
+}
+
+/** Local only (in Manual): everything off but the local model. Nothing else is used, not even for small jobs or a fallback. */
+export function localOnly(settings: { workMode?: WorkMode | null; workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance }): boolean {
+  if (workModeOf(settings) !== 'manual') return false
+  const f = fadersOf(settings)
+  return f.claude === 0 && f.codex === 0 && f.cline === 0 && f.local > 0
 }
 
 /**
@@ -185,7 +206,7 @@ export function orderByFaders(
   return [...ranked(on.filter((r) => r !== 'local')), ...on.filter((r) => r === 'local')]
 }
 
-/** Claude's fader at Off (in Manual): Codex leads every request, as when Claude's plan is used up. */
+/** Claude's fader at Off (in Manual): Codex, Cline or the local model leads every request (leadersInOrder), as when Claude's plan is used up. */
 export function claudeAtZero(settings: { workMode?: WorkMode | null; workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance }): boolean {
   if (workModeOf(settings) !== 'manual') return false
   const f = fadersOf(settings)

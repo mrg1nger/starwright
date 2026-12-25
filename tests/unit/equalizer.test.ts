@@ -29,12 +29,14 @@ test('an old slider position carries over as Manual faders that lean the same wa
   assert.deepEqual(fadersOf({ workFaders: { claude: 9, codex: -1 } as never }), { claude: 4, codex: 0, cline: 3, local: 3 }, 'kept in range')
 })
 
-test('Claude can be Off, but only with Codex there to lead', () => {
-  assert.ok(faderProblem({ claude: 0, codex: 0, cline: 4, local: 4 }))
+test('Claude can be Off, but only with someone there to lead', () => {
+  assert.ok(faderProblem({ claude: 0, codex: 0, cline: 0, local: 0 }))
+  assert.equal(faderProblem({ claude: 0, codex: 0, cline: 4, local: 4 }), null, 'Cline or the local model can lead')
   assert.equal(faderProblem({ claude: 0, codex: 1, cline: 0, local: 0 }), null)
   assert.ok(claudeAtZero({ workMode: 'manual', workFaders: { claude: 0, codex: 3, cline: 3, local: 3 } }))
   assert.ok(!claudeAtZero({ workMode: 'auto', workFaders: { claude: 0, codex: 3, cline: 3, local: 3 } }), 'Auto ignores the faders')
-  assert.ok(!claudeAtZero({ workMode: 'manual', workFaders: { claude: 0, codex: 0, cline: 3, local: 3 } }), 'never with nobody to lead')
+  assert.ok(claudeAtZero({ workMode: 'manual', workFaders: { claude: 0, codex: 0, cline: 3, local: 3 } }), 'Cline leads')
+  assert.ok(!claudeAtZero({ workMode: 'manual', workFaders: { claude: 0, codex: 0, cline: 0, local: 0 } }), 'never with nobody to lead')
 })
 
 test("how much Claude hands off comes from the strongest helper that can take work", () => {

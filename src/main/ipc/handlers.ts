@@ -175,7 +175,7 @@ import { deployRefusal, recordDeployResult, resetDeployTries } from '../deploy/d
 import { claudeBlockedUntil, claudeStandsDown, clearClaudeLimit, forgetUsage, getUsage, noteClaudeLimit } from '../usage/usage'
 import { clineUsageKeyStatus, fetchClineUsage, setClineUsageKey } from '../cline/clineUsage'
 import { helpersAllowed } from '../helpers/helperJob'
-import { checkCline, clineStatus } from '../cli/clineExec'
+import { checkCline, clineStatus, runCline } from '../cli/clineExec'
 import { clineModelFor, listClineModels } from '../cli/clineAcp'
 import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
 import type { CalibrateOptions } from '@shared/calibrate'
@@ -220,7 +220,10 @@ import {
   watchDeployEvent
 } from '../schedule/scheduler'
 import type { ScheduleInput } from '@shared/schedule'
-import { fadersOf, fadersText, workModeOf, type ProjectWork } from '@shared/balance'
+import { fadersOf, fadersText, workModeOf, type HelperRoute, type ProjectWork } from '@shared/balance'
+import { chooseLeader, LEADER_NAMES } from '../orchestrator/leader'
+import { runLocalAgent } from '../local/localAgent'
+import { localRecall } from '../delegation/codexTool'
 import { ownWorkMark, workSettingsFor } from '../projects/work'
 import { runTakeover, takeCatchUpNote } from '../orchestrator/takeover'
 import { getPreview, findPreview, previewEvents } from '../preview/preview'
@@ -472,11 +475,21 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       // Claude's fader at Off: Codex plans and builds every request, without asking.
       const standDown = claudeStandsDown(projectId)
       if (planning && (blockedUntil !== null || standDown)) {
-        // Claude is out: Codex makes the plan instead, read-only. Nothing is built until it's approved.
+        // Claude is out: whoever leads (Codex, Cline or the local model) makes the plan instead, read-only.
+        // Nothing is built until it's approved.
+        const choice = await chooseLeader(projectId)
         appendUserMessage(projectId, text)
-        recordUserMessage(projectId, text, 'plan (by Codex)')
+        recordUserMessage(projectId, text, `plan (by ${'leader' in choice ? LEADER_NAMES[choice.leader] : 'nobody'})`)
+        if ('problem' in choice) {
+          session.emit('event', { type: 'error', message: choice.problem } satisfies VibeEvent)
+          session.emit('event', { type: 'turn_complete' } satisfies VibeEvent)
+          return { snapshot: undefined, thumbnails: [] as string[] }
+        }
         // A question answered just before goes along, as it does for Claude.
-        void runCodexPlan(session, projectId, projectPath, [takeAskNote(projectId), text].filter(Boolean).join('\n\n'), standDown && blockedUntil === null)
+        const planText = [takeAskNote(projectId), text].filter(Boolean).join('\n\n')
+        const byFaders = standDown && blockedUntil === null
+        if (choice.leader === 'codex') void runCodexPlan(session, projectId, projectPath, planText, byFaders)
+        else void runHelperPlan(choice.leader, session, projectId, projectPath, planText)
         return { snapshot: undefined, thumbnails: [] as string[] }
       }
       if (standDown || (blockedUntil !== null && takeoverMode !== 'off' && !process.env.VIBEAPP_SKIP_PREEMPTIVE)) {
@@ -1918,6 +1931,88 @@ async function runCodexPlan(
   }
 }
 
+/** What a leading helper's plan or answer is built from: key facts, the brief and the earlier plan. */
+function planPrompt(projectId: string, text: string): string {
+  const previous = lastPlans.get(projectId)
+  let facts = ''
+  try {
+    facts = keyFactsBlock(memoryDb(), projectId)
+  } catch {
+    // memory unavailable: plan without it
+  }
+  const brief = briefBlock(projectId)
+  return [
+    PLAN_INSTRUCTIONS,
+    'You can read the project but must not change anything. Reply with the plan only, in Markdown.',
+    facts ? `Key facts about the project:\n${facts}` : '',
+    brief ? `Project brief:\n${brief}` : '',
+    previous ? `The previous plan (the user has asked for changes to it):\n${previous}` : '',
+    `The user's request:\n${text}`
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/**
+ * Cline or the local model answers looking only (it can read the project, not change it): a plan or a
+ * question when Claude's fader is at Off and the faders put it first. Throws when it can't answer.
+ */
+async function lookOnly(agent: 'cline' | 'local', projectId: string, projectPath: string, prompt: string, signal: AbortSignal, emit: (event: VibeEvent) => void): Promise<string> {
+  const memory = { scriptPath: memoryServerScriptPath(), dbPath: memoryDbPath(), projectId, projectPath }
+  if (agent === 'cline') {
+    const result = await runCline(
+      { prompt, mode: 'review', cwd: projectPath, model: await clineModelFor('handoff'), timeoutMs: 10 * 60_000, signal, memory },
+      (activity) => emit({ type: 'delegation_activity', activity })
+    )
+    recordUsage(projectId, 'takeover', 'cline', result.usage)
+    if (!result.text.trim()) throw new Error(result.error || 'Cline returned nothing.')
+    return result.text.trim()
+  }
+  const result = await runLocalAgent({
+    task: prompt,
+    readOnly: true,
+    cwd: projectPath,
+    signal,
+    timeoutMs: 10 * 60_000,
+    scaleToSpeed: true,
+    recall: (query) => localRecall(projectId, query),
+    onActivity: (activity) => emit({ type: 'delegation_activity', activity })
+  })
+  recordUsage(projectId, 'takeover', 'lmstudio', result.usage)
+  if (!result.ok || !result.text.trim()) throw new Error(result.error || 'The local model returned nothing.')
+  return result.text.trim()
+}
+
+/** Cline or the local model makes the plan (read-only) when Claude's fader is at Off and the faders put it first. */
+async function runHelperPlan(agent: 'cline' | 'local', session: ReturnType<typeof getOrCreateSession>, projectId: string, projectPath: string, text: string): Promise<void> {
+  const emit = (event: VibeEvent): void => void session.emit('event', event)
+  const abort = new AbortController()
+  takeovers.set(projectId, abort)
+  const name = LEADER_NAMES[agent]
+  const toolUseId = `${agent}-plan-${Date.now()}`
+  try {
+    emit({ type: 'route', label: `Planned by ${name === 'The local model' ? 'the local model' : name}`, reason: "Claude's fader is at Off; nothing changes until you approve" })
+    emit({
+      type: 'tool_call',
+      toolUseId,
+      name: agent === 'cline' ? 'mcp__vibe_tools__run_cline_subtask' : 'mcp__vibe_tools__run_local_subtask',
+      input: { prompt: text },
+      friendlyLabel: `${name} is planning (looking only, changing nothing)`
+    })
+    const plan = await lookOnly(agent, projectId, projectPath, planPrompt(projectId, text), abort.signal, emit)
+    emit({ type: 'tool_result', toolUseId, ok: true, summary: 'Plan ready.', raw: null })
+    lastPlans.set(projectId, plan)
+    emit({ type: 'plan_proposed', toolUseId: `${toolUseId}-plan`, plan, steps: parsePlanSteps(plan), by: agent })
+  } catch (err) {
+    emit({ type: 'tool_result', toolUseId, ok: false, summary: (err as Error).message.slice(0, 300), raw: null })
+    if (abort.signal.aborted) emit({ type: 'stopped' })
+    else emit({ type: 'error', message: `${name} couldn't make a plan: ${(err as Error).message}` })
+  } finally {
+    takeovers.delete(projectId)
+    emit({ type: 'turn_complete' })
+  }
+}
+
 /** Keeps an approved plan in memory, so a compaction or a fresh session can read what was agreed. */
 function rememberApprovedPlan(projectId: string, plan: string): void {
   try {
@@ -2138,6 +2233,15 @@ function runAsk(
           noteClaudeLimit(null)
         }
       }
+      // Claude is out: whoever leads answers instead, read-only (Codex unless the faders put Cline or the local model first).
+      const choice = answer ? null : await chooseLeader(projectId)
+      if (choice && 'problem' in choice) throw new Error(choice.problem)
+      const helper: HelperRoute | undefined = choice && 'leader' in choice ? choice.leader : undefined
+      if (!answer && (helper === 'cline' || helper === 'local')) {
+        const text2 = await lookOnly(helper, projectId, projectPath, `${system}\n\n${prompt}`, abort.signal, emit)
+        answer = { text: text2 } as typeof answer
+        emit({ type: 'route', label: `Answered by ${helper === 'cline' ? 'Cline' : 'the local model'}`, reason: "Claude's fader is at Off" })
+      }
       if (!answer) {
         // Claude is out: Codex answers instead, read-only.
         answer = await askCodex({
@@ -2204,6 +2308,7 @@ function startTakeover(
     why,
     snapshot: request.snapshot,
     unsandboxed: session.isGoNutzMode(),
+    ask: (agent, command) => session.askAboutCommand(agent, command),
     emit: (event) => session.emit('event', event),
     signal: abort.signal
   })

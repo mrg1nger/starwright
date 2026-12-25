@@ -2,6 +2,16 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.51.0 (2026-12-25)
+
+- **Cline or the local model can lead, and Local only.** With Claude's fader at Off, Codex used to take every request, and Codex couldn't be turned off too. Now whichever of Codex, Cline and the local model has the highest fader leads: it plans, builds and answers questions itself. Codex wins a tie, then Cline. If the one in front isn't available (Cline not set up, the local model's server not answering), the next one takes the request.
+  - **Cline leads** (a new preset): Cline builds on your ClinePass plan, and makes plans and answers questions while only looking. Codex and the local model still take hand-offs.
+  - **Local only** (a new preset: everything at Off but the local model): the local model plans, builds and answers every request, and does the background jobs (memory saving, summaries). Nothing uses Claude, Codex or Cline. If the local model can't be reached, nothing runs and Starwright says why. If it can't finish something, nothing else takes over.
+  - The local model gets twice a hand-off's time for a whole request, and is told it works for you directly. It gets the extensions you gave it on the Extensions screen (never the browser), and Go Nutz applies as for its hand-offs. For a question or a plan it can only list, read and search.
+  - A command from the leading Cline or local model that reaches outside the project now gets the Allow/Deny prompt, as in a hand-off, instead of being refused outright.
+  - The chat, the plan card and the equalizer say who is leading. Claude's next message is told what the others did while it was off, as it was for Codex.
+  - Only turning everything off is refused now: with Claude off, someone has to lead.
+
 ## 0.50.0 (2026-12-21)
 
 - **The local model can run on llama.cpp.** Until now the local model had to be in LM Studio. Settings → Local model now has a choice: **LM Studio** or **llama.cpp** (its `llama-server`), each with its own address and model, so switching back loses nothing. Background jobs, the Chat tab, coding hand-offs and Calibrate work the same on either.

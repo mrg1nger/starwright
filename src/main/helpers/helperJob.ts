@@ -7,6 +7,8 @@ import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { clineUnavailable, resolveClineLaunch, runCline } from '../cli/clineExec'
 import { clineModelFor } from '../cli/clineAcp'
 import { lmStudioReady, runLmStudio } from '../cli/lmStudio'
+import { localOnly } from '@shared/balance'
+import { workSettingsFor } from '../projects/work'
 import { getSettings } from '../settings/store'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
 import { claudeHelpersAllowed, clineLowNow } from '../usage/usage'
@@ -73,6 +75,11 @@ export function setHelperJobForTests(answer: ((job: HelperJob) => Promise<Helper
 /** Runs one background job: on LM Studio, then Cline, then Haiku, moving on when one isn't set up or fails. */
 export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
   if (answerForTests) return answerForTests(job)
+  // Local only: the local model or nothing (no Cline, no Haiku), even for small jobs.
+  if (localOnly(workSettingsFor(job.projectId))) {
+    if (!(await lmStudioReady())) throw new Error(`Local only is on and the local model isn't available for background jobs, so this ${job.kind} job was skipped.`)
+    return onLmStudio(job)
+  }
   const skipLocal = !!job.strong && ((await clineReady()) || claudeHelpersAllowed(job.projectId))
   if (!skipLocal && (await lmStudioReady())) {
     try {

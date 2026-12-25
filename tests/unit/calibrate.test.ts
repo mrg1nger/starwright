@@ -64,5 +64,8 @@ test('suggestFaders: pass rate sets Codex and Cline, a timeout costs a step, unm
 test('suggestFaders never suggests faders the equalizer refuses', () => {
   const { faders } = suggestFaders(many(5, () => run('codex', 'small', false)), { claude: 0, codex: 3, cline: 3, local: 3 })
   assert.equal(faderProblem(faders), null)
-  assert.ok(faders.codex >= 1)
+  assert.ok(faders.codex + faders.cline + faders.local >= 1, 'someone leads with Claude off')
+  // Everyone failing: one is kept on (Codex), as the equalizer won't take them all off.
+  const none = suggestFaders([...many(5, () => run('codex', 'small', false)), ...many(5, () => run('cline', 'small', false)), ...many(5, () => run('local', 'small', false))], { claude: 0, codex: 3, cline: 3, local: 3 })
+  assert.equal(faderProblem(none.faders), null)
 })

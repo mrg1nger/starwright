@@ -294,7 +294,7 @@ export function claudeBlockedUntil(): number | null {
   return until > now ? until : null
 }
 
-/** The user set Claude's fader to Off (the project's own, when it has them): Codex leads every request (as when Claude's plan is used up). */
+/** The user set Claude's fader to Off (the project's own, when it has them): Codex, Cline or the local model leads every request (as when Claude's plan is used up). */
 export function claudeStandsDown(projectId?: string | null): boolean {
   try {
     return claudeAtZero(workSettingsFor(projectId))

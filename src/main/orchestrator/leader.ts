@@ -1,0 +1,52 @@
+import type { HelperRoute } from '@shared/balance'
+import { claudeAtZero, fadersOf, leadersInOrder, localOnly } from '@shared/balance'
+import { LOCAL_SERVER_NAMES, localServerOf } from '@shared/localServer'
+import { lmStudioAvailable } from '../cli/lmStudio'
+import { workSettingsFor } from '../projects/work'
+import { peekUsage, percentLeft } from '../usage/usage'
+import { clineReadyForHandoffs } from './routing'
+
+// Who leads a request Claude isn't doing (it builds, plans and answers it itself).
+// Claude's plan used up: Codex, or Cline when Codex is out too (as before).
+// Claude's fader at Off: whoever the faders put first (leadersInOrder) that can take work now.
+
+/** Below this share of Codex's plan left, Codex counts as out. */
+export const CODEX_OUT_BELOW = 3
+
+export const LEADER_NAMES: Record<HelperRoute, string> = { codex: 'Codex', cline: 'Cline', local: 'The local model' }
+
+function codexOut(): boolean {
+  const left = percentLeft(peekUsage('codex'))
+  return left !== undefined && left < CODEX_OUT_BELOW
+}
+
+/** Whether each agent could lead right now (Codex: its plan isn't used up; Cline: set up; the local model: its server answers). */
+export async function leaderAvailable(route: HelperRoute, projectId?: string): Promise<boolean> {
+  if (route === 'codex') return !codexOut()
+  if (route === 'cline') return clineReadyForHandoffs(workSettingsFor(projectId))
+  return lmStudioAvailable()
+}
+
+/**
+ * Who leads this project's request, or why nobody can. `available` stands in for the live checks in tests.
+ */
+export async function chooseLeader(
+  projectId?: string,
+  available: (route: HelperRoute) => Promise<boolean> = (r) => leaderAvailable(r, projectId)
+): Promise<{ leader: HelperRoute } | { problem: string }> {
+  const settings = workSettingsFor(projectId)
+  if (!claudeAtZero(settings)) {
+    // Claude's plan is used up: Codex, or Cline when Codex is out too and Cline is set up.
+    return { leader: (await available('codex')) || !(await available('cline')) ? 'codex' : 'cline' }
+  }
+  const order = leadersInOrder(fadersOf(settings))
+  for (const route of order) if (await available(route)) return { leader: route }
+  if (localOnly(settings)) {
+    const server = LOCAL_SERVER_NAMES[localServerOf(settings)]
+    return { problem: `Local only is on, and the local model can't be reached (start ${server}'s server with a model, or check Settings → Local model). Nothing else is used in Local only, so nothing ran.` }
+  }
+  // Codex can still try (it says itself when its plan is used up).
+  if (order.includes('codex')) return { leader: 'codex' }
+  const names = order.map((r) => LEADER_NAMES[r]).join(' and ')
+  return { problem: `Claude's fader is at Off, and ${names} ${order.length === 1 ? "can't" : "can't either"} take the request right now (${order.includes('cline') ? 'Cline isn\'t set up for hand-offs' : ''}${order.includes('cline') && order.includes('local') ? '; ' : ''}${order.includes('local') ? "the local model's server isn't answering" : ''}). Turn another one up in the equalizer, or Claude back on.` }
+}

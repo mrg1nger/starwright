@@ -7,6 +7,8 @@ import {
   FADER_PRESETS,
   faderProblem,
   fadersOf,
+  leadersInOrder,
+  localOnly,
   presetOf,
   projectWorkOf,
   withProjectWork,
@@ -207,8 +209,12 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
           </div>
 
           {problem && <p className="eq-problem" role="alert">{problem}</p>}
-          {mode === 'manual' && faders.claude === 0 && (
-            <p className="eq-hint">Claude is at Off: Codex plans, builds and answers every request, and nothing uses your Claude plan.</p>
+          {mode === 'manual' && faders.claude === 0 && !problem && (
+            <p className="eq-hint">
+              {localOnly({ workMode: mode, workFaders: faders })
+                ? "Local only: the local model plans, builds and answers every request, and does the background jobs. Nothing uses Claude, Codex or Cline, and if the local model can't do something, nothing else takes over."
+                : `Claude is at Off: ${{ codex: 'Codex', cline: 'Cline', local: 'the local model' }[leadersInOrder(faders)[0]]} plans, builds and answers every request${leadersInOrder(faders).length > 1 ? ` (${leadersInOrder(faders).slice(1).map((r) => ({ codex: 'Codex', cline: 'Cline', local: 'the local model' })[r]).join(', then ')} when it isn't available)` : ''}, and nothing uses your Claude plan.`}
+            </p>
           )}
 
           <div className="eq-presets">

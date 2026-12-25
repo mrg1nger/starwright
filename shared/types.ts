@@ -74,7 +74,7 @@ export type VibeEvent =
   /** Claude's plan limit was reached; it can't run until `resetsAt` (epoch ms, if known). */
   | { type: 'claude_limit'; resetsAt: number | null; message: string }
   /** Codex is handling the request directly because Claude is out. */
-  | { type: 'takeover_started'; resetsAt: number | null; /** 'faders': the user set Claude's fader to Off. */ why?: 'limit' | 'faders' }
+  | { type: 'takeover_started'; resetsAt: number | null; /** 'faders': the user set Claude's fader to Off. */ why?: 'limit' | 'faders'; /** Who is doing it (Codex when not said). */ by?: 'codex' | 'cline' | 'local' }
   /** Claude is out; the user can choose to let Codex handle the request. */
   | { type: 'takeover_offer'; text: string; resetsAt: number | null }
   /** One step of what Codex is doing during a hand-off (shown as a live feed under its card). */
@@ -84,7 +84,7 @@ export type VibeEvent =
   /** The conversation was moved into a fresh Claude session to keep it fast. */
   /** The conversation is being compacted (shrunk in place) to keep it fast. */
   /** Plan mode: Claude proposed a plan, waiting for the user to approve, change or cancel it. */
-  | { type: 'plan_proposed'; toolUseId: string; plan: string; steps: PlanStep[]; by?: 'claude' | 'codex' }
+  | { type: 'plan_proposed'; toolUseId: string; plan: string; steps: PlanStep[]; by?: 'claude' | 'codex' | 'cline' | 'local' }
   /** Building an approved plan ended: how many of its steps were reported, and whether it was stopped. */
   | { type: 'plan_finished'; total: number; tracked: number; stopped: boolean }
   /** A big request was sent in Build: VibeApp asks whether to plan it first. */

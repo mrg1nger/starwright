@@ -149,10 +149,10 @@ export function suggestFaders(runs: CalibrateRun[], current: WorkFaders): FaderS
       : `Simple tasks ${pct(passed, small.length)}${slow ? `, ${slow} took 3 minutes or more` : ''}${timedOut ? `, ${timedOut} ran out of time` : ''}${realText}: background jobs only (Off).`
   }
 
-  // Never suggest something the equalizer refuses (Claude off needs Codex).
+  // Never suggest something the equalizer refuses (Claude off needs someone to lead).
   if (faderProblem(faders)) {
     faders.codex = Math.max(1, faders.codex)
-    why.codex += ' Kept at Rarely or above: with Claude off, Codex leads every request.'
+    why.codex += ' Kept at Rarely or above: with Claude off, someone has to lead every request.'
   }
   return { faders, why }
 }
