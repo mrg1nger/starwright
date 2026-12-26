@@ -278,3 +278,26 @@ test("the API model's hand-offs are counted in the request log and the report", 
   assert.match(report, /- scribe: 100% \(5 runs\)/)
   assert.match(report, /API model: 1 request handed work to the API model/)
 })
+
+test("OpenCode Go's model list: prices per million, context, tools, and only models served over Chat Completions", () => {
+  const kimi = {
+    id: 'kimi-k3',
+    name: 'Kimi K3',
+    capabilities: { tools: { supported: true } },
+    limit: { context: 1048576, output: 1048576 },
+    cost: { text: { input: { price: 3, cache: { read: 0.3, write: 3 } }, output: { price: 15 } } },
+    api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } }
+  }
+  assert.deepEqual(parseApiModel(kimi), { id: 'kimi-k3', name: 'Kimi K3', contextLength: 1048576, prices: { input: 3, output: 15, cached: 0.3 }, tools: true })
+  assert.equal(parseApiModel({ id: 'qwen3.8-max', api: { messages: {} } }), null, 'Anthropic Messages only: not offered')
+  assert.equal(parseApiModel({ id: 'gpt-6-luna', api: { responses: {} } }), null, 'Responses only: not offered')
+  assert.equal(apiBase({ apiProvider: 'opencode-go' }), 'https://opencode.ai/inference/go/openai/v1')
+})
+
+test('a service that needs a session id (OpenCode Go) gets one stable id for the whole run', async () => {
+  const { apiHeaders } = await import('../../src/main/api/apiService')
+  const go = { ...getSettings(), apiProvider: 'opencode-go' as const }
+  assert.equal(apiHeaders(go, 'k', 'run-1')['x-opencode-session'], 'run-1')
+  assert.match(apiHeaders(go, 'k')['x-opencode-session'] ?? '', /^[0-9a-f-]{36}$/, 'a one-off request gets its own')
+  assert.equal(apiHeaders(getSettings(), 'k')['x-opencode-session'], undefined, 'other services: none')
+})

@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { randomUUID } from 'crypto'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { apiBase, apiProviderOf, dollars, stepCost, type ApiPrices } from '@shared/apiProviders'
@@ -18,10 +19,15 @@ const DEFAULT_CONTEXT = 128_000
 
 const modelCache = new Map<string, { at: number; models: ApiModel[] }>()
 
-/** The request headers for the service: its key, and OpenRouter's app name. */
-export function apiHeaders(settings: AppSettings, key: string): Record<string, string> {
+/**
+ * The request headers for the service: its key, OpenRouter's app name, and the session id a service
+ * requires (OpenCode Go: one stable id per conversation, so a run passes its own).
+ */
+export function apiHeaders(settings: AppSettings, key: string, session?: string): Record<string, string> {
   const headers: Record<string, string> = { Authorization: `Bearer ${key}` }
-  if (apiProviderOf(settings).id === 'openrouter') {
+  const provider = apiProviderOf(settings)
+  if (provider.sessionHeader) headers[provider.sessionHeader] = session ?? randomUUID()
+  if (provider.id === 'openrouter') {
     headers['HTTP-Referer'] = 'https://redastralabs.com'
     headers['X-Title'] = 'Starwright'
   }
@@ -33,7 +39,16 @@ const perMillion = (v: unknown): number | undefined => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 1_000_000 * 1e6) / 1e6 : undefined
 }
 
-/** One entry of GET /models, read from OpenAI's shape and OpenRouter's richer one. */
+const price = (v: unknown): number | undefined => {
+  const n = Number(v)
+  return v !== undefined && v !== null && Number.isFinite(n) && n >= 0 ? n : undefined
+}
+
+/**
+ * One entry of GET /models, read from OpenAI's shape, OpenRouter's (prices per token) and OpenCode's
+ * (prices per million, the APIs each model is served over). Null for a model Starwright's agent can't
+ * talk to: one OpenCode serves only over Anthropic Messages or Responses, not Chat Completions.
+ */
 export function parseApiModel(raw: unknown): ApiModel | null {
   const m = raw as {
     id?: unknown
@@ -43,13 +58,19 @@ export function parseApiModel(raw: unknown): ApiModel | null {
     pricing?: { prompt?: unknown; completion?: unknown; input_cache_read?: unknown }
     supported_parameters?: unknown
     top_provider?: { context_length?: unknown }
+    limit?: { context?: unknown }
+    cost?: { text?: { input?: { price?: unknown; cache?: { read?: unknown } }; output?: { price?: unknown } } }
+    capabilities?: { tools?: { supported?: unknown } }
+    api?: Record<string, unknown>
   } | null
   if (!m || typeof m.id !== 'string' || !m.id) return null
-  const context = Number(m.context_length ?? m.top_provider?.context_length ?? m.context_window)
-  const input = perMillion(m.pricing?.prompt)
-  const output = perMillion(m.pricing?.completion)
-  const cached = perMillion(m.pricing?.input_cache_read)
-  const params = Array.isArray(m.supported_parameters) ? (m.supported_parameters as unknown[]) : undefined
+  if (m.api && typeof m.api === 'object' && !('chat-completions' in m.api)) return null
+  const context = Number(m.context_length ?? m.top_provider?.context_length ?? m.context_window ?? m.limit?.context)
+  const input = perMillion(m.pricing?.prompt) ?? price(m.cost?.text?.input?.price)
+  const output = perMillion(m.pricing?.completion) ?? price(m.cost?.text?.output?.price)
+  const cached = perMillion(m.pricing?.input_cache_read) ?? price(m.cost?.text?.input?.cache?.read)
+  const supported = m.capabilities?.tools?.supported
+  const params = Array.isArray(m.supported_parameters) ? (m.supported_parameters as unknown[]) : typeof supported === 'boolean' ? (supported ? ['tools'] : []) : undefined
   return {
     id: m.id,
     ...(typeof m.name === 'string' && m.name !== m.id ? { name: m.name } : {}),
@@ -69,7 +90,7 @@ export async function apiModels(settings: AppSettings = getSettings(), fresh = f
   if (!fresh && cached && Date.now() - cached.at < MODELS_FOR_MS) return cached.models
   let res: Response
   try {
-    res = await fetch(`${base}/models`, { headers: apiHeaders(settings, key), signal: AbortSignal.timeout(TIMEOUT_MS) })
+    res = await fetch(apiProviderOf(settings).modelsUrl ?? `${base}/models`, { headers: apiHeaders(settings, key), signal: AbortSignal.timeout(TIMEOUT_MS) })
   } catch (err) {
     throw new Error(`Couldn't reach ${apiProviderOf(settings).name} (${(err as Error).message}).`)
   }

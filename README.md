@@ -49,7 +49,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
 |---|---|---|
 | **Claude Code** | Leads: talks with you, plans, builds, and decides what to hand off | A Claude subscription (Pro or Max) |
 | **Codex** | Takes harder hand-offs, reviews Claude's changes, and takes over when Claude's plan runs out | A ChatGPT plan with Codex |
-| **API model** *(optional)* | Starwright's own coding agent on a model at an AI service: takes hand-offs, can lead requests, and can run the background memory jobs | An API key for OpenRouter, DeepSeek, Moonshot, Z.ai, OpenAI, Gemini, Mistral, Groq, xAI, Together, Fireworks or any OpenAI-style service; paid per use, within your spending limits |
+| **API model** *(optional)* | Starwright's own coding agent on a model at an AI service: takes hand-offs, can lead requests, and can run the background memory jobs | An API key for OpenRouter, OpenCode Go, DeepSeek, Moonshot, Z.ai, OpenAI, Gemini, Mistral, Groq, xAI, Together, Fireworks or any OpenAI-style service; paid per use, within your spending limits |
 | **Local model** *(optional)* | Takes simple jobs for free, on your own computer | [LM Studio](https://lmstudio.ai) with a model loaded, or [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` |
 
 - **Hand-offs carry the full context:** your own words, pasted images, the project brief and the key facts. The result comes back with the files changed and a short diff. Starwright then checks it: script syntax, JSON, and the project's `npm test`.

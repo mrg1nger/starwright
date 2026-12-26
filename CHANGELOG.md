@@ -2,6 +2,10 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.53.0 (2026-12-26)
+
+- **OpenCode Go in the API model's list.** Pick **OpenCode Go** in Settings → API model and paste a key from opencode.ai/console to use your Go subscription's open models (Kimi, GLM, DeepSeek, MiniMax, MiMo and others). Only the models Go serves in the format Starwright's agent speaks (Chat Completions) are listed; its Anthropic-format models (Qwen, MiniMax M3) aren't. Each model shows its context and Go's price per million tokens, which Starwright counts against your spending limits as an estimate (Go itself is a monthly plan with its own usage caps). Go asks for a session id on every request, and Starwright sends one per task.
+
 ## 0.52.0 (2026-12-26)
 
 - **The API model takes Cline's place.** ClinePass ends on January 15, 2027, so Cline is gone from Starwright. In its place, Starwright's own coding agent (the one the local model runs on) can now use a model at any AI service you have an API key for. Set it up in **Settings → API model**:

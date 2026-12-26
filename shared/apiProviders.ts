@@ -4,6 +4,7 @@
 
 export type ApiProviderId =
   | 'openrouter'
+  | 'opencode-go'
   | 'openai'
   | 'deepseek'
   | 'moonshot'
@@ -25,10 +26,24 @@ export interface ApiProvider {
   keysUrl?: string
   /** A model to suggest when none is chosen yet. */
   suggested?: string
+  /** Where its model list is, when not at {base}/models. */
+  modelsUrl?: string
+  /** A header it requires on every request, holding one stable id per conversation. */
+  sessionHeader?: string
 }
 
 export const API_PROVIDERS: ApiProvider[] = [
   { id: 'openrouter', name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', keysUrl: 'https://openrouter.ai/keys', suggested: 'moonshotai/kimi-k2' },
+  // OpenCode Go (a monthly subscription for open models): only the models it serves over Chat Completions are offered.
+  {
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    base: 'https://opencode.ai/inference/go/openai/v1',
+    modelsUrl: 'https://opencode.ai/inference/go/v1/models',
+    sessionHeader: 'x-opencode-session',
+    keysUrl: 'https://opencode.ai/console',
+    suggested: 'kimi-k3'
+  },
   { id: 'deepseek', name: 'DeepSeek', base: 'https://api.deepseek.com/v1', keysUrl: 'https://platform.deepseek.com/api_keys', suggested: 'deepseek-chat' },
   { id: 'moonshot', name: 'Moonshot (Kimi)', base: 'https://api.moonshot.ai/v1', keysUrl: 'https://platform.moonshot.ai/console/api-keys' },
   { id: 'zai', name: 'Z.ai (GLM)', base: 'https://api.z.ai/api/paas/v4', keysUrl: 'https://z.ai/manage-apikey/apikey-list' },

@@ -1,4 +1,5 @@
 import { spawn } from 'child_process'
+import { randomUUID } from 'crypto'
 import { app } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
@@ -852,7 +853,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     const key = apiKey(apiProviderOf(settings).id)!
     const model = run.model ?? settings.apiModel!
     const info = await apiModelInfo(settings)
-    endpoint = { url: `${base}/chat/completions`, headers: apiHeaders(settings, key), model, context: info.contextLength, contextKnown: true, prices: info.prices, name }
+    // One session id for the whole run (OpenCode Go asks for a stable one per conversation).
+    endpoint = { url: `${base}/chat/completions`, headers: apiHeaders(settings, key, randomUUID()), model, context: info.contextLength, contextKnown: true, prices: info.prices, name }
   } else {
     const status = await lmStudioStatus(base, localServerOf(settings))
     if (!status.running) return fail(status.error ?? `${name} is not running.`, 0)

@@ -1,6 +1,6 @@
 {
   "name": "vibeapp",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Starwright: a coding control center for Claude Code, Codex, an API model and a local model working together",
   "main": "./out/main/index.js",
   "author": "Chris",
