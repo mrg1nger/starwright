@@ -2,6 +2,10 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.51.2 (2026-12-25)
+
+- **Claude Agent SDK 0.3.358** (Claude Code 2.1.358), up from 0.3.332. Its new SavePlugin tool, for Claude's own app, isn't offered in Starwright. Claude Code's own tool descriptions are longer in this version, so what Claude reads on every request grew from about 23,000 to about 29,000 tokens. It's mostly cached after the first message.
+
 ## 0.51.1 (2026-12-25)
 
 - **Cline can answer questions and make plans again.** Newer versions of Cline refuse a one-off run in a folder that isn't on Cline's own trusted list, so a question or a plan given to Cline (and a review by Cline) stopped with "is not a trusted folder". Starwright now tells Cline to trust the project you opened. What Cline may do there is still decided by Starwright's rules. Building wasn't affected.

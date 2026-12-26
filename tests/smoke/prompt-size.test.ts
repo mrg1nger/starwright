@@ -22,9 +22,11 @@ import { makeProject, projectId, testSession } from '../support/fixtures'
 // Measured 2026-11-30. Claude Code 2.1.283: ~30,000 tokens (one real request on Haiku: 30,023); Claude
 // Code's own file memory and the tools that don't work in Starwright took ~6,400 of it. Claude Code
 // 2.1.332: 22,096 in a real request on Haiku, after its list of the user's skills (~6,000) was cut.
+// Claude Code 2.1.358 (2026-12-25): ~29,300 counted after SavePlugin (~2,000) was cut; the rest of the
+// growth is its own longer tool descriptions (Bash 1.3k -> 3.7k, Agent 1.0k -> 3.0k, ...). Accepted by the user.
 
 const CHARS_PER_TOKEN = 3.2
-const BUDGET_TOKENS = 23_000
+const BUDGET_TOKENS = 29_500
 
 interface Captured {
   model?: string

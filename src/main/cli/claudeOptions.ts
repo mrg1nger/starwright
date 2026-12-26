@@ -42,5 +42,7 @@ export const NOT_IN_STARWRIGHT = [
   'SendUserMessage',
   'ShareOnboardingGuide',
   'ShowOnboardingRolePicker',
-  'propose_skills'
+  'propose_skills',
+  // Claude Code 2.1.358: saving "mods" for Claude's own app (~2,000 tokens).
+  'SavePlugin'
 ]
