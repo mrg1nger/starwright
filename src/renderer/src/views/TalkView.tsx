@@ -8,7 +8,7 @@ interface TalkViewProps {
 
 const AGENT_PREF_KEY = 'vibeapp.talkAgent'
 
-const ALL_AGENTS: TalkAgent[] = ['claude', 'codex', 'cline', 'local']
+const ALL_AGENTS: TalkAgent[] = ['claude', 'codex', 'api', 'local']
 
 function readAgentPref(): TalkAgent {
   try {
@@ -23,28 +23,28 @@ function newId(): string {
   return crypto.randomUUID()
 }
 
-const AGENT_NAMES: Record<TalkAgent, string> = { claude: 'Claude', codex: 'Codex', cline: 'Cline', local: 'Local model' }
+const AGENT_NAMES: Record<TalkAgent, string> = { claude: 'Claude', codex: 'Codex', api: 'API model', local: 'Local model' }
 /** The name inside a sentence ("Ask the local model anything…"). */
 const inSentence = (a: TalkAgent): string => (a === 'local' ? 'the local model' : AGENT_NAMES[a])
 const AGENT_TIPS: Record<TalkAgent, string> = {
   claude: "Send your next message to Claude (your Claude plan)",
   codex: 'Send your next message to Codex (your ChatGPT plan)',
-  cline: 'Send your next message to Cline (your ClinePass plan)',
+  api: 'Send your next message to the API model (paid per use, within your spending limit)',
   local: 'Send your next message to the local model (free, on this computer)'
 }
 
-/** A general chat that isn't tied to any project, with Claude, Codex, Cline or the local model answering. */
+/** A general chat that isn't tied to any project, with Claude, Codex, the API model or the local model answering. */
 function TalkView({ onError }: TalkViewProps) {
   const [list, setList] = useState<TalkSummary[]>([])
   const [activeId, setActiveId] = useState<string>(newId)
   const [conversation, setConversation] = useState<TalkConversation | null>(null)
   const [chosen, setAgent] = useState<TalkAgent>(readAgentPref)
-  // Cline and the local model are offered only when they're set up (null: still looking).
+  // The API model and the local model are offered only when they're set up (null: still looking).
   const [ready, setReady] = useState<TalkAgentsReady | null>(null)
   useEffect(() => {
-    window.vibe.talk.agents().then(setReady).catch(() => setReady({ cline: false, local: false }))
+    window.vibe.talk.agents().then(setReady).catch(() => setReady({ api: false, local: false }))
   }, [])
-  const offered = ALL_AGENTS.filter((a) => (a === 'cline' || a === 'local' ? (ready ? ready[a] : a === chosen) : true))
+  const offered = ALL_AGENTS.filter((a) => (a === 'api' || a === 'local' ? (ready ? ready[a] : a === chosen) : true))
   const agent: TalkAgent = offered.includes(chosen) ? chosen : 'claude'
   const [input, setInput] = useState('')
   const [pendingText, setPendingText] = useState<string | null>(null)

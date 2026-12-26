@@ -135,7 +135,7 @@ test('the last agent failing with changes offers to remove them; a success or a 
   const { tryInOrder } = await import('../../src/main/delegation/codexTool')
   const left: unknown[] = []
   const out = (ok: boolean, changed: number) => ({
-    content: [{ type: 'text' as const, text: ok ? 'Done.' : 'Cline timed out.' }],
+    content: [{ type: 'text' as const, text: ok ? 'Done.' : 'API model timed out.' }],
     isError: !ok,
     outcome: { ok, stopped: false, changed, before: 'b'.repeat(40), after: 'a'.repeat(40), files: changed ? ['x.js', 'y.js'] : [] }
   })

@@ -7,6 +7,7 @@ import type { HandoffAgent } from '@shared/handoff'
 
 const MENTIONS: Record<HandoffAgent, RegExp> = {
   Codex: /\bcodex\b/i,
+  'API model': /\bapi model\b/i,
   Cline: /\bcline\b/i,
   'Local model': /\blocal (model|llm|agent)\b|\blm ?studio\b/i
 }

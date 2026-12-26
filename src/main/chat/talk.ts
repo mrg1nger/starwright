@@ -1,10 +1,9 @@
 import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { rmSync } from 'fs'
 import type { TalkAgent, TalkAgentsReady, TalkConversation } from '@shared/types'
-import { clineModelFor } from '../cli/clineAcp'
-import { clineUnavailable, resolveClineLaunch, runCline } from '../cli/clineExec'
+import { apiChat, apiStatus } from '../api/apiService'
+import { apiProviderOf } from '@shared/apiProviders'
 import { lmStudioAvailable, runLmStudio } from '../cli/lmStudio'
 import { localServerModel, localServerName, modelLabel } from '@shared/localServer'
 import { WEB_RULE } from '../memory/context'
@@ -20,16 +19,16 @@ const SYSTEM = `You are a friendly, knowledgeable assistant inside Starwright, a
  * Who the answering agent is, and that the chat is shared. Without it each agent only had the
  * general instructions above and the earlier replies to go by, and took on another's name.
  */
-export function talkIdentity(agent: TalkAgent, model?: string | null, server = 'LM Studio'): string {
+export function talkIdentity(agent: TalkAgent, model?: string | null, server = 'LM Studio', service = 'an AI service'): string {
   const self = {
     claude: `You are Claude, made by Anthropic${model ? `, running as the "${model}" model` : ''}.`,
     codex: `You are Codex, OpenAI's coding agent${model ? `, running the model ${model}` : ''}.`,
-    cline: `You are Cline, an open-source AI agent, running the model ${model ?? 'chosen in Starwright'} on the user's ClinePass plan. You are not Claude or Codex. If asked what model you are, say Cline running ${model ?? 'that model'}, and go by the model's name for who made it.`,
-    local: `You are the local model: ${model ? modelLabel(model) : `the model loaded in ${server}`}, running in ${server} on the user's own computer. You are not Claude, Codex or Cline.`
+    api: `You are the API model: ${model ?? 'the model chosen in Starwright'}, reached through ${service} with the user's own API key. You are not Claude or Codex. If asked what model you are, say ${model ?? 'that model'}, and go by the model's name for who made it.`,
+    local: `You are the local model: ${model ? modelLabel(model) : `the model loaded in ${server}`}, running in ${server} on the user's own computer. You are not Claude, Codex or the API model.`
   }[agent]
   return [
     self,
-    `This chat is shared between four different AI agents: Claude (Anthropic), Codex (OpenAI), Cline (models on the ClinePass plan) and a local model in ${server}. The user can switch who answers at any time, and each sees the whole conversation.`,
+    `This chat is shared between four different AI agents: Claude (Anthropic), Codex (OpenAI), the API model (${model && agent === 'api' ? model : 'a model'} on ${service}) and a local model in ${server}. The user can switch who answers at any time, and each sees the whole conversation.`,
     'In the conversation, each earlier reply is marked with the agent that wrote it. A reply marked "another agent, not you" was written by a different AI: never take on its name or what it said about itself, and if it got wrong how this chat works (for example, claiming the agent names are only labels), say so plainly.'
   ].join('\n')
 }
@@ -39,7 +38,7 @@ async function talkModel(agent: TalkAgent): Promise<string | null> {
   const settings = getSettings()
   if (agent === 'claude') return settings.claudeModel ?? null
   if (agent === 'codex') return settings.codexModel ?? null
-  if (agent === 'cline') return (await clineModelFor('handoff').catch(() => undefined)) ?? null
+  if (agent === 'api') return settings.apiModel ?? null
   return localServerModel(settings)
 }
 
@@ -81,11 +80,10 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
   try {
     const prompt = talkPrompt(withQuestion, agent)
     const model = await talkModel(agent)
-    // Claude and Codex can look things up on the web. Cline can't: run without a window it uses its
-    // "yolo" tool set, which has no web tools whatever its settings say (Cline 3.0.76). Nor can the local model.
+    // Claude and Codex can look things up on the web. The API model and the local model can't (no tools here).
     const web = getSettings().webSearch && (agent === 'claude' || agent === 'codex')
-    const system = `${SYSTEM}\n\n${talkIdentity(agent, model, localServerName(getSettings()))}${web ? `\n\n${WEB_RULE}` : ''}`
-    // Cline and the local model record their own usage (even for a failed answer).
+    const system = `${SYSTEM}\n\n${talkIdentity(agent, model, localServerName(getSettings()), apiProviderOf(getSettings()).name)}${web ? `\n\n${WEB_RULE}` : ''}`
+    // The API model and the local model record their own usage (even for a failed answer).
     let answer: { text: string; counts?: Parameters<typeof recordUsage>[3] }
     if (agent === 'claude') {
       try {
@@ -114,8 +112,8 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
         abort,
         web
       })
-    } else if (agent === 'cline') {
-      answer = await askCline(prompt, system, model, abort)
+    } else if (agent === 'api') {
+      answer = await askApi(prompt, system, abort)
     } else {
       answer = await askLocal(prompt, system, abort)
     }
@@ -129,30 +127,15 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
   }
 }
 
-/** Cline, on the user's ClinePass plan: one answer, no tools (it reads the conversation and replies). */
-async function askCline(prompt: string, system: string, model: string | null, abort: AbortController): Promise<{ text: string }> {
-  const why = clineUnavailable()
-  if (why) throw new Error(`Cline can't answer right now (${why}). Pick another agent to keep chatting.`)
-  const cwd = mkdtempSync(join(tmpdir(), 'vibeapp-chat-cline-'))
-  try {
-    const result = await runCline({
-      prompt,
-      mode: 'helper',
-      cwd,
-      model: model ?? undefined,
-      thinking: 'none',
-      system: `${system}\nYou have no tools and need none: the conversation is in the message.`,
-      timeoutMs: 5 * 60_000,
-      signal: abort.signal
-    })
-    recordUsage(undefined, 'chat', 'cline', result.usage)
-    if (abort.signal.aborted) throw new Error('Stopped.')
-    if (!result.ok) throw new Error(result.error ?? "Cline couldn't answer.")
-    if (!result.text.trim()) throw new Error('Cline returned no answer.')
-    return { text: result.text.trim() }
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
-  }
+/** The API model, on the service the user gave a key for: one answer, no tools (counted in this month's spending). */
+async function askApi(prompt: string, system: string, abort: AbortController): Promise<{ text: string }> {
+  const status = apiStatus()
+  if (!status.ready) throw new Error(`The API model can't answer right now (${status.reason}). Pick another agent to keep chatting.`)
+  const result = await apiChat({ system, prompt, temperature: 0.6, timeoutMs: 5 * 60_000, signal: abort.signal })
+  recordUsage(undefined, 'chat', 'api', result.usage)
+  if (abort.signal.aborted) throw new Error('Stopped.')
+  if (!result.text) throw new Error('The API model returned no answer.')
+  return { text: result.text }
 }
 
 /** The local model (LM Studio or llama.cpp): free, on this computer. */
@@ -171,13 +154,10 @@ async function askLocal(prompt: string, system: string, abort: AbortController):
   }
 }
 
-/** Which of Cline and the local model the Chat tab can offer (Claude and Codex are always offered). */
+/** Which of the API model and the local model the Chat tab can offer (Claude and Codex are always offered). */
 export async function talkAgentsReady(): Promise<TalkAgentsReady> {
-  const [cline, local] = await Promise.all([
-    resolveClineLaunch().then((launch) => !!launch).catch(() => false),
-    lmStudioAvailable().catch(() => false)
-  ])
-  return { cline, local }
+  const local = await lmStudioAvailable().catch(() => false)
+  return { api: apiStatus().ready, local }
 }
 
 export function getTalk(id: string): TalkConversation | undefined {

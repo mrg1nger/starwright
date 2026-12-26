@@ -3,22 +3,18 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { stopHostedCline } from '../../src/main/cli/clineAcp'
-import { runCline } from '../../src/main/cli/clineExec'
 import { forgetLmStudioStatus, lmStudioStatus } from '../../src/main/cli/lmStudio'
 import { runLocalAgent } from '../../src/main/local/localAgent'
 import { updateSettings } from '../../src/main/settings/store'
 import type { ActiveExtension } from '../../src/main/extensions/store'
 
-// An extension the user gave Cline and the local model, used by the real tools: a tiny tool server
-// that knows a word nothing else does, started from a folder with a space in its name (Cline starts
-// tool servers through a shell that splits those). Cline spends a little ClinePass; the local model
+// An extension the user gave the local model, used by the real tools: a tiny tool server
+// that knows a word nothing else does, started from a folder with a space in its name. It costs
 // nothing (skipped without LM Studio running a model).
 
 const MINUTES = 60_000
 const WORD = 'periwinkle-42'
 
-after(() => stopHostedCline())
 
 const SERVER = `let buf = ''
 process.stdin.on('data', (d) => {
@@ -51,13 +47,6 @@ function setUp(): { dir: string; ext: ActiveExtension } {
 }
 
 const TASK = 'Use the secret_word tool from the "Secret word" extension to get the secret word, then reply with just that word. Do not change any files.'
-
-test('Cline uses an extension it was given, started from a folder with a space in its name', { timeout: 6 * MINUTES }, async () => {
-  const { dir, ext } = setUp()
-  const result = await runCline({ prompt: TASK, mode: 'build', cwd: dir, timeoutMs: 5 * MINUTES, extensions: [ext] })
-  assert.ok(result.ok, result.error)
-  assert.match(result.text, new RegExp(WORD), result.text)
-})
 
 test('the local model uses an extension it was given', { timeout: 10 * MINUTES }, async (t) => {
   const status = await lmStudioStatus('http://localhost:1234')

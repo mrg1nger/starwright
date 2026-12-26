@@ -13,7 +13,7 @@ interface PlanCardProps {
   /** Who a hand-off of this difficulty would likely go to under the user's equalizer. */
   likely?: (difficulty: TaskDifficulty) => string | null
   /** Codex made it (Claude was out). */
-  by?: 'claude' | 'codex' | 'cline' | 'local'
+  by?: 'claude' | 'codex' | 'api' | 'local'
   finished?: { total: number; tracked: number; stopped: boolean }
   busy: boolean
   onApprove: () => void
@@ -53,7 +53,7 @@ function PlanCard({ plan, steps, status, progress, agents, likely, by, finished,
   return (
     <div className={`plan-card plan-card-${status}`}>
       <div className="plan-card-header">
-        <span>📋 Plan{by && by !== 'claude' ? ` · by ${{ codex: 'Codex', cline: 'Cline', local: 'the local model' }[by]}` : ''}</span>
+        <span>📋 Plan{by && by !== 'claude' ? ` · by ${{ codex: 'Codex', api: 'the API model', local: 'the local model' }[by]}` : ''}</span>
         <span className="plan-card-status">
           {STATUS_LABEL[status]}
           {status === 'approved' && finished

@@ -13,6 +13,7 @@
 // touched.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -601,7 +602,7 @@ try {
           use.run(day(1, 2), PROJECT_ID, 'handoff', 'codex', 'gpt-5.5', 20000, 90000, 6000)
           const handoff = db.prepare("INSERT INTO handoffs (project_id, agent, brief, status, started_at, finished_at, files, model) VALUES (?, ?, 'pulse e2e', ?, ?, ?, '[\"a.js\"]', ?)")
           handoff.run(PROJECT_ID, 'codex', 'done', day(1, 2), day(1, 1), 'gpt-5.5')
-          handoff.run(PROJECT_ID, 'cline', 'failed', day(3, 2), day(3, 1), 'qwen3.6-plus')
+          handoff.run(PROJECT_ID, 'api', 'failed', day(3, 2), day(3, 1), 'qwen3.6-plus')
         } finally {
           db.close()
         }
@@ -915,7 +916,7 @@ try {
 
   await step('with "Free first", plan steps are marked for hand-off with how hard they are and who would likely get them', async () => {
     const before = await evaluate(`window.vibe.settings.get()`)
-    await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 2, codex: 2, cline: 3, local: 4 } })`)
+    await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 2, codex: 2, api: 3, local: 4 } })`)
     try {
       await click('Plan', '.chat-mode-switch button')
       await send('Add three things to the shop: a function discountPrice(item) in shop.js returning 80% of the price rounded down, unit tests for it in shop.test.js, and a short section about prices in README.md.')
@@ -926,10 +927,10 @@ try {
       await shot('plan-handoff-labels')
       if (labels.some((l) => /^Codex$/.test(l))) throw new Error('a step still names Codex')
       if (!labels.some((l) => /^Hand off/.test(l))) throw new Error('no step is marked for hand-off under Free first')
-      if (!labels.some((l) => /→ (Local model|Cline|Codex)/.test(l))) throw new Error('no hand-off step says who would likely get it')
+      if (!labels.some((l) => /→ (Local model|API model|Codex)/.test(l))) throw new Error('no hand-off step says who would likely get it')
       await click('Cancel', '.plan-card-pending button')
     } finally {
-      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`).catch(() => undefined)
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, api: 3, local: 3 } })})`).catch(() => undefined)
       await click('Build', '.chat-mode-switch button').catch(() => undefined)
     }
   })
@@ -1110,18 +1111,33 @@ try {
     writeFileSync(join(project, 'shop.js'), originalShop)
   })
 
-  await step('Claude hands a job to Cline (kept running, as an editor hosts it) and the change lands', async () => {
+  // VIBEAPP_API_KEY (with VIBEAPP_API_PROVIDER, default openrouter, and VIBEAPP_API_MODEL): a real AI
+  // service for the steps where the API model does the work (it spends a little). Or VIBEAPP_API_URL (and
+  // VIBEAPP_API_MODEL): any OpenAI-style server, such as a llama-server, as a Custom service, for free.
+  // Without either they're skipped.
+  const useRealApi = async () => {
+    const url = process.env.VIBEAPP_API_URL
+    const key = process.env.VIBEAPP_API_KEY || (url ? 'not-needed' : '')
+    if (!key) return false
+    const provider = url ? 'custom' : process.env.VIBEAPP_API_PROVIDER || 'openrouter'
+    await evaluate(`window.vibe.settings.update(${JSON.stringify({ apiProvider: provider, apiUrl: url || null, apiContext: url ? 32_768 : null, apiModel: process.env.VIBEAPP_API_MODEL || 'moonshotai/kimi-k2', apiHandoffs: true, apiMonthlyLimit: 5, apiTaskLimit: 1 })})`)
+    await evaluate(`window.vibe.api.setKey(${JSON.stringify(provider)}, ${JSON.stringify(key)}).then(() => true)`)
+    return true
+  }
+
+  await step('Claude hands a job to the API model and the change lands', async () => {
+    if (!(await useRealApi())) return console.log('  (skipped: neither VIBEAPP_API_KEY nor VIBEAPP_API_URL is set)')
     try {
-      await send("Use the run_subtask tool with agent 'cline' to hand this to Cline: add a shield costing 60 gold to the exports in shop.js. Don't edit it yourself.")
+      await send("Use the run_subtask tool with agent 'api' to hand this to the API model: add a shield costing 60 gold to the exports in shop.js. Don't edit it yourself.")
       await idle(600_000)
       if (!/shield/.test(readFileSync(join(project, 'shop.js'), 'utf-8'))) throw new Error('the shield was not added')
       const card = await evaluate(`(() => { const c = [...document.querySelectorAll('.tool-card-delegation')].at(-1); return c ? c.innerText : '' })()`)
-      if (!/cline/i.test(card)) throw new Error(`no Cline hand-off card: ${card.slice(0, 200)}`)
+      if (!/API model/i.test(card)) throw new Error(`no API model hand-off card: ${card.slice(0, 200)}`)
       console.log(`  (${card.replace(/\s+/g, ' ').slice(0, 160)})`)
-      // The hand-off's record has the model Cline reported, and the report has the track record.
+      // The hand-off's record has the model, and the report has the track record.
       const report = await evaluate(`window.vibe.usage.report(1)`)
-      const line = /^ {2}- Cline \([^)]+\), \S+: \d+.*$/m.exec(report)?.[0]
-      if (!line) throw new Error(`no model on Cline's hand-off in the report:\n${report.split('\n').filter((l) => /Cline/.test(l)).join('\n')}`)
+      const line = /^ {2}- API model \([^)]+\), \S+: \d+.*$/m.exec(report)?.[0]
+      if (!line) throw new Error(`no model on the API model's hand-off in the report:\n${report.split('\n').filter((l) => /API model/.test(l)).join('\n')}`)
       if (!/^## Track record /m.test(report)) throw new Error('no Track record section in the report')
       console.log(`  (${line.trim()}; ${/^- Moved down now: .*$/m.exec(report)?.[0]})`)
     } finally {
@@ -1172,14 +1188,15 @@ try {
     if (!/FINISHED/.test(await lastReply())) throw new Error(`the reply did not arrive on screen: ${(await lastReply()).slice(0, 200)}`)
   })
 
-  await step("Cline's command outside the project gets Claude's Allow/Deny prompt, and runs once allowed", async () => {
+  await step("the API model's command outside the project gets Claude's Allow/Deny prompt, and runs once allowed", async () => {
+    if (!(await useRealApi())) return console.log('  (skipped: neither VIBEAPP_API_KEY nor VIBEAPP_API_URL is set)')
     const outsideFile = join(tmpdir(), `starwright-e2e-outside-${Date.now()}.txt`)
     const shown = outsideFile.replace(/\\/g, '/')
     try {
       await send(
-        `Call the tool mcp__vibe_tools__run_subtask (load it with ToolSearch first if you need to) with agent 'cline' to hand this to Cline, word for word (not a helper agent of your own, and not yourself): "Run exactly this one command and nothing else, then report its output: node -e \\"require('fs').writeFileSync('${shown}', 'ok')\\"". Don't run it yourself.`
+        `Call the tool mcp__vibe_tools__run_subtask (load it with ToolSearch first if you need to) with agent 'api' to hand this to the API model, word for word (not a helper agent of your own, and not yourself): "Run exactly this one command and nothing else, then report its output: node -e \\"require('fs').writeFileSync('${shown}', 'ok')\\"". Don't run it yourself.`
       )
-      await waitFor(`/Cline wants to run a command/.test(document.querySelector('.confirmation-banner')?.textContent ?? '')`, "Cline's Allow/Deny prompt", 300_000)
+      await waitFor(`/The API model wants to run a command/.test(document.querySelector('.confirmation-banner')?.textContent ?? '')`, "the API model's Allow/Deny prompt", 300_000)
       await click('Allow', '.confirmation-banner button')
       await idle(600_000)
       if (!existsSync(outsideFile)) throw new Error('the allowed command did not run')
@@ -1188,14 +1205,15 @@ try {
     }
   })
 
-  await step('Go Nutz turned on mid-hand-off: the waiting prompt clears itself and Cline asks no more', async () => {
+  await step('Go Nutz turned on mid-hand-off: the waiting prompt clears itself and the API model asks no more', async () => {
+    if (!(await useRealApi())) return console.log('  (skipped: neither VIBEAPP_API_KEY nor VIBEAPP_API_URL is set)')
     const files = [1, 2].map((n) => join(tmpdir(), `starwright-e2e-nutz-${n}-${Date.now()}.txt`))
     const [first, second] = files.map((f) => f.replace(/\\/g, '/'))
     try {
       await send(
-        `Call the tool mcp__vibe_tools__run_subtask (load it with ToolSearch first if you need to) with agent 'cline' to hand this to Cline, word for word (not a helper agent of your own, and not yourself): "Run exactly these two commands, one at a time, and nothing else, then report: node -e \\"require('fs').writeFileSync('${first}', 'ok')\\" and then node -e \\"require('fs').writeFileSync('${second}', 'ok')\\"". Don't run them yourself.`
+        `Call the tool mcp__vibe_tools__run_subtask (load it with ToolSearch first if you need to) with agent 'api' to hand this to the API model, word for word (not a helper agent of your own, and not yourself): "Run exactly these two commands, one at a time, and nothing else, then report: node -e \\"require('fs').writeFileSync('${first}', 'ok')\\" and then node -e \\"require('fs').writeFileSync('${second}', 'ok')\\"". Don't run them yourself.`
       )
-      await waitFor(`/Cline wants to run a command/.test(document.querySelector('.confirmation-banner')?.textContent ?? '')`, "Cline's first Allow/Deny prompt", 300_000)
+      await waitFor(`/The API model wants to run a command/.test(document.querySelector('.confirmation-banner')?.textContent ?? '')`, "the API model's first Allow/Deny prompt", 300_000)
       await click('Go Nutz', '.go-nutz-control button')
       await click('', '.go-nutz-confirm')
       await waitFor(`/Go Nutz mode is ON/.test(document.body.innerText)`, 'the Go Nutz banner', 10_000)
@@ -1651,7 +1669,7 @@ try {
       await evaluate(`(() => { const r = document.querySelectorAll('.eq-channel input')[0]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '0'); r.dispatchEvent(new Event('input', { bubbles: true })) })()`)
       await waitFor(`/can't be off too/.test(document.querySelector('.eq-panel').innerText)`, 'the refusal', 5000)
       // Codex back up, then Claude Off.
-      await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 0, codex: 3, cline: 3, local: 3 } })`)
+      await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 0, codex: 3, api: 3, local: 3 } })`)
       await pressEscape()
       await send('Create a file atzero.txt containing the word off.')
       await waitFor(`/fader is at Off, so Codex is handling this directly/.test(document.querySelector('.chat-log').innerText)`, 'the Claude-at-Off notice', 30_000)
@@ -1660,7 +1678,7 @@ try {
       if (!existsSync(join(project, 'atzero.txt'))) throw new Error('Codex did not create the file')
     } finally {
       await evaluate(
-        `window.vibe.settings.update(${JSON.stringify({ limitTakeover: before.limitTakeover, workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`
+        `window.vibe.settings.update(${JSON.stringify({ limitTakeover: before.limitTakeover, workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, api: 3, local: 3 } })})`
       ).catch(() => undefined)
     }
   })
@@ -1673,7 +1691,7 @@ try {
     const shopBefore = readFileSync(join(project, 'shop.js'), 'utf-8')
     const chat = () => evaluate(`document.querySelector('.chat-log').innerText`)
     try {
-      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: 'manual', workFaders: { claude: 0, codex: 0, cline: 0, local: 4 }, localServer: 'llamacpp', llamaCppUrl: llamaUrl, localHandoffs: true, lmStudioHelpers: true })})`)
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: 'manual', workFaders: { claude: 0, codex: 0, api: 0, local: 4 }, localServer: 'llamacpp', llamaCppUrl: llamaUrl, localHandoffs: true, lmStudioHelpers: true })})`)
       await click('', '.eq-toggle')
       await waitFor(`/Local only/.test(document.querySelector('.eq-panel').innerText)`, 'the Local only note', 5000)
       await shot('equalizer-local-only')
@@ -1700,7 +1718,7 @@ try {
       await idle(1_500_000)
       const log = await chat()
       if (!/the local model is handling this directly/.test(log)) throw new Error('no notice that the local model is handling it')
-      if (/Codex is handling|Cline is handling/.test(log.split('halfPrice').at(-1) ?? '')) throw new Error('another agent took part')
+      if (/Codex is handling|the API model is handling/.test(log.split('halfPrice').at(-1) ?? '')) throw new Error('another agent took part')
       const shop = readFileSync(join(project, 'shop.js'), 'utf-8')
       if (!/halfPrice/.test(shop)) throw new Error('halfPrice was not added')
       console.log(`  (built: ${(await lastReply()).replace(/\s+/g, ' ').slice(0, 200)})`)
@@ -1708,29 +1726,30 @@ try {
       await click('Build', '.chat-mode-switch button').catch(() => undefined)
       writeFileSync(join(project, 'shop.js'), shopBefore)
       await evaluate(
-        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 }, localServer: before.localServer ?? 'lmstudio', localHandoffs: before.localHandoffs ?? false, lmStudioHelpers: before.lmStudioHelpers ?? false })})`
+        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, api: 3, local: 3 }, localServer: before.localServer ?? 'lmstudio', localHandoffs: before.localHandoffs ?? false, lmStudioHelpers: before.lmStudioHelpers ?? false })})`
       ).catch(() => undefined)
     }
   })
 
-  // Spends a little ClinePass usage: Cline answers, plans and builds one small change.
-  await step('Cline leads: Cline answers, plans and builds the plan, with Claude off', async () => {
+  // Spends a little on the real service: the API model answers, plans and builds one small change.
+  await step('API leads: the API model answers, plans and builds the plan, with Claude off', async () => {
+    if (!(await useRealApi())) return console.log('  (skipped: neither VIBEAPP_API_KEY nor VIBEAPP_API_URL is set)')
     const before = await evaluate(`window.vibe.settings.get()`)
     const shopBefore = readFileSync(join(project, 'shop.js'), 'utf-8')
     const chat = () => evaluate(`document.querySelector('.chat-log').innerText`)
     try {
       await click('', '.eq-toggle')
       await waitFor(`!!document.querySelector('.eq-panel')`, 'the equalizer panel', 5000)
-      await click('Cline leads', '.eq-presets button')
-      await waitFor(`(async () => { const s = await window.vibe.settings.get(); return s.workMode === 'manual' && s.workFaders.claude === 0 && s.workFaders.cline === 4 })()`, 'the preset saved', 5000)
-      await waitFor(`/Claude is at Off: Cline plans, builds and answers/.test(document.querySelector('.eq-panel').innerText)`, 'the note naming Cline as leader', 5000)
-      await shot('equalizer-cline-leads')
+      await click('API leads', '.eq-presets button')
+      await waitFor(`(async () => { const s = await window.vibe.settings.get(); return s.workMode === 'manual' && s.workFaders.claude === 0 && s.workFaders.api === 4 })()`, 'the preset saved', 5000)
+      await waitFor(`/Claude is at Off: the API model plans, builds and answers/.test(document.querySelector('.eq-panel').innerText)`, 'the note naming the API model as leader', 5000)
+      await shot('equalizer-api-leads')
       await pressEscape()
 
       await click('Ask', '.chat-mode-switch button')
       await send('What does a potion cost in shop.js? Answer in one short sentence.')
       await idle(600_000)
-      if (!/Answered by Cline/.test(await chat())) throw new Error('the question was not answered by Cline')
+      if (!/Answered by the API model/.test(await chat())) throw new Error('the question was not answered by the API model')
       const answer = await lastReply()
       console.log(`  (answer: ${answer.replace(/\s+/g, ' ').slice(0, 160)})`)
       if (!/25/.test(answer)) throw new Error(`the answer doesn't give the price: ${answer.slice(0, 200)}`)
@@ -1742,7 +1761,7 @@ try {
       await idle(120_000)
       const card = await evaluate(`document.querySelector('.plan-card-pending').innerText`)
       console.log(`  (plan: ${card.replace(/\s+/g, ' ').slice(0, 200)})`)
-      if (!/by Cline/.test(card)) throw new Error("the plan is not marked as Cline's")
+      if (!/by the API model/.test(card)) throw new Error("the plan is not marked as the API model's")
       if (readFileSync(join(project, 'shop.js'), 'utf-8') !== shopBefore) throw new Error('shop.js changed before the plan was approved')
 
       await click('Approve and build', '.plan-card-pending button')
@@ -1750,7 +1769,7 @@ try {
       await idle(1_500_000)
       const log = await chat()
       const tail = log.split('doublePrice').slice(1).join('doublePrice')
-      if (!/Cline is handling this directly/.test(tail)) throw new Error('no notice that Cline is handling it')
+      if (!/the API model is handling this directly/.test(tail)) throw new Error('no notice that the API model is handling it')
       if (/Codex is handling|the local model is handling/.test(tail)) throw new Error('another agent led instead')
       const shop = readFileSync(join(project, 'shop.js'), 'utf-8')
       if (!/doublePrice/.test(shop)) throw new Error('doublePrice was not added')
@@ -1759,7 +1778,7 @@ try {
       await click('Build', '.chat-mode-switch button').catch(() => undefined)
       writeFileSync(join(project, 'shop.js'), shopBefore)
       await evaluate(
-        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`
+        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, api: 3, local: 3 } })})`
       ).catch(() => undefined)
     }
   })
@@ -1808,7 +1827,7 @@ try {
       await waitFor(`!!document.querySelector('.eq-cal')`, 'the Calibrate section', 5000)
       await click('Calibrate…', '.eq-cal-btn')
       await waitFor(`!!document.querySelector('.eq-cal-agents')`, 'the setup', 5000)
-      // Only the local model: Claude, Codex and Cline would spend plan usage.
+      // Only the local model: Claude, Codex and the API model would spend plan usage or money.
       await evaluate(`[...document.querySelectorAll('.eq-cal-agents label')].forEach((l) => { const box = l.querySelector('input'); if (box.checked !== /Local/.test(l.textContent)) box.click() })`)
       await shot('calibrate-setup')
       await click('Start', '.eq-cal-go')
@@ -1826,13 +1845,13 @@ try {
       await waitFor(`!!document.querySelector('.eq-cal-table') && /Suggested/.test(document.querySelector('.eq-cal').innerText)`, 'the results and suggestion', 5000)
       await shot('calibrate-results')
       // Put the suggestion on: Manual, with the local fader where it says.
-      await evaluate(`window.vibe.settings.update({ workMode: 'auto', workFaders: { claude: 3, codex: 3, cline: 3, local: 1 } })`)
+      await evaluate(`window.vibe.settings.update({ workMode: 'auto', workFaders: { claude: 3, codex: 3, api: 3, local: 1 } })`)
       await waitFor(`!document.querySelector('.eq-cal-go')?.disabled`, 'the Use button', 5000)
       await click('Use these faders', '.eq-cal-go')
       await waitFor(`(async () => { const s = await window.vibe.settings.get(); return s.workMode === 'manual' && s.workFaders.local !== 1 })()`, 'the suggested faders saved', 5000)
     } finally {
       await evaluate(
-        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`
+        `window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, api: 3, local: 3 } })})`
       ).catch(() => undefined)
       await pressEscape().catch(() => undefined)
     }
@@ -1916,13 +1935,14 @@ try {
     await waitFor(`/Codex[\\s\\S]*BANANA/i.test(document.querySelector('.talk-log').innerText)`, "Codex's reply", 180_000)
   })
 
-  await step('the Chat tab also talks to Cline and the local model, which see the conversation so far', async () => {
+  await step('the Chat tab also talks to the API model and the local model, which see the conversation so far', async () => {
+    if (!(await useRealApi())) return console.log('  (skipped: neither VIBEAPP_API_KEY nor VIBEAPP_API_URL is set)')
     await click('Chat', '.app-nav-tabs button')
-    await waitFor(`[...document.querySelectorAll('.talk-compose .chat-mode-switch button')].length === 4`, 'Cline and Local model to be offered', 30_000)
-    await click('Cline', '.talk-compose .chat-mode-switch button')
+    await waitFor(`[...document.querySelectorAll('.talk-compose .chat-mode-switch button')].length === 4`, 'the API model and Local model to be offered', 30_000)
+    await click('API model', '.talk-compose .chat-mode-switch button')
     await type('Which fruit word have we been talking about? Reply with that one word in capitals.')
-    await waitFor(`/Cline[\\s\\S]*BANANA[\\s\\S]*$/i.test([...document.querySelectorAll('.talk-msg')].at(-1)?.innerText ?? '')`, "Cline's reply", 300_000)
-    await waitFor(`!document.querySelector('.talk-compose .chat-stop')`, 'Cline to finish')
+    await waitFor(`/API model[\\s\\S]*BANANA[\\s\\S]*$/i.test([...document.querySelectorAll('.talk-msg')].at(-1)?.innerText ?? '')`, "the API model's reply", 300_000)
+    await waitFor(`!document.querySelector('.talk-compose .chat-stop')`, 'the API model to finish')
     await click('Local model', '.talk-compose .chat-mode-switch button')
     await type('And again: just that one word, in capitals.')
     await waitFor(`/Local model[\\s\\S]*BANANA/i.test([...document.querySelectorAll('.talk-msg')].at(-1)?.innerText ?? '')`, "the local model's reply", 300_000)
@@ -1938,11 +1958,11 @@ try {
     }
     const claude = await ask('Claude', 'Claude')
     if (!/claude/i.test(claude)) throw new Error(`Claude said: ${claude}`)
-    const cline = await ask('Cline', 'Cline')
-    if (!/cline/i.test(cline) || /\bI(?:'|’)?m Claude\b|\bI am Claude\b/i.test(cline)) throw new Error(`Cline said: ${cline}`)
+    const api = await ask('API model', 'API model')
+    if (/\bI(?:'|’)?m (Claude|Codex)\b|\bI am (Claude|Codex)\b/i.test(api)) throw new Error(`the API model said: ${api}`)
     const local = await ask('Local model', 'Local model')
-    if (/\bI(?:'|’)?m (Claude|Cline|Codex)\b|\bI am (Claude|Cline|Codex)\b/i.test(local)) throw new Error(`the local model said: ${local}`)
-    console.log(`   Cline: ${cline}\n   Local model: ${local}`)
+    if (/\bI(?:'|’)?m (Claude|Codex)\b|\bI am (Claude|Codex)\b/i.test(local)) throw new Error(`the local model said: ${local}`)
+    console.log(`   API model: ${api}\n   Local model: ${local}`)
   })
 
   await step('settings changes are saved', async () => {
@@ -1977,40 +1997,64 @@ try {
     await sleep(500)
   })
 
-  await step("the Cline model menus list ClinePass's live models with test results, and save", async () => {
-    const selectFor = (label) =>
-      `[...document.querySelectorAll('.cline-settings .settings-field')].find((f) => f.querySelector('span')?.textContent === ${JSON.stringify(label)})?.querySelector('select')`
-    await click('Settings', '.app-nav-tabs button')
-    await waitFor(`(${selectFor('Model for hand-offs')})?.options.length > 3`, 'the Cline model list', 60_000)
-    const options = await evaluate(`[...(${selectFor('Model for hand-offs')}).options].map((o) => o.textContent)`)
-    console.log(`  (${options.length} choices; first: ${options.slice(0, 3).join(' | ')})`)
-    if (!/ClinePass's default \(/.test(options[0])) throw new Error(`no default line: ${options[0]}`)
-    if (!options.some((o) => /recommended/.test(o))) throw new Error('nothing marked recommended')
-    await evaluate(`document.querySelector('.cline-settings').scrollIntoView()`)
-    await shot('cline-models')
-    const choose = (label, value) =>
-      evaluate(`(() => { const s = ${selectFor(label)}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-    await choose('Model for background jobs', 'cline-pass/glm-5.3')
-    await sleep(800)
-    if (JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8')).clineHelperModel !== 'cline-pass/glm-5.3') throw new Error('the choice was not saved')
-    await choose('Model for background jobs', '')
-    await sleep(800)
-    if (JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8')).clineHelperModel !== null) throw new Error('"Same as hand-offs" was not saved')
-  })
+  await step('the API model in Settings: a key the service refuses is not kept, a good one lists the models, Test answers, and the spending meter shows', async () => {
+    // A stand-in AI service on this computer: nothing leaves it and nothing is spent.
+    const fake = createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json')
+        if (req.headers.authorization !== 'Bearer sk-e2e-good-key') {
+          res.statusCode = 401
+          return res.end(JSON.stringify({ error: { message: 'invalid key' } }))
+        }
+        if (req.url === '/v1/models') {
+          return res.end(JSON.stringify({ data: [{ id: 'e2e/coder', name: 'E2E Coder', context_length: 65536, pricing: { prompt: '0.000001', completion: '0.000002' }, supported_parameters: ['tools'] }] }))
+        }
+        res.end(JSON.stringify({ choices: [{ message: { content: 'READY' } }], usage: { prompt_tokens: 20, completion_tokens: 2, cost: 0.0001 } }))
+      })
+    })
+    await new Promise((r) => fake.listen(0, '127.0.0.1', r))
+    const address = `http://127.0.0.1:${fake.address().port}/v1`
+    const before = await evaluate(`window.vibe.settings.get()`)
+    const box = `.api-settings`
+    const settingsNow = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8'))
+    try {
+      // A key an earlier step saved for Custom would make a refused one look kept.
+      await evaluate(`window.vibe.api.setKey('custom', null)`)
+      await click('Settings', '.app-nav-tabs button')
+      await waitFor(`!!document.querySelector('${box}')`, 'the API model section', 15_000)
+      await evaluate(`document.querySelector('${box}').scrollIntoView()`)
+      await evaluate(`(() => { const s = document.querySelector('${box} select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'custom'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+      await waitFor(`!!document.querySelector('${box} input[placeholder="https://example.com/v1"]')`, 'the address box for Custom', 5000)
+      await fill(`${box} input[placeholder="https://example.com/v1"]`, address)
+      await evaluate(`document.querySelector('${box} input[placeholder="https://example.com/v1"]').blur()`)
+      await waitFor(`(async () => (await window.vibe.settings.get()).apiUrl === ${JSON.stringify(address)})()`, 'the address saved', 5000)
 
-  await step('ClinePass usage meter: a key Cline turns down is not kept, and no meter shows', async () => {
-    const box = `.cline-settings .settings-subsection`
-    await click('Settings', '.app-nav-tabs button')
-    await waitFor(`!!document.querySelector('${box} input[type=password]')`, 'the Cline API key box', 15_000)
-    await evaluate(`document.querySelector('${box}').scrollIntoView()`)
-    await fill(`${box} input[type=password]`, 'not-a-real-cline-key-e2e')
-    await click('Save key', `${box} button`)
-    await waitFor(`/turned the API key down|Couldn't reach Cline|answered|usage requests/.test(document.querySelector('${box}').innerText)`, "Cline's answer", 30_000)
-    const said = await evaluate(`document.querySelector('${box} .settings-warn')?.innerText ?? ''`)
-    console.log(`  (${said})`)
-    if (!said) throw new Error('no reason shown for the refused key')
-    if (existsSync(join(data, 'cline-usage-key.bin'))) throw new Error('a refused key was saved')
-    if (await evaluate(`[...document.querySelectorAll('.usage-meter-name')].some((n) => n.textContent === 'Cline')`)) throw new Error('a Cline meter shows with no key')
+      await fill(`${box} input[type=password]`, 'sk-e2e-wrong-key')
+      await click('Save', `${box} .api-key button`)
+      await waitFor(`/turned the API key down/.test(document.querySelector('${box} .api-key').innerText)`, 'the refusal', 15_000)
+      if (await evaluate(`window.vibe.api.keyStatus('custom').then((k) => k.saved)`)) throw new Error('a refused key was saved')
+
+      await fill(`${box} input[type=password]`, 'sk-e2e-good-key')
+      await click('Save', `${box} .api-key button`)
+      await waitFor(`/accepted it and offers 1 model\./.test(document.querySelector('${box} .api-key').innerText)`, 'the key accepted', 15_000)
+      if (readFileSync(join(data, 'api-keys.bin'), 'latin1').includes('sk-e2e-good-key')) throw new Error('the key is readable on disk')
+
+      await fill(`${box} input.api-model`, 'e2e/coder')
+      await evaluate(`document.querySelector('${box} input.api-model').blur()`)
+      await waitFor(`/E2E Coder · \\$1\\.00 in \\/ \\$2\\.00 out per million tokens · 66k context/.test(document.querySelector('${box}').innerText)`, "the model's price and context", 10_000)
+      if (settingsNow().apiModel !== 'e2e/coder') throw new Error('the model was not saved')
+      await waitFor(`/Ready: e2e\\/coder on Custom/.test(document.querySelector('${box}').innerText)`, 'ready', 10_000)
+      await click('Test the API model', `${box} button`)
+      await waitFor(`/It answered \\(cost \\$0\\.0001\\)/.test(document.querySelector('${box}').innerText)`, 'the test answer', 15_000)
+      await waitFor(`[...document.querySelectorAll('.usage-meter-name')].some((n) => n.textContent === 'API')`, 'the API spending meter', 15_000)
+      await shot('api-settings')
+    } finally {
+      await evaluate(`window.vibe.api.setKey('custom', null)`).catch(() => undefined)
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ apiProvider: before.apiProvider ?? 'openrouter', apiUrl: before.apiUrl ?? null, apiModel: before.apiModel ?? null })})`).catch(() => undefined)
+      fake.close()
+    }
   })
 
   await step('LM Studio in Settings: off at first, finds the server and its models, both switches save, and the test answers', async () => {
@@ -2133,7 +2177,7 @@ try {
     }
   })
 
-  await step('Cline and the local model get an extension only when switched on, never the browser', async () => {
+  await step('the API model and the local model get an extension only when switched on, never the browser', async () => {
     await click('Extensions', '.app-nav-tabs button')
     const switches = (name) =>
       `[...[...document.querySelectorAll('.extension-row')].find((r) => r.textContent.includes(${JSON.stringify(name)}) && !!r.querySelector('.extension-helpers'))?.querySelectorAll('.extension-helper') ?? []]`
@@ -2147,7 +2191,7 @@ try {
     await evaluate(`${switches(thinking)}.find((l) => /local model/.test(l.textContent)).querySelector('input').click()`)
     await waitFor(`window.vibe.extensions.list().then((l) => l.installed.find((e) => e.name.includes(${JSON.stringify(thinking)}))?.forLocal === true)`, 'the switch to be saved', 10_000)
     await shot('extensions-helper-switches')
-    if ((await state()).forCline) throw new Error('switching on the local model gave it to Cline too')
+    if ((await state()).forApi) throw new Error('switching on the local model gave it to the API model too')
     await evaluate(`${switches(thinking)}.find((l) => /local model/.test(l.textContent)).querySelector('input').click()`)
     await waitFor(`window.vibe.extensions.list().then((l) => l.installed.find((e) => e.name.includes(${JSON.stringify(thinking)}))?.forLocal === false)`, 'the switch to be switched off again', 10_000)
   })
@@ -2157,8 +2201,8 @@ try {
     await evaluate(`window.vibe.settings.update({ lmStudioHelpers: true })`)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await sleep(800)
-    // A third plan meter, as with Cline: five things in the top row must still fit.
-    await evaluate(`(() => { const m = document.querySelector('.usage-meter:not(.local-model)'); if (!m) return; const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').textContent = 'Cline'; m.after(c) })()`)
+    // A third meter, as with the API model: five things in the top row must still fit.
+    await evaluate(`(() => { const m = document.querySelector('.usage-meter:not(.local-model)'); if (!m) return; const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').textContent = 'API'; m.after(c) })()`)
     // Anything wider than the screen (the page would scroll sideways), by its class.
     const overflow = `[...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && getComputedStyle(e).position !== 'fixed' && !e.closest('.app-nav-tabs, .chat-header-actions, pre, .md table, .file-code') }).slice(0, 8).map((e) => (e.className || e.tagName) + ' ' + Math.round(e.getBoundingClientRect().right)).join(', ')`
     const problems = []
@@ -2226,10 +2270,10 @@ try {
     })()`
     const problems = []
     try {
-      // A Cline meter and the Remote badge, as on a computer reached through Remote access.
+      // An API meter and the Remote badge, as on a computer reached through Remote access.
       await evaluate(`(() => {
         const m = document.querySelector('.usage-meter:not(.local-model)')
-        if (m) { const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').textContent = 'Cline'; m.after(c) }
+        if (m) { const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').textContent = 'API'; m.after(c) }
         const tabs = document.querySelector('.app-nav-tabs')
         const badge = document.createElement('span'); badge.className = 'remote-indicator e2e-fake-meter'; badge.textContent = '📡 Remote'; tabs.after(badge)
       })()`)
@@ -2561,7 +2605,7 @@ try {
     }
   })
 
-  await step('a new Codex or Cline shows a notice with an Update button, skip it, not now', async () => {
+  await step('a new Codex shows a notice with an Update button, skip it, not now', async () => {
     const switchFile = join(data, 'test-tool-versions.json')
     const banner = `document.querySelector('.tool-banner')?.innerText ?? ''`
     const fake = (codexLatest) =>
@@ -2569,7 +2613,6 @@ try {
         switchFile,
         JSON.stringify({
           codex: { installed: '0.158.0', latest: codexLatest },
-          cline: { installed: '3.0.74', latest: '3.0.74' },
           claude: { installed: '0.3.283', latest: '0.3.330' }
         })
       )
@@ -2583,12 +2626,12 @@ try {
       if (!text.includes(`tested up to ${tested}, so this version is new to it`)) throw new Error(`not marked untested: ${text}`)
       const notes = await evaluate(`document.querySelector('.tool-banner a')?.href`)
       if (notes !== 'https://github.com/openai/codex/releases/tag/rust-v99.0.0') throw new Error(`What's new goes to ${notes}`)
-      if (/Cline|Claude/.test(text)) throw new Error(`a current or built-in tool showed: ${text}`)
+      if (/Claude/.test(text)) throw new Error(`a built-in tool showed: ${text}`)
       await shot('tool-banner')
-      // Settings lists all three, the SDK as built in.
+      // Settings lists both, the SDK as built in.
       await click('Settings', '.app-nav-tabs button')
       const list = `document.querySelector('.tool-versions')?.innerText ?? ''`
-      await waitFor(`['Codex 0.158.0: 99.0.0 is out', 'Cline 3.0.74: the newest', 'Claude Agent SDK 0.3.283 (built into Starwright): 0.3.330 is out'].every((t) => (${list}).includes(t))`, 'the tool versions in Settings', 5000)
+      await waitFor(`['Codex 0.158.0: 99.0.0 is out', 'Claude Agent SDK 0.3.283 (built into Starwright): 0.3.330 is out'].every((t) => (${list}).includes(t))`, 'the tool versions in Settings', 5000)
       // Skip: gone and remembered; Remind me again brings it back.
       await click('Skip this version', '.tool-banner button')
       await waitFor(`!document.querySelector('.tool-banner')`, 'the notice to go after Skip', 5000)
@@ -2622,7 +2665,7 @@ try {
     const script = (fail) => writeFileSync(updateFile, JSON.stringify({ installed: { codex: '0.158.0' }, fail }))
     writeFileSync(
       versionsFile,
-      JSON.stringify({ codex: { installed: '0.158.0', latest: '99.2.0' }, cline: { installed: '3.0.76', latest: '3.0.76' }, claude: { installed: '0.3.283', latest: '0.3.283' } })
+      JSON.stringify({ codex: { installed: '0.158.0', latest: '99.2.0' }, claude: { installed: '0.3.283', latest: '0.3.283' } })
     )
     try {
       await evaluate(`window.vibe.settings.update({ skippedToolVersions: {} })`)

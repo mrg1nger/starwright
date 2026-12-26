@@ -5,13 +5,12 @@ import type { ToolId, ToolUpdateState, ToolVersion, ToolVersions } from '@shared
 import { isNewer, TESTED_WITH, toolNotesUrl } from '@shared/update'
 import { getSettings } from '../settings/store'
 import { execCli } from '../cli/execCli'
-import { clineStatus } from '../cli/clineExec'
 import { toolInstalling } from './toolGate'
 
-// Whether there's a newer Codex, Cline or Claude Agent SDK than the one Starwright uses. Never
+// Whether there's a newer Codex or Claude Agent SDK than the one Starwright uses. Never
 // updates by itself: an update can change what Starwright relies on, so the user chooses when
 // (Update in the notice or Settings runs toolUpdate.ts, which checks the new version afterwards).
-// Codex and Cline are installed separately on each computer; the Claude Agent SDK is built into
+// Codex is installed separately on each computer; the Claude Agent SDK is built into
 // Starwright and comes with a Starwright update. The newest versions are asked of the npm registry
 // (each tool's public package page, nothing about this computer sent).
 
@@ -20,7 +19,6 @@ const CHECK_EVERY_MS = 12 * 60 * 60_000
 
 export const TOOL_PACKAGES: Record<ToolId, string> = {
   codex: '@openai/codex',
-  cline: 'cline',
   claude: '@anthropic-ai/claude-agent-sdk'
 }
 
@@ -55,7 +53,6 @@ export async function installedVersion(tool: ToolId): Promise<string | undefined
       return undefined
     }
   }
-  if (tool === 'cline') return (await clineStatus()).version
   try {
     const { stdout } = await execCli('codex', ['--version'], { timeout: 20_000 })
     return versionIn(stdout)
@@ -172,7 +169,7 @@ export function publishToolUpdates(updates: Partial<Record<ToolId, ToolUpdateSta
 /** Looks now (one look at a time). */
 export function checkToolVersions(deps: ToolCheckDeps = testDeps() ?? realDeps): Promise<ToolVersions> {
   // Nothing may start a tool while its files are being replaced: the updater looks again afterwards.
-  if (toolInstalling('codex') || toolInstalling('cline')) return Promise.resolve(state)
+  if (toolInstalling('codex')) return Promise.resolve(state)
   running ??= checkTools(deps)
     .then((next) => {
       // A tool npm couldn't be asked about keeps what was known before.

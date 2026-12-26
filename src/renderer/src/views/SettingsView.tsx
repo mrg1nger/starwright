@@ -6,7 +6,7 @@ import RemoteAccessSettings from '../components/RemoteAccessSettings'
 import BackupSettings from '../components/BackupSettings'
 import ScheduleSettings from '../components/ScheduleSettings'
 import PhoneAlertSettings from '../components/PhoneAlertSettings'
-import ClineSettings from '../components/ClineSettings'
+import ApiSettings from '../components/ApiSettings'
 import LmStudioSettings from '../components/LmStudioSettings'
 import UpdateSettings from '../components/UpdateSettings'
 
@@ -306,7 +306,7 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
           <span>
             Save memory automatically
             <small>
-              After each request a quick background pass (the local model or Cline when one is set up, otherwise Haiku) decides what's worth remembering, so Claude and Codex don't
+              After each request a quick background pass (the local model, or the API model if you let it, otherwise Haiku) decides what's worth remembering, so Claude and Codex don't
               each spend a step on it. Applies to new chats. Saved facts are labelled "Saved automatically" on
               the Memory screen.
             </small>
@@ -324,7 +324,7 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
             <small>
               Claude and Codex look things up online on their own when an answer depends on something current or
               that they aren't sure of (the latest version of something, docs, an unfamiliar error), and say where it
-              came from. Cline and the local model can't search. Applies to new chats and questions.
+              came from. The API model and the local model can't search. Applies to new chats and questions.
             </small>
           </span>
         </label>
@@ -391,7 +391,7 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
             <small>
               A one-line summary of each source file (only for files that changed), so Claude and Codex can find
               where things live with one search instead of exploring the project. Written in the background after
-              requests, by the local model or Cline when one is set up, otherwise by Haiku (a little Claude usage).
+              requests, by the local model (or the API model if you let it), otherwise by Haiku (a little Claude usage).
             </small>
           </span>
         </label>
@@ -429,7 +429,7 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
         </label>
       </section>
 
-      <ClineSettings settings={settings} onSettingsChange={onSettingsChange} />
+      <ApiSettings settings={settings} onSettingsChange={onSettingsChange} />
 
       <LmStudioSettings settings={settings} onSettingsChange={onSettingsChange} />
 

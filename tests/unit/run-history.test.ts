@@ -45,9 +45,9 @@ test("Claude's commands are kept with whether they worked, their output and the 
 
 test("a hand-off's commands are its agent's, once each; other programs' tools and Deploy are kept, Starwright's own tools aren't", () => {
   const c = new RunCollector(() => 'clone a vm')
-  c.take(call('h1', 'mcp__vibe_tools__run_cline_subtask', { task: 'x' }))
+  c.take(call('h1', 'mcp__vibe_tools__run_api_subtask', { task: 'x' }))
   const [run] = c.take(activity('a1', 'npm test', true, '12 passing'))
-  assert.equal(run.agent, 'cline')
+  assert.equal(run.agent, 'api')
   assert.equal(run.output, '12 passing')
   assert.deepEqual(c.take(activity('a1', 'npm test', true, '12 passing')), [], 'the same step again is not a second run')
   assert.deepEqual(c.take(result('h1', true, 'report')), [], "the hand-off's own result is in the hand-off records, not here")

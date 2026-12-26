@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How Starwright works</title>
-<meta name="claude:search" content="An interactive architecture diagram of Starwright, a desktop app that runs Claude Code, Codex, Cline and a local model together on coding projects. Click any part of the map to read what it does, step through one request from the chat box to the finished change, or read each of the nine steps in full with the rules that decide it. Dark diagram with blue boxes and a coral highlighted path, plus smaller figures for hand-offs and shared memory.">
+<meta name="claude:search" content="An interactive architecture diagram of Starwright, a desktop app that runs Claude Code, Codex, an API model and a local model together on coding projects. Click any part of the map to read what it does, step through one request from the chat box to the finished change, or read each of the nine steps in full with the rules that decide it. Dark diagram with blue boxes and a coral highlighted path, plus smaller figures for hand-offs and shared memory.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&display=swap">
 <style>
@@ -97,10 +97,10 @@ a{color:var(--ac2)}
 <section class="band">
 <div class="wrap">
 <h1>How Starwright works</h1>
-<p class="lede">Every screen sends requests through one set of handlers. Claude leads each request. It hands self-contained pieces to Codex, Cline or the local model, and their work is checked before it comes back. All four agents share one project memory, and every change lands in the project as a checkpoint you can undo.</p>
+<p class="lede">Every screen sends requests through one set of handlers. Claude leads each request. It hands self-contained pieces to Codex, the API model or the local model, and their work is checked before it comes back. All four agents share one project memory, and every change lands in the project as a checkpoint you can undo.</p>
 
 <div class="scroll" role="region" aria-label="Starwright system map, scrolls sideways on small screens" tabindex="0">
-<svg class="map" id="map" viewBox="0 0 1200 770" role="img" aria-label="Starwright's parts. Requests come from the desktop window, a paired phone or browser, Claude Code on another computer, or a schedule, and go through one set of handlers to a request sorter and then Claude, which leads. Claude hands work through a router to Codex, Cline or the local model; their results pass checks and come back to Claude. Guards sit between every agent and the project folder and shared memory.">
+<svg class="map" id="map" viewBox="0 0 1200 770" role="img" aria-label="Starwright's parts. Requests come from the desktop window, a paired phone or browser, Claude Code on another computer, or a schedule, and go through one set of handlers to a request sorter and then Claude, which leads. Claude hands work through a router to Codex, the API model or the local model; their results pass checks and come back to Claude. Guards sit between every agent and the project folder and shared memory.">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5a6070"/></marker>
 <marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff7a63"/></marker>
@@ -242,14 +242,14 @@ a{color:var(--ac2)}
 <div>
 <p>For a self-contained piece, Claude calls <code>run_subtask</code> with a clear spec, the kind of task (feature, fix, tests, docs and so on) and how hard it is. The router then puts the available helpers in order.</p>
 <ul>
-<li><b>Simple</b> (moderate tests, boilerplate or docs count as simple): local model, then Cline, then Codex.</li>
-<li><b>Moderate:</b> Codex, then Cline, then the local model.</li>
-<li><b>Hard:</b> Codex, then Cline. The local model doesn't take hard work.</li>
+<li><b>Simple</b> (moderate tests, boilerplate or docs count as simple): local model, then the API model, then Codex.</li>
+<li><b>Moderate:</b> Codex, then the API model, then the local model.</li>
+<li><b>Hard:</b> Codex, then the API model. The local model doesn't take hard work.</li>
 </ul>
 <p>Then the order is adjusted:</p>
 <ul>
 <li>Your equalizer faders reorder it. With equal faders, the agent used least this week goes first.</li>
-<li>A plan under 15% left (Codex or ClinePass) moves that agent to the back.</li>
+<li>Codex's plan under 15% left, or the API model's monthly spending limit nearly reached, moves that agent to the back.</li>
 <li>An agent asked for by name goes first, unless its fader is off.</li>
 </ul>
 </div>
@@ -273,14 +273,14 @@ a{color:var(--ac2)}
 <p>The local model gets a trimmed version of up to 6,000 characters, to fit its context.</p>
 <ul>
 <li><b>Codex</b> runs as <code>codex exec</code> on your ChatGPT plan, behind Starwright's safety hook.</li>
-<li><b>Cline</b> runs its command-line tool on ClinePass, behind a hook policy that refuses anything Starwright doesn't allow.</li>
+<li><b>The API model</b> is Starwright's own agent on a model at the AI service you gave a key for (OpenRouter and others). Starwright carries out each of its actions itself, and refuses anything it doesn't allow.</li>
 <li><b>The local model</b> runs in Starwright's own harness against LM Studio. It has tools to list, read, search, edit and run commands. It reads 400 lines at a time, and old tool output is trimmed to save room. It's told to search memory with recall, and when one of its commands fails, Starwright looks up what memory holds about that command and adds it to the result.</li>
 </ul>
 </div>
 <aside><b>When a helper is refused something</b>
-<p>The refusal goes into its report ("Starwright refused one thing Cline tried: …"), so Claude can ask you or do that part itself.</p>
+<p>The refusal goes into its report ("Starwright refused one thing the API model tried: …"), so Claude can ask you or do that part itself.</p>
 <p>Each helper ends its report with what's worth knowing next time. That goes into memory in step 9.</p></aside>
-<p class="src">Code: <code>cli/codexExec.ts</code>, <code>guard/codexHook.ts</code>, <code>cli/clineExec.ts</code>, <code>cline/hookPolicy.ts</code>, <code>local/localAgent.ts</code></p>
+<p class="src">Code: <code>cli/codexExec.ts</code>, <code>guard/codexHook.ts</code>, <code>local/localAgent.ts</code>, <code>guard/commandPolicy.ts</code>, <code>api/apiService.ts</code></p>
 </article>
 
 <article class="step" id="step-7">
@@ -327,7 +327,7 @@ a{color:var(--ac2)}
 <h3><i>9</i>It lands</h3>
 <div>
 <p>Another snapshot is taken, which makes the message one step you can undo or redo. Changed files get a dot in the Files pane, and named checkpoints and the full history can bring back any earlier state.</p>
-<p>After the request, a cheap background pass (Cline, or Haiku) reads what happened and saves up to 3 things worth remembering, or up to 8 when there were lessons. That includes standing rules you stated ("always…", "from now on…") and mistakes an agent reported. A fact saved again in other words replaces the old one instead of sitting beside it.</p>
+<p>After the request, a cheap background pass (the local model, the API model if you let it, or Haiku) reads what happened and saves up to 3 things worth remembering, or up to 8 when there were lessons. That includes standing rules you stated ("always…", "from now on…") and mistakes an agent reported. A fact saved again in other words replaces the old one instead of sitting beside it.</p>
 <p>If you've turned these on, the project backs up to GitHub, your phone gets an ntfy alert when something waits for you, and plugin hooks run. The request's tokens, agents and models go into the usage report.</p>
 </div>
 <aside><b>Memory upkeep</b>
@@ -399,7 +399,7 @@ a{color:var(--ac2)}
 <section class="band alt">
 <div class="wrap">
 <h2>One memory for every agent</h2>
-<p class="lede">Memory is a SQLite database on your PC. Claude, Codex and Cline reach it through the same memory tool, and a small model on your computer finds facts by meaning, so nothing is sent anywhere to search it.</p>
+<p class="lede">Memory is a SQLite database on your PC. Claude and Codex reach it through the same memory tool (the API and local models search it with recall), and a small model on your computer finds facts by meaning, so nothing is sent anywhere to search it.</p>
 <figure>
 <div class="scroll">
 <svg class="fig" viewBox="0 0 1160 210" style="min-width:820px" role="img" aria-label="Memory loop: agents are given relevant facts found by meaning; they work; each hand-off ends with what was learned, which is saved; background helpers merge duplicates, keep the brief and map the code; facts whose files changed are flagged; a daily health check suggests fixes for you to choose.">
@@ -423,7 +423,7 @@ a{color:var(--ac2)}
 <p class="lede">Not every request goes through all nine steps. These paths skip some of them or replace them.</p>
 <div class="paths">
 <article><h3>Ask</h3><p>One read-only call to Claude or Codex, on a cheaper model. It takes no snapshot, makes no hand-off and has no review. It can look things up in memory and add to your to-do list and notes, but it can't change the project.</p><p class="src">Code: <code>chat/ask.ts</code></p></article>
-<article><h3>Takeover</h3><p>When Claude's plan is used up, Codex takes your requests directly, with the same chat, the same memory and the same checks. Its session restarts after a few requests, carrying over the key facts. When Claude is back, it's told what Codex did. If Codex is out too, Cline takes over, if it's set up.</p><p class="src">Code: <code>orchestrator/takeover.ts</code></p></article>
+<article><h3>Takeover</h3><p>When Claude's plan is used up, Codex takes your requests directly, with the same chat, the same memory and the same checks. Its session restarts after a few requests, carrying over the key facts. When Claude is back, it's told what Codex did. If Codex is out too, the API model takes over, if it's set up.</p><p class="src">Code: <code>orchestrator/takeover.ts</code></p></article>
 <article><h3>Deploy</h3><p>Claude writes a deploy recipe once, from how you've deployed before, and you check it in the Deploy window. After that, Deploy runs the recipe step by step without any AI, then runs a site check, with an optional rollback.</p><p class="src">Code: <code>deploy/deploy.ts</code></p></article>
 <article><h3>Plugins</h3><p>A plugin is a folder with a <code>plugin.json</code>. Nothing in it runs until you approve the exact files. If a file changes, you approve it again. Panels run in a locked-down frame with no internet. Commands run from buttons, hooks or schedules. A plugin that keeps failing is turned off.</p><p class="src">Code: <code>plugins/</code></p></article>
 </div>
@@ -440,7 +440,7 @@ a{color:var(--ac2)}
 <tbody>
 <tr><td>Anthropic</td><td>What Claude reads and writes, and the request sorter's short look at each message</td></tr>
 <tr><td>OpenAI</td><td>What Codex reads and writes</td></tr>
-<tr><td>ClinePass</td><td>Only if Cline is on: excerpts for hand-offs and background memory jobs, each switchable</td></tr>
+<tr><td>The AI service you gave a key for</td><td>Only if the API model is set up: excerpts for its hand-offs and requests, and background memory jobs if you switch those on</td></tr>
 <tr><td>LM Studio</td><td>Hand-offs and chat for the local model, on your PC or one you choose</td></tr>
 <tr><td>GitHub, Vercel</td><td>Your project, when you back up, publish or deploy</td></tr>
 <tr><td>ntfy</td><td>Only if phone alerts are on: a project name and what's waiting, never code or chat</td></tr>
@@ -466,12 +466,12 @@ const N=[
 {id:'bus',x:235,y:150,w:925,h:44,t:'One set of handlers',s:'',d:'Every call the screens can make is registered once, and works the same from the desktop window, a browser or the MCP server. That is why a phone can do anything the window can.',src:'remote/bus.ts, ipc/handlers.ts'},
 {id:'sorter',x:235,y:246,w:340,h:56,t:'Request sorter',s:'Haiku: size, share for helpers',d:'A warm Haiku session labels each message as quick, normal or complex, and judges how much suits a helper. The router turns that into the model to use and a note for Claude. Plain questions go to Ask.',src:'orchestrator/classifier.ts, orchestrator/routing.ts'},
 {id:'claude',x:235,y:316,w:340,h:80,t:'Claude Code',s:'leads: plans, builds, decides',lead:1,d:'Runs through the Claude Agent SDK on your Claude plan. It reads the project memory, plans, builds what it should do itself, and hands the rest off. In Plan mode Starwright itself blocks writes, because the SDK doesn’t.',src:'orchestrator/session.ts, orchestrator/planGuard.ts'},
-{id:'router',x:235,y:414,w:340,h:56,t:'Router',s:'equalizer, plan left, track record',d:'Puts the helpers in order for this task: your equalizer faders, how much each plan has left, how hard the task is, and each agent’s track record at this kind of work. A ClinePass window under 15% gets only work no one else can take.',src:'delegation/codexTool.ts, shared/balance.ts, delegation/trackRecord.ts'},
+{id:'router',x:235,y:414,w:340,h:56,t:'Router',s:'equalizer, plan left, track record',d:'Puts the helpers in order for this task: your equalizer faders, how much each plan has left, how hard the task is, and each agent’s track record at this kind of work. The API model near its monthly spending limit gets only work no one else can take.',src:'delegation/codexTool.ts, shared/balance.ts, delegation/trackRecord.ts'},
 {id:'codex',x:645,y:240,w:200,h:56,t:'Codex',s:'harder work, reviews',d:'On your ChatGPT plan. Takes harder hand-offs, reviews Claude’s own changes, and takes over the whole request with the same memory when Claude’s plan runs out.',src:'cli/codexExec.ts, orchestrator/takeover.ts'},
-{id:'cline',x:645,y:316,w:200,h:56,t:'Cline',s:'routine work, upkeep',d:'Optional, on ClinePass. Takes routine hand-offs and runs the background memory jobs. Its hook policy refuses anything Starwright doesn’t allow.',src:'cli/clineExec.ts, cline/hookPolicy.ts'},
+{id:'api',x:645,y:316,w:200,h:56,t:'API model',s:'any AI service, your key',d:'Optional, paid per use within your spending limits. Starwright’s own agent on a model at OpenRouter or another service: takes hand-offs, can lead requests, and can run the background memory jobs. Starwright carries out each of its actions and refuses anything it doesn’t allow.',src:'local/localAgent.ts, api/apiService.ts, guard/commandPolicy.ts'},
 {id:'local',x:645,y:392,w:200,h:56,t:'Local model',s:'LM Studio, free',d:'Optional. Simple jobs run free on Qwen in LM Studio, on this PC or another over Tailscale. It has its own tools and is sent back to fix failures up to three times.',src:'local/localAgent.ts, cli/lmStudio.ts'},
 {id:'checks',x:875,y:240,w:285,h:208,t:'Checks',s:'syntax, JSON, npm test',d:'Every hand-off’s result is checked: script syntax, JSON and the project’s own tests. A failure undoes that agent’s changes and the next agent in line gets the task with the reason. What passes goes back to Claude with the files changed and a short diff.',src:'review/checks.ts, delegation/leftovers.ts',extra:['failed: undo,','next agent tries']},
-{id:'guards',x:235,y:492,w:925,h:48,t:'Guards on every agent',s:'plan mode, GitHub limits, secrets, safety hooks',d:'Some things stay blocked even with Go Nutz on: deleting GitHub repositories, changing who can see them, reading your GitHub sign-in. Secrets are masked, and Codex and Cline run behind Starwright’s own hooks.',src:'guard/, orchestrator/githubGuard.ts, secrets/'},
+{id:'guards',x:235,y:492,w:925,h:48,t:'Guards on every agent',s:'plan mode, GitHub limits, secrets, safety hooks',d:'Some things stay blocked even with Go Nutz on: deleting GitHub repositories, changing who can see them, reading your GitHub sign-in. Secrets are masked, and Codex and Starwright’s own agent run behind its checks.',src:'guard/, orchestrator/githubGuard.ts, secrets/'},
 {id:'memory',x:235,y:600,w:440,h:130,t:'Shared memory',s:'SQLite on your PC, found by meaning',d:'Facts, procedures, to-dos and a project brief, shared by every agent through the vibe_memory tool. A small model on your PC finds facts by meaning. Background helpers save, merge and tidy them.',src:'memory/ (memoryServer.mjs, embedder.ts, scribe.ts, tidy.ts)',extra:['facts, to-dos, a ~500-word brief,','a map of the code']},
 {id:'project',x:700,y:600,w:460,h:130,t:'Project folder',s:'files, git checkpoints, preview',d:'Where the work lands. Git runs underneath for undo, redo and named checkpoints. The live preview, Run view and terminal run here. Optional backups go to GitHub, and Deploy runs a recipe you checked, without AI.',src:'git/snapshots.ts, preview/, deploy/, github/',extra:['undo every message, back up to GitHub,','deploy, Run view, terminal']}
 ];
@@ -481,7 +481,7 @@ const S=[
 {t:'Haiku sorts the message',b:'Haiku labels the size and how much suits a helper. The router turns that into the model to use and a short note for Claude. A plain question goes to Ask instead.',n:['sorter'],e:['e-bus']},
 {t:'Claude leads',b:'Claude reads the project brief and the facts that fit, then plans or builds. In Plan mode it only looks, and Starwright blocks any write.',n:['claude','memory'],e:['e-sort','e-mem']},
 {t:'A piece is handed off',b:'For self-contained work Claude calls run_subtask. The router orders the helpers by your equalizer, what each plan has left and their track records.',n:['router'],e:['e-sub']},
-{t:'A helper does the work',b:'It gets your own words, pasted images, the brief and the key facts. Codex, Cline and the local model each run behind Starwright’s guards.',n:['codex','cline','local','guards'],e:['e-f1','e-f2','e-f3']},
+{t:'A helper does the work',b:'It gets your own words, pasted images, the brief and the key facts. Codex, the API model and the local model each run behind Starwright’s guards.',n:['codex','api','local','guards'],e:['e-f1','e-f2','e-f3']},
 {t:'The result is checked',b:'Syntax, JSON and the project’s tests. On a failure the changes are undone and the next agent tries. If no one is left, Claude does it itself.',n:['checks'],e:['e-h1','e-h2','e-h3']},
 {t:'Claude takes a second look',b:'What passed comes back with the files changed and a short diff, and Claude checks it. Codex reviews the changes Claude made itself.',n:['claude','codex','checks'],e:['e-ret']},
 {t:'It lands',b:'The change becomes a checkpoint you can undo. What was learned is saved to memory, the project can back up to GitHub, and your phone is alerted if anything waits for you.',n:['project','memory','guards'],e:['e-prj','e-mem']}

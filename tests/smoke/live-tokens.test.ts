@@ -1,17 +1,14 @@
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LiveTokens, LiveUsageUpdate, VibeEvent } from '@shared/types'
 import { updateSettings } from '../../src/main/settings/store'
 import { runCodexExec } from '../../src/main/cli/codexExec'
-import { runCline } from '../../src/main/cli/clineExec'
-import { stopHostedCline } from '../../src/main/cli/clineAcp'
 import { codexTokenReader, pollTokens } from '../../src/main/delegation/liveTokens'
 import { makeProject, projectId, testSession, turn } from '../support/fixtures'
 
-after(() => stopHostedCline())
 
-// Tokens while work runs, from the real tools: Claude's stream (Haiku), Codex's session file and
-// hosted Cline's session file, each seen growing before the run ends. Small runs on each plan.
+// Tokens while work runs, from the real tools: Claude's stream (Haiku) and Codex's session file,
+// each seen growing before the run ends. Small runs on each plan.
 
 test("Claude's tokens arrive while it writes, and end close to the request's own count", { timeout: 300_000 }, async (t) => {
   updateSettings({ claudeModel: 'haiku', autoMemory: false })
@@ -53,22 +50,4 @@ test("a Codex run's tokens show from its session file before it ends", { timeout
   const turnDone = result.events.find((e) => e.type === 'turn.completed') as { usage?: { input_tokens?: number; output_tokens?: number } } | undefined
   if (turnDone?.usage) assert.equal(last.written, turnDone.usage.output_tokens, 'ends on the same total as its own event')
   console.log(`Codex: ${seen.length} updates (${endedAt} while running), last ${JSON.stringify(last)}`)
-})
-
-test("a hosted Cline run's tokens show from its session file before it ends", { timeout: 400_000 }, async () => {
-  const dir = makeProject()
-  const seen: LiveTokens[] = []
-  const result = await runCline({
-    prompt: 'List the files here, read shop.js, then add a comment line "// checked" at the top of shop.js. Reply in one line.',
-    mode: 'build',
-    cwd: dir,
-    timeoutMs: 300_000,
-    onTokens: (tk) => seen.push(tk)
-  })
-  assert.ok(result.ok, result.error)
-  // The last look when it ends gives one: more than one means some came while it ran.
-  assert.ok(seen.length >= 2, `tokens seen while it ran (${seen.length} updates)`)
-  const last = seen[seen.length - 1]
-  assert.equal(last.written, result.usage.output, 'ends on the same total as the run reports')
-  console.log(`Cline: ${seen.length} updates, last ${JSON.stringify(last)}, final ${JSON.stringify(result.usage)}`)
 })

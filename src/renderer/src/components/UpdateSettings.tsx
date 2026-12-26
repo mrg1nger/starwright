@@ -68,7 +68,7 @@ function UpdateSettings({ settings, onSettingsChange }: UpdateSettingsProps) {
           <small>
             When Starwright starts and every few hours, it asks GitHub whether there&apos;s a newer version and shows a
             banner. Nothing is downloaded until you press Update. Twice a day it also asks npm whether there&apos;s a
-            newer Codex or Cline than the one installed, and says so: they&apos;re only updated when you press Update.
+            newer Codex than the one installed, and says so: they&apos;re only updated when you press Update.
           </small>
         </span>
       </label>
@@ -85,7 +85,7 @@ function UpdateSettings({ settings, onSettingsChange }: UpdateSettingsProps) {
   )
 }
 
-/** Codex, Cline and the built-in Claude SDK: the version in use and the newest on npm. */
+/** Codex and the built-in Claude SDK: the version in use and the newest on npm. */
 function ToolVersionList({ settings, onSettingsChange }: UpdateSettingsProps) {
   const [versions, setVersions] = useToolVersions()
   const [checking, setChecking] = useState(false)
@@ -107,7 +107,7 @@ function ToolVersionList({ settings, onSettingsChange }: UpdateSettingsProps) {
   return (
     <div className="tool-versions">
       <p className="settings-hint">
-        Tools Starwright works through. It never updates Codex or Cline by itself. Update installs the newest one once
+        Tools Starwright works through. It never updates Codex by itself. Update installs the newest one once
         nothing is running on it, then checks it still works with Starwright (a short run on your plan), and offers to
         put the old one back if it doesn&apos;t.
       </p>
@@ -142,7 +142,7 @@ function ToolVersionList({ settings, onSettingsChange }: UpdateSettingsProps) {
                 <ToolUpdateButton tool={t} busy={busy} />
               </div>
             )}
-            {(t.tool === 'codex' || t.tool === 'cline') && versions?.updates?.[t.tool] && (
+            {t.tool === 'codex' && versions?.updates?.[t.tool] && (
               <ToolUpdateStatus tool={t.tool} state={versions.updates[t.tool]!} />
             )}
           </li>

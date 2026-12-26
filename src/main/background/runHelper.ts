@@ -1,14 +1,14 @@
 import { runCodexExec, codexReport } from '../cli/codexExec'
-import { runCline } from '../cli/clineExec'
-import { clineModelFor } from '../cli/clineAcp'
 import { getSettings } from '../settings/store'
 import { workSettingsFor } from '../projects/work'
 import { keyFactsBlock } from '../memory/store'
 import { memoryDb, memoryDbPath, memoryServerScriptPath } from '../memory/paths'
+import { dollars } from '@shared/apiProviders'
 import { briefBlock } from '../memory/brief'
 import { NO_BROWSER_RULE } from '../memory/context'
 import { helperTempEnv } from '../delegation/helperTemp'
-import { CLINE_INSTRUCTIONS } from '../delegation/codexTool'
+import { localRecall } from '../delegation/codexTool'
+import { runLocalAgent } from '../local/localAgent'
 import { agentSecretEnv, helperSecretsNote, maskProjectSecrets } from '../secrets/vault'
 import { chooseRoutes, helperAvailability, recentHandoffUse } from '../orchestrator/routing'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
@@ -36,25 +36,25 @@ function attempt<T>(fn: () => T): T | undefined {
   }
 }
 
-/** The equalizer's pick (the project's own, when it has them) of Codex and Cline for a background to-do (never the local model), or why nobody can take it. */
+/** The equalizer's pick (the project's own, when it has them) of Codex and the API model for a background to-do (never the local model), or why nobody can take it. */
 export async function chooseBackgroundAgent(projectId?: string): Promise<BackgroundAgent | string> {
   const settings = workSettingsFor(projectId)
-  const { available, codexLow, clineLow } = await helperAvailability(settings)
+  const { available, codexLow, apiLow } = await helperAvailability(settings)
   const faders = workModeOf(settings) === 'manual' ? fadersOf(settings) : undefined
   const routes = chooseRoutes({
     difficulty: 'moderate',
     kind: 'feature',
     available: { ...available, local: false },
     codexLow,
-    clineLow,
+    apiLow,
     faders,
     used: faders ? recentHandoffUse() : undefined
   })
-  const pick = routes.find((r): r is BackgroundAgent => r === 'codex' || r === 'cline')
+  const pick = routes.find((r): r is BackgroundAgent => r === 'codex' || r === 'api')
   if (pick) return pick
-  return faders && (available.codex || available.cline)
-    ? "The equalizer has Codex and Cline both at Off, so nobody can take a background to-do."
-    : "Neither Codex nor Cline can take work right now (Codex isn't signed in or is held, and Cline is off or not set up)."
+  return faders && (available.codex || available.api)
+    ? "The equalizer has Codex and the API model both at Off, so nobody can take a background to-do."
+    : "Neither Codex nor the API model can take work right now (Codex isn't signed in or is held, and the API model is off, not set up or at its spending limit)."
 }
 
 /** Runs the helper in the copy of the project. */
@@ -82,29 +82,20 @@ export async function runBackgroundHelper(job: HelperRun): Promise<{ ok: boolean
     return { ok: result.exitCode === 0, report: maskProjectSecrets(projectId, codexReport(result)) }
   }
 
-  if (!getSettings().clineHandoffs) return { ok: false, report: "Hand-offs to Cline are switched off in Starwright's Settings." }
-  const result = await runCline({
-    prompt: [
-      CLINE_INSTRUCTIONS,
-      BACKGROUND_RULES,
-      keyFacts ? `Key facts:\n${keyFacts}` : undefined,
-      brief,
-      secretsNote,
-      task,
-      NO_BROWSER_RULE
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-    env,
-    mode: 'build',
+  if (!getSettings().apiHandoffs) return { ok: false, report: "Hand-offs to the API model are switched off in Starwright's Settings." }
+  const result = await runLocalAgent({
+    task: [BACKGROUND_RULES, keyFacts ? `Key facts:\n${keyFacts}` : undefined, brief, secretsNote, task, NO_BROWSER_RULE].filter(Boolean).join('\n\n'),
+    via: 'api',
+    env: attempt(() => agentSecretEnv(projectId)),
+    temp: helperTempEnv(projectId),
     cwd: folder,
-    model: await clineModelFor('handoff'),
     timeoutMs: BACKGROUND_TIMEOUT_MS,
     signal,
-    memory
+    recall: (query) => localRecall(projectId, query)
   })
-  recordUsage(projectId, 'handoff', 'cline', result.usage)
-  const report = result.text || result.error || '(Cline finished with no final message.)'
+  recordUsage(projectId, 'handoff', 'api', result.usage)
+  const said = !result.ok && result.text && result.error ? `${result.error}\nIts last report: ${result.text}` : result.text || result.error || '(The API model finished with no report.)'
+  const report = `${said}${result.costUsd ? `\n[${dollars(result.costUsd)}]` : ''}`
   return { ok: result.ok, report: maskProjectSecrets(projectId, report) }
 }
 
@@ -123,7 +114,7 @@ export async function reviewBackground(job: HelperRun, diff: string): Promise<{ 
   const blocked = reviewBlocked()
   if (blocked) return { note: `Not reviewed (${blocked.replace(/^skipped: /, '')}).` }
   if (!diff.trim()) return { note: 'Nothing to review.' }
-  const result = await reviewChanges(job.folder, diff, job.text, job.signal, job.projectId, 'Cline')
+  const result = await reviewChanges(job.folder, diff, job.text, job.signal, job.projectId, 'the API model')
   const serious = result.findings.filter((f) => f.severity === 'high' || f.severity === 'medium')
   const count = result.findings.length
   const found = count ? `\nFound ${count} issue${count === 1 ? '' : 's'}:\n${findingLines(result.findings)}` : ''

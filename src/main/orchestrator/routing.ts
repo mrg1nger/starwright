@@ -1,9 +1,9 @@
 import type { AppSettings } from '@shared/types'
-import { claudeHelpersAllowed, clineLowNow, peekUsage, percentLeft } from '../usage/usage'
+import { claudeHelpersAllowed, peekUsage, percentLeft } from '../usage/usage'
 import { projectWork } from '../projects/store'
 import { requestClassifier, type Classification } from './classifier'
 import { BALANCE_LABELS, applyBalance, chooseRoutes, fadersOf, fadersText, leanFor, leanFromFaders, stepOfLean, withProjectWork, workModeOf, type HelperRoute, type WorkFaders } from '@shared/balance'
-import { clineUnavailable, resolveClineLaunch } from '../cli/clineExec'
+import { apiLowNow, apiReadyForHandoffs } from '../api/apiService'
 import { localHandoffsReady } from '../cli/lmStudio'
 import { toolHeld } from '../updates/toolGate'
 import { memoryDb } from '../memory/paths'
@@ -18,7 +18,7 @@ export function recentHandoffUse(): Partial<Record<HelperRoute, number>> {
   }
 }
 
-const AGENT_NAMES: Record<HelperRoute, string> = { codex: 'Codex', cline: 'Cline', local: 'The local model' }
+const AGENT_NAMES: Record<HelperRoute, string> = { codex: 'Codex', api: 'The API model', local: 'The local model' }
 
 export interface RouteDecision {
   /** Model to use for this message; null = the user's chosen model (or account default). */
@@ -80,21 +80,20 @@ export const CODEX_CHECKS_NOTE =
 
 const CODEX_LED_NOTE = `The user has set Starwright to Codex-led: you plan and review, the helper agents build and test. Work out what's needed, then hand the building off with run_subtask (a clear spec and acceptance criteria each) and let them write the code; don't write it yourself except small fixes after you've reviewed the result. ${CODEX_CHECKS_NOTE}`
 
-/** Whether Claude may hand work to Cline right now: switched on, installed, and not out of plan. */
-export async function clineReadyForHandoffs(settings: AppSettings): Promise<boolean> {
-  if (!settings.clineHandoffs || clineUnavailable()) return false
-  return !!(await resolveClineLaunch())
+/** Whether Claude may hand work to the API model right now: switched on, a key and model set, and within this month's spending limit. */
+export async function apiReady(settings: AppSettings): Promise<boolean> {
+  return apiReadyForHandoffs(settings)
 }
 
 /**
  * How hand-offs work now: Claude describes the task and Starwright picks the agent. Names only the
  * agents that can take work right now. Asks Claude to split bigger jobs, so the simple parts can go
- * to the free local model or to Cline instead of all of it going to Codex.
+ * to the free local model or the API model instead of all of it going to Codex.
  */
-export function handoffNote(helpers: { codex: boolean; cline: boolean; local: boolean }): string {
+export function handoffNote(helpers: { codex: boolean; api: boolean; local: boolean }): string {
   const who = [
     helpers.local ? 'the local model (free, on this computer)' : '',
-    helpers.cline ? "Cline (on the user's separate ClinePass plan)" : '',
+    helpers.api ? 'the API model (a paid AI service the user set up)' : '',
     helpers.codex ? 'Codex' : ''
   ].filter(Boolean)
   if (!who.length) return ''
@@ -107,10 +106,10 @@ export function handoffNote(helpers: { codex: boolean; cline: boolean; local: bo
  * plan made under "Free first" or "Save Claude" hands off the plain steps too, not just big ones.
  */
 export function planHandoffNote(lean: number, helpers: Record<HelperRoute, boolean>, faders?: WorkFaders): string {
-  if (!helpers.codex && !helpers.cline && !helpers.local) return 'No other agent can take work right now: mark every step (Claude).'
+  if (!helpers.codex && !helpers.api && !helpers.local) return 'No other agent can take work right now: mark every step (Claude).'
   const cheap = [
     helpers.local && (!faders || faders.local >= 3) ? 'the free local model' : '',
-    helpers.cline && (!faders || faders.cline >= 3) ? 'Cline' : ''
+    helpers.api && (!faders || faders.api >= 3) ? 'the API model' : ''
   ].filter(Boolean)
   const where = cheap.length ? ` The user's settings favour ${cheap.join(' and ')} for simple work, so give each simple, well-specified piece its own step marked "Hand off: simple".` : ''
   if (lean >= 1) {
@@ -131,7 +130,7 @@ export { chooseRoutes }
 /** Which helper agents can take work right now, and whether Codex's plan is nearly used up. */
 export async function helperAvailability(
   settings: AppSettings
-): Promise<{ available: Record<HelperRoute, boolean>; codexLow: boolean; clineLow: boolean }> {
+): Promise<{ available: Record<HelperRoute, boolean>; codexLow: boolean; apiLow: boolean }> {
   const codex = peekUsage('codex')
   const codexLeft = percentLeft(codex)
   return {
@@ -139,11 +138,11 @@ export async function helperAvailability(
       // Not installed or not signed in shows as an error; unknown (not checked yet) counts as there.
       // Being updated (or its update failed Starwright's check): held back until that's settled.
       codex: codex?.status !== 'error' && !toolHeld('codex'),
-      cline: await clineReadyForHandoffs(settings).catch(() => false),
+      api: await apiReady(settings).catch(() => false),
       local: await localHandoffsReady().catch(() => false)
     },
     codexLow: codexLeft !== undefined && codexLeft < CODEX_LOW,
-    clineLow: clineLowNow().low
+    apiLow: apiLowNow(settings).low
   }
 }
 
@@ -158,8 +157,8 @@ export async function routeMessage(
     notQuick?: boolean
     /** Plan mode: the note says how much of the plan to mark for hand-off. */
     planning?: boolean
-    /** Whether Cline can take hand-offs (looked up when not given). */
-    clineReady?: boolean
+    /** Whether the API model can take hand-offs (looked up when not given). */
+    apiReady?: boolean
     /** Whether the local model can take hand-offs (looked up when not given). */
     localReady?: boolean
     /** Hand-offs each agent took lately (looked up when not given). */
@@ -198,29 +197,29 @@ export async function routeMessage(
   const faders = fadersOf(settings)
   const on = (route: HelperRoute): boolean => !manual || faders[route] > 0
 
-  // Cline (a third agent on its own ClinePass plan), when it's set up for hand-offs.
-  const cline = request.size !== 'quick' && on('cline') && (context.clineReady ?? (await clineReadyForHandoffs(settings)))
+  // The API model (Starwright's own agent on a paid AI service), when it's set up for hand-offs.
+  const api = request.size !== 'quick' && on('api') && (context.apiReady ?? (await apiReady(settings)))
   // The local model (VibeApp's own agent on LM Studio), when it's switched on and LM Studio is up.
   const local = request.size !== 'quick' && on('local') && (context.localReady ?? (await localHandoffsReady()))
   const codexOn = on('codex') && !toolHeld('codex')
-  // ClinePass nearly used up: Cline stays as a last resort, but doesn't count as a helper to lean on.
-  const { low: clineLow, left: clineLeft } = clineLowNow()
-  const clineFirst = cline && !clineLow
+  // The month's spending limit nearly reached: the API model stays as a last resort, but doesn't count as a helper to lean on.
+  const { low: apiLow, left: apiLeft } = apiLowNow(settings)
+  const apiFirst = api && !apiLow
 
-  const lean = manual ? leanFromFaders(faders, { codex: codexOn && !codexLow, cline: clineFirst, local }) : leanFor(balance, claudeLeft, codexLeft)
+  const lean = manual ? leanFromFaders(faders, { codex: codexOn && !codexLow, api: apiFirst, local }) : leanFor(balance, claudeLeft, codexLeft)
   let codex = applyBalance(request.codex, request.size, lean)
-  if (codexLow || (manual && !codexOn && !clineFirst && !local)) codex = 'none'
+  if (codexLow || (manual && !codexOn && !apiFirst && !local)) codex = 'none'
   else if (claudeLow && codex === 'some') codex = 'most'
-  const helperNote = handoffNote({ codex: !codexLow && codexOn, cline, local })
+  const helperNote = handoffNote({ codex: !codexLow && codexOn, api, local })
 
   const notes: string[] = []
   if (codexLow) {
     notes.push(
-      clineFirst || local
-        ? `Codex plan usage is nearly used up (${Math.round(codexLeft)}% left), so Starwright sends hand-offs to ${[clineFirst ? 'Cline' : '', local ? 'the local model' : ''].filter(Boolean).join(' or ')} first: hand off the straightforward, well-specified parts and do the tricky parts yourself.`
+      apiFirst || local
+        ? `Codex plan usage is nearly used up (${Math.round(codexLeft)}% left), so Starwright sends hand-offs to ${[apiFirst ? 'the API model' : '', local ? 'the local model' : ''].filter(Boolean).join(' or ')} first: hand off the straightforward, well-specified parts and do the tricky parts yourself.`
         : `Codex plan usage is nearly used up (${Math.round(codexLeft)}% left). Don't hand work off for this request; do the work yourself.`
     )
-    if (clineFirst || local) notes.push(helperNote)
+    if (apiFirst || local) notes.push(helperNote)
   } else if (codex === 'most' && lean >= 2) {
     notes.push(CODEX_LED_NOTE)
     notes.push(helperNote)
@@ -235,14 +234,14 @@ export async function routeMessage(
   } else if (claudeLow && codexLeft !== undefined && request.size !== 'quick') {
     notes.push(`Claude plan usage is low (${Math.round(claudeLeft)}% left). Hand implementation work off with run_subtask wherever it's reasonable, and keep your own work to planning, coordination and review.`)
     notes.push(helperNote)
-  } else if (request.size !== 'quick' && (cline || local)) {
+  } else if (request.size !== 'quick' && (api || local)) {
     // Nothing big enough for Codex, but simple, well-specified parts can still go to the cheaper agents.
     notes.push(helperNote)
   }
-  if (cline && clineLow && clineLeft !== undefined && request.size !== 'quick') {
-    notes.push(`ClinePass usage is nearly used up (${Math.round(clineLeft)}% left): Starwright gives Cline work only when nobody else can take it.`)
+  if (api && apiLow && apiLeft !== undefined && request.size !== 'quick') {
+    notes.push(`The API model's spending this month is nearly at its limit (${Math.round(apiLeft)}% left): Starwright gives it work only when nobody else can take it.`)
   }
-  if (context.planning) notes.push(planHandoffNote(lean, { codex: codexOn && !codexLow, cline: clineFirst, local }, manual ? faders : undefined))
+  if (context.planning) notes.push(planHandoffNote(lean, { codex: codexOn && !codexLow, api: apiFirst, local }, manual ? faders : undefined))
   // Checking and saving memory would cost more than a quick edit itself.
   if (request.size === 'quick') {
     notes.push(
@@ -300,9 +299,9 @@ export async function routeMessage(
       : chooseRoutes({
           difficulty: request.size === 'complex' ? 'hard' : 'moderate',
           kind: 'feature',
-          available: { codex: codexOn && !codexLow, cline, local },
+          available: { codex: codexOn && !codexLow, api, local },
           codexLow,
-          clineLow,
+          apiLow,
           faders: manual ? faders : undefined,
           used: manual ? (context.used ?? recentHandoffUse()) : undefined
         })[0]
@@ -323,7 +322,7 @@ export async function routeMessage(
           ? 'Keyword rules (Haiku was unavailable)'
           : 'Keyword rules'
     }${manual ? ` · faders: ${fadersText(faders)}${own ? ' (this project)' : ''}` : own ? ' · equalizer: Auto (this project)' : ''}${!manual && lean !== 0 ? ` · balance: ${BALANCE_LABELS[stepOfLean(lean)]}${balance === 'auto' ? ' (auto)' : ''}` : ''}${
-      clineLow && clineLeft !== undefined ? ` · ClinePass ${Math.round(clineLeft)}% left` : ''
+      apiLow && apiLeft !== undefined ? ` · API spending ${Math.round(apiLeft)}% left` : ''
     }`,
     note,
     skipReview: request.size === 'quick',

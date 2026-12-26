@@ -5,7 +5,7 @@ import type { ExtensionDraft, ExtensionInfo } from '@shared/types'
 import { RESERVED_ENV_NAMES, SECRET_NAME } from '@shared/secretPatterns'
 
 // Extensions are tools (MCP servers) installed once and offered to Claude and
-// Codex in every project, and to Cline and the local model where the user
+// Codex in every project, and to the API model and the local model where the user
 // switches that on for one. The list lives in the app's data folder; the values
 // of any keys they need are encrypted with the Windows account's key, like
 // project secrets.
@@ -70,29 +70,28 @@ export function isBrowserServer(args: string[]): boolean {
 }
 
 /**
- * Why an extension can't be given to Cline or the local model, or undefined when it can. Browsers
- * stay with Claude and Codex: their page snapshots fill the local model's room, and Cline and the
- * local model are told to leave browser checks to Claude. Cline starts tool servers from a settings
- * file written to disk for its run, so an extension's keys would be written there in plain text:
- * one with keys isn't offered to Cline (the local model's are started by Starwright, keys in memory).
+ * Why an extension can't be given to the API model or the local model, or undefined when it can.
+ * Browsers stay with Claude and Codex: their page snapshots fill a model's room, and Starwright's own
+ * agent is told to leave browser checks to Claude. (Its extensions are started by Starwright, keys
+ * in memory, so ones with keys are fine.)
  */
-export function helperBlock(e: { args: string[] }, helper: 'cline' | 'local', hasKeys: boolean): string | undefined {
+export function helperBlock(e: { args: string[] }): string | undefined {
   if (isBrowserServer(e.args)) return 'Browser tools stay with Claude and Codex.'
-  if (helper === 'cline' && hasKeys) return "Cline only gets extensions that don't need keys (its tool settings are written to a file)."
   return undefined
 }
 
 function toInfo(e: StoredExtension): ExtensionInfo {
   const { env, ...rest } = e
   const have = Object.keys(decryptEnv(env))
-  const notForCline = helperBlock(e, 'cline', have.length > 0 || (e.needsKeys ?? []).length > 0)
-  const notForLocal = helperBlock(e, 'local', false)
+  const blocked = helperBlock(e)
+  // Up to 0.51 the API model's switch was Cline's: an extension given to Cline carries over.
+  const { forCline, ...kept } = rest as typeof rest & { forCline?: boolean }
   return {
-    ...rest,
-    forCline: !notForCline && !!e.forCline,
-    forLocal: !notForLocal && !!e.forLocal,
-    notForCline,
-    notForLocal,
+    ...kept,
+    forApi: !blocked && !!(e.forApi ?? forCline),
+    forLocal: !blocked && !!e.forLocal,
+    notForApi: blocked,
+    notForLocal: blocked,
     envNames: have,
     needsKeys: (e.needsKeys ?? []).filter((n) => !have.includes(n))
   }
@@ -148,17 +147,17 @@ export function setExtensionEnabled(id: string, enabled: boolean): void {
   writeAll(readAll().map((e) => (e.id === id ? { ...e, enabled } : e)))
 }
 
-/** Whether Cline's and the local model's hand-offs get it too (refused for one that can't have it). */
-export function setExtensionHelpers(id: string, helpers: { forCline?: boolean; forLocal?: boolean }): void {
+/** Whether the API model's and the local model's hand-offs get it too (refused for one that can't have it). */
+export function setExtensionHelpers(id: string, helpers: { forApi?: boolean; forLocal?: boolean }): void {
   writeAll(
     readAll().map((e) => {
       if (e.id !== id) return e
       const info = toInfo(e)
-      if (helpers.forCline && info.notForCline) throw new Error(info.notForCline)
+      if (helpers.forApi && info.notForApi) throw new Error(info.notForApi)
       if (helpers.forLocal && info.notForLocal) throw new Error(info.notForLocal)
       return {
         ...e,
-        ...(helpers.forCline !== undefined ? { forCline: helpers.forCline } : {}),
+        ...(helpers.forApi !== undefined ? { forApi: helpers.forApi } : {}),
         ...(helpers.forLocal !== undefined ? { forLocal: helpers.forLocal } : {})
       }
     })
@@ -267,13 +266,13 @@ export function activeExtensions(): ActiveExtension[] {
     .map(toActive)
 }
 
-/** The switched-on extensions the user also gave to Cline or to the local model. */
-export function helperExtensions(helper: 'cline' | 'local'): ActiveExtension[] {
+/** The switched-on extensions the user also gave to the API model or to the local model. */
+export function helperExtensions(helper: 'api' | 'local'): ActiveExtension[] {
   return readAll()
     .filter((e) => {
       if (!e.enabled) return false
       const info = toInfo(e)
-      return helper === 'cline' ? info.forCline : info.forLocal
+      return helper === 'api' ? info.forApi : info.forLocal
     })
     .map(toActive)
 }

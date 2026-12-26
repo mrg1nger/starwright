@@ -2,11 +2,14 @@ import { spawn } from 'child_process'
 import { app } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
-import { OUTSIDE_PROJECT, commandDanger } from '../cline/hookPolicy'
+import { OUTSIDE_PROJECT, commandDanger } from '../guard/commandPolicy'
 import { killTree, trackChild } from '../cli/codexExec'
 import { bashPath } from '../deploy/deploy'
 import { countsFromChatUsage, ensureModelLoaded, holdModel, localBase, lmStudioStatus, pickModel, serverName, type ModelReady } from '../cli/lmStudio'
 import { localServerModel, localServerOf, modelLabel } from '@shared/localServer'
+import { apiBase, apiProviderOf, dollars, stepCost, type ApiPrices } from '@shared/apiProviders'
+import { addSpend, apiHeaders, apiModelInfo, apiStatus } from '../api/apiService'
+import { apiKey } from '../api/apiKey'
 import { getSettings } from '../settings/store'
 import { maskText } from '../secrets/maskSecrets'
 import type { TokenCounts } from '../usage/tokens'
@@ -18,9 +21,10 @@ import type { ActiveExtension } from '../extensions/store'
 import { CODE_FILE, projectTestScript, projectTestsNow, verifyChanges } from '../review/checks'
 import { looksLeftOver } from '../delegation/leftovers'
 
-// VibeApp's own coding agent, on a model in LM Studio. The model can only ask
+// VibeApp's own coding agent, on the local model (LM Studio or llama.cpp) or, as the API helper, on
+// a model at an AI service the user gave a key for (via: 'api'). The model can only ask
 // for one of the tools below; VibeApp carries each request out itself, after
-// the same checks Cline's runs get (inside the project, nothing destructive,
+// Starwright's checks (inside the project, nothing destructive,
 // no pushing). Nothing else is reachable, except the tools of extensions the user
 // gave it in the Extensions screen (off for each one unless switched on; never a
 // browser), which Starwright starts and passes calls to (extensionBridge).
@@ -30,6 +34,8 @@ import { looksLeftOver } from '../delegation/leftovers'
 
 export interface LocalAgentRun {
   task: string
+  /** Whose model does the work: the local model (the default), or the API service's (Settings → API model). */
+  via?: 'local' | 'api'
   /** The project folder: every path and command stays inside it. */
   cwd: string
   /** Go Nutz: commands may reach outside the project (pushing and account changes still can't). */
@@ -84,6 +90,8 @@ export interface LocalAgentRun {
 
 export interface LocalAgentResult {
   ok: boolean
+  /** On an API service: what it cost, in US dollars (0 when the service gives no prices). */
+  costUsd?: number
   /** The model's final report. */
   text: string
   error?: string
@@ -535,7 +543,7 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
     case 'run_command': {
       const command = String(args.command ?? '').trim()
       if (!command) return { text: 'Give a command.', activity: { step: 'run', text: 'Command (empty)', ok: false } }
-      let danger = commandDanger(command, { mode: 'build', projectPath: cwd, goNutz: run.goNutz, dataPaths: [app.getPath('userData')] })
+      let danger = commandDanger(command, { projectPath: cwd, goNutz: run.goNutz, dataPaths: [app.getPath('userData')] })
       // Only the folder check failed: the user decides, as for Claude's commands.
       if (danger === OUTSIDE_PROJECT && run.ask && (await run.ask(command).catch(() => false))) danger = null
       if (danger) {
@@ -754,9 +762,14 @@ const minutes = (ms: number): string => {
 /** Runs one task to the end on LM Studio's model. Never throws: failures come back in the result. */
 export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResult> {
   const startedAt = Date.now()
-  const run: LocalAgentRun = { ...task, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [], recalledFor: new Set() }
+  const api = task.via === 'api'
+  // The messages are written for the local model; on an API service they name the API model.
+  const named = (text: string): string => (api ? apiWording(text) : text)
+  const onActivity = task.onActivity && api ? (a: DelegationActivity) => task.onActivity!({ ...a, text: named(a.text), ...(a.detail ? { detail: named(a.detail) } : {}) }) : task.onActivity
+  const run: LocalAgentRun = { ...task, onActivity, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [], recalledFor: new Set() }
   try {
-    return await runModel(run)
+    const result = await runModel(run)
+    return api ? { ...result, text: named(result.text), ...(result.error ? { error: named(result.error) } : {}) } : result
   } finally {
     run.bridge?.close()
     run.releaseModel?.()
@@ -766,17 +779,40 @@ export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResu
   }
 }
 
+/** "the local model" → "the API model", in what an API run shows. */
+export function apiWording(text: string): string {
+  return text.replace(/\b([Tt])he local model\b/g, '$1he API model').replace(/\bLocal model\b/g, 'API model').replace(/\blocal model\b/g, 'API model')
+}
+
+/** Where the model is: the local server's chat address, or the API service's with its key. */
+interface Endpoint {
+  url: string
+  headers?: Record<string, string>
+  model: string
+  context: number
+  contextKnown: boolean
+  prices?: ApiPrices
+  /** The service's name ("LM Studio", "OpenRouter"). */
+  name: string
+}
+
+/** Tries after the service says "too many requests" (429), waiting longer each time. */
+const RATE_LIMIT_TRIES = 3
+
 async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const settings = getSettings()
-  const base = localBase(settings)
-  const name = serverName(settings)
+  const api = run.via === 'api'
+  const base = api ? apiBase(settings) : localBase(settings)
+  const name = api ? apiProviderOf(settings).name : serverName(settings)
   const usage: TokenCounts = { fresh: 0, cached: 0, output: 0, steps: 0 }
+  /** What this run has cost on the API service so far. */
+  let costUsd = 0
   const blocked: string[] = []
   const startedAt = run.startedAt ?? Date.now()
   /** The limit it was given, before any allowance for writing slowly. */
   const baseMs = run.deadline! - startedAt
   const maxSteps = run.maxSteps ?? 60
-  const fail = (error: string, steps: number, model?: string, text = ''): LocalAgentResult => ({ ok: false, text, error, model, steps, usage, blocked })
+  const fail = (error: string, steps: number, model?: string, text = ''): LocalAgentResult => ({ ok: false, text, error, model, steps, usage, blocked, ...(api ? { costUsd } : {}) })
   /** Tokens a second it writes at (this run's steps, or an earlier task's at first). */
   let writeRate: number | undefined
   let toldLonger = false
@@ -807,33 +843,48 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     return fail(`The local model ran out of time (${minutes(limit)}${why}).`, steps, model)
   }
 
-  const status = await lmStudioStatus(base, localServerOf(settings))
-  if (!status.running) return fail(status.error ?? `${name} is not running.`, 0)
-  const model = run.model ?? pickModel(status.models, localServerModel(settings))
-  if (!model) return fail(`${name} has no chat model to use.`, 0)
-  const shown = modelLabel(model)
   let activityId = 0
   const emit = (a: Omit<DelegationActivity, 'id' | 'done'>, done = true): void => run.onActivity?.({ id: `local-${++activityId}`, done, ...a })
-  let ready: ModelReady
-  try {
-    ready = await ensureModelLoaded(model, (size) =>
-      emit({ step: 'tool', text: size ? `Loading ${shown} in ${name} (${size.toLocaleString()} tokens of context)…` : `Waiting for ${name} to load ${shown}…` }, false)
-    )
-  } catch (err) {
-    return fail((err as Error).message, 0, model)
+  let endpoint: Endpoint
+  if (api) {
+    const ready = apiStatus(settings)
+    if (!ready.ready) return fail(`The API model can't be used: ${ready.reason}.`, 0)
+    const key = apiKey(apiProviderOf(settings).id)!
+    const model = run.model ?? settings.apiModel!
+    const info = await apiModelInfo(settings)
+    endpoint = { url: `${base}/chat/completions`, headers: apiHeaders(settings, key), model, context: info.contextLength, contextKnown: true, prices: info.prices, name }
+  } else {
+    const status = await lmStudioStatus(base, localServerOf(settings))
+    if (!status.running) return fail(status.error ?? `${name} is not running.`, 0)
+    const model = run.model ?? pickModel(status.models, localServerModel(settings))
+    if (!model) return fail(`${name} has no chat model to use.`, 0)
+    const shown = modelLabel(model)
+    let ready: ModelReady
+    try {
+      ready = await ensureModelLoaded(model, (size) =>
+        emit({ step: 'tool', text: size ? `Loading ${shown} in ${name} (${size.toLocaleString()} tokens of context)…` : `Waiting for ${name} to load ${shown}…` }, false)
+      )
+    } catch (err) {
+      return fail((err as Error).message, 0, model)
+    }
+    // Not unloaded for being idle while this task is using it.
+    run.releaseModel = holdModel(model)
+    if (ready.loadedNow) {
+      emit({ step: 'tool', text: `Loaded ${shown} in ${name}${ready.seconds ? ` in ${Math.round(ready.seconds)} s` : ''} (${(ready.contextLength ?? 0).toLocaleString()} tokens of context)`, ok: true })
+    }
+    const listed = status.models.find((m) => m.id === model)
+    // Only a loaded model's size is its real one (otherwise it's the most the model supports).
+    const loadedContext = ready.contextLength ?? (listed?.loaded ? listed.contextLength : undefined)
+    endpoint = { url: `${base}/v1/chat/completions`, model, context: loadedContext ?? 8_192, contextKnown: loadedContext !== undefined, name }
   }
-  // Not unloaded for being idle while this task is using it.
-  run.releaseModel = holdModel(model)
+  const model = endpoint.model
   // Known from an earlier task: the limit fits this model from the start.
   setSpeed(writeRates.get(model))
-  if (ready.loadedNow) {
-    emit({ step: 'tool', text: `Loaded ${shown} in ${name}${ready.seconds ? ` in ${Math.round(ready.seconds)} s` : ''} (${(ready.contextLength ?? 0).toLocaleString()} tokens of context)`, ok: true })
-  }
-  const listed = status.models.find((m) => m.id === model)
-  // Only a loaded model's size is its real one (otherwise it's the most the model supports).
-  let context = ready.contextLength ?? (listed?.loaded ? listed.contextLength : undefined)
-  const contextKnown = context !== undefined
-  context ??= 8_192
+  let context = endpoint.context
+  const contextKnown = endpoint.contextKnown
+  /** The most this task may spend on the API service (0: no limit). */
+  const taskLimit = api ? settings.apiTaskLimit : 0
+  const monthLeft = api && settings.apiMonthlyLimit > 0 ? settings.apiMonthlyLimit - apiStatus(settings).spent : Infinity
 
   // The user's extensions for the local model: started now, their tools offered next to its own.
   const all: (typeof TOOLS[number] | typeof RECALL_TOOL)[] = run.recall ? [...TOOLS, RECALL_TOOL] : TOOLS
@@ -904,7 +955,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
    */
   const wrappedUp = async (said: string, step: number): Promise<LocalAgentResult> => {
     // Only looking: what it found is the answer, however it got there.
-    if (run.readOnly) return { ok: true, text: said, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes }
+    if (run.readOnly) return { ok: true, text: said, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes, ...(api ? { costUsd } : {}) }
     const why = wrapUp === 'time' ? 'its time was nearly up' : `it ran ${PROBES_TO_WRAP_UP} commands in a row without changing the project`
     const kept = [...changed].filter((f) => !looksLeftOver(f))
     if (!kept.length) return fail(`The local model didn't finish: Starwright asked for its report because ${why}.`, step, model, said)
@@ -919,7 +970,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       steps: step,
       usage: { ...usage, model },
       blocked,
-      fixRounds: fixes
+      fixRounds: fixes,
+      ...(api ? { costUsd } : {})
     }
   }
   /** What each tool result was, for the note that replaces it when it's trimmed. */
@@ -946,6 +998,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   /** Tokens a second it reads at, from earlier steps, for the "about N%" while it reads. */
   let readRate = 0
 
+  /** Times in a row the service said "too many requests". */
+  let rateLimited = 0
   for (let step = 1; step <= maxSteps; step++) {
     if (run.signal?.aborted) return fail('The local model run was cancelled.', step - 1, model)
     const left = run.deadline! - Date.now()
@@ -964,11 +1018,17 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     const liveId = `local-live-${step}`
     let live = false
     let streamed: StreamedReply
+    // An API service gets the plain request: the services differ on temperature and thinking settings
+    // (OpenAI's reasoning models refuse a temperature), and OpenRouter is asked for each step's cost.
+    const body = api
+      ? { model, messages, tools, ...(apiProviderOf(settings).id === 'openrouter' ? { usage: { include: true } } : {}) }
+      : { model, messages, tools, temperature: 0.2, ...(run.thinking || (fixes > 0 && run.thinkWhenFixing) ? {} : { reasoning_effort: 'none' }) }
     try {
       streamed = await streamChat(
-        `${base}/v1/chat/completions`,
-        { model, messages, tools, temperature: 0.2, ...(run.thinking || (fixes > 0 && run.thinkWhenFixing) ? {} : { reasoning_effort: 'none' }) },
+        endpoint.url,
+        body,
         {
+          headers: endpoint.headers,
           signal: run.signal ? AbortSignal.any([run.signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left),
           // The step that would make it slow twice in a row ends as soon as it's clear, rather than reading on.
           readLimitMs: watched && slowReads + 1 >= SLOW_READS_TO_HAND_OVER ? slowLimit : undefined,
@@ -1000,12 +1060,35 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       if ((err as Error).name === 'TimeoutError') return outOfTime(step - 1, model)
       return fail(`Couldn't reach ${name} (${(err as Error).message}).`, step - 1, model)
     }
+    // Too many requests: wait as the service asks (or longer each time), then send the same step again.
+    if (streamed.status === 429 && rateLimited < RATE_LIMIT_TRIES) {
+      rateLimited++
+      const waitMs = Math.min(60_000, (streamed.retryAfter ?? 5 * 2 ** (rateLimited - 1)) * 1000)
+      if (Date.now() + waitMs < run.deadline!) {
+        emit({ step: 'tool', text: `${name} says too many requests: waiting ${Math.round(waitMs / 1000)} s and trying again`, ok: false })
+        await new Promise((r) => setTimeout(r, waitMs))
+        step--
+        continue
+      }
+    }
+    rateLimited = 0
+    if (streamed.status === 401 || streamed.status === 403) return fail(`${name} turned the API key down (HTTP ${streamed.status}). Check the key in Settings → API model.`, step - 1, model)
+    if (streamed.status === 402) return fail(`${name} says the account is out of credit (HTTP 402). Add credit there, or switch the API model off.`, step - 1, model)
     const { reply, firstTokenMs, totalMs } = streamed
     const counts = countsFromChatUsage(reply.usage)
     usage.fresh += counts.fresh
     usage.cached += counts.cached
     usage.output += counts.output
     usage.steps = step
+    if (api) {
+      const cost = stepCost({ ...counts, cost: reply.usage?.cost }, endpoint.prices)
+      costUsd += cost
+      addSpend(cost)
+      if (taskLimit > 0 && costUsd >= taskLimit) {
+        return fail(`The API model reached the spending limit for one task (${dollars(costUsd)} of ${dollars(taskLimit)}; change it in Settings → API model).`, step, model)
+      }
+      if (costUsd >= monthLeft) return fail(`The API model reached this month's spending limit (${dollars(settings.apiMonthlyLimit)}; change it in Settings → API model).`, step, model)
+    }
     run.onTokens?.({ read: usage.fresh + usage.cached, written: usage.output, steps: step })
     if (live) run.onActivity?.({ id: liveId, step: 'tool', done: true, ok: true, text: stepSummary(firstTokenMs, totalMs, counts.output, toRead) })
     if (reply.error) {
@@ -1061,7 +1144,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         }
         const note = 'note' in work ? work.note : undefined
         const text = stuckOn ? `${said}\n[Starwright stopped the local model repeating ${stuckOn} and asked for this report: check what it says is left.]` : note ? `${said}\n[${note}]` : said
-        return { ok: true, text, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes }
+        return { ok: true, text, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes, ...(api ? { costUsd } : {}) }
       }
       if (nudged) return fail('The local model stopped without a report.', step, model)
       nudged = true

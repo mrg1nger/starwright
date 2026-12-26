@@ -15,7 +15,7 @@ test('ordinary commands inside the project need no prompt', () => {
     'Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing',
     'git status --short > /dev/null',
     'node C:/Users/me/Projects/game/scripts/check.js',
-    // Seen on a real Cline run: a sed expression isn't a path.
+    // Seen on a real API model run: a sed expression isn't a path.
     `grep -oP '"hyperv_[a-z_]+"' src/tools/host.ts src/tools/vms.ts | sed 's/"//g' | sort -u`,
     "sed -i 's/old\\/name/new/g' src/app.ts",
     'perl -pe "s/foo/bar/" src/a.txt'

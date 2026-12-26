@@ -3,8 +3,8 @@ import { AGENT_NAMES, scoreRuns, suggestFaders, type CalibrateAgent, type Calibr
 import { FADER_LABELS, type WorkFaders } from '@shared/balance'
 import type { WorkRoute } from '@shared/types'
 
-const AGENTS: CalibrateAgent[] = ['claude', 'codex', 'cline', 'local']
-const ROUTES: WorkRoute[] = ['claude', 'codex', 'cline', 'local']
+const AGENTS: CalibrateAgent[] = ['claude', 'codex', 'api', 'local']
+const ROUTES: WorkRoute[] = ['claude', 'codex', 'api', 'local']
 
 interface CalibrateProps {
   faders: WorkFaders
@@ -23,7 +23,7 @@ const when = (iso?: string): string => (iso ? new Date(iso).toLocaleString(undef
 function Calibrate({ faders, onApply }: CalibrateProps) {
   const [state, setState] = useState<CalibrateState | null>(null)
   const [setup, setSetup] = useState(false)
-  const [agents, setAgents] = useState<Set<CalibrateAgent>>(new Set(['codex', 'cline', 'local']))
+  const [agents, setAgents] = useState<Set<CalibrateAgent>>(new Set(['codex', 'local']))
   const [full, setFull] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

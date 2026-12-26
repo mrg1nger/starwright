@@ -7,36 +7,32 @@ import { promisify } from 'util'
 import type { ToolUpdateState } from '@shared/types'
 import { UPDATE_RUNNING } from '@shared/update'
 import { execCli, type ExecCliError } from '../cli/execCli'
-import { resolveClineLaunch, runCline } from '../cli/clineExec'
 import { codexFailure, runCodexExec, toolProcessCount } from '../cli/codexExec'
-import { stopIdleHostedCline } from '../cli/clineAcp'
 import { getSettings, updateSettings } from '../settings/store'
 import { clearToolGate, setToolGate } from './toolGate'
 import { checkToolVersions, installedVersion, notifyScreens, npmGlobalRoot, npmGlobalVersion, publishToolUpdates, TOOL_PACKAGES, toolVersions } from './toolVersions'
 
-// Updates Codex or Cline when the user asks (Update in the notice or in Settings), the way they'd
-// do it in a terminal (npm install -g), then checks the new version still does what Starwright
-// relies on, because an update can break that quietly: Cline 3.0.75 added a step at the end of
-// every run that Starwright's safety hook refused, so every run stopped at its end.
+// Updates Codex when the user asks (Update in the notice or in Settings), the way they'd do it in a
+// terminal (npm install -g), then checks the new version still does what Starwright relies on,
+// because an update can break that quietly.
 //
-// 1. waiting: new work goes to the other agents; runs under way finish (idle hosted Clines stop).
+// 1. waiting: new work goes to the other agents; runs under way finish.
 // 2. installing: nothing may start the tool (Windows can't replace a running program).
 // 3. checking: the version is the new one, it still lists the options Starwright passes it, and a
-//    short real run through Starwright's safety hook answers (for Cline a one-off run, as
-//    background jobs use, and a hosted one, as hand-offs use).
+//    short real run through Starwright's safety check answers.
 // 4. done, or failed: the tool stays held back from work until the user puts the old version back
 //    or keeps the new one. Kept across restarts (tool-updates.json).
 
-export type UpdatableTool = 'codex' | 'cline'
+export type UpdatableTool = 'codex'
 
-const NAMES: Record<UpdatableTool, string> = { codex: 'Codex', cline: 'Cline' }
+const NAMES: Record<UpdatableTool, string> = { codex: 'Codex' }
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/
 const WAIT_LIMIT_MS = 15 * 60_000
 const INSTALL_TIMEOUT_MS = 10 * 60_000
 
 /**
- * The options Starwright passes each tool (codexExec.ts, clineExec.ts, clineAcp.ts). Checked
- * against the new version's --help (verified on codex-cli 0.158.0 and cline 3.0.76).
+ * The options Starwright passes Codex (codexExec.ts). Checked against the new version's --help
+ * (verified on codex-cli 0.158.0).
  */
 export const REQUIRED_FLAGS: Record<UpdatableTool, string[]> = {
   codex: [
@@ -53,8 +49,7 @@ export const REQUIRED_FLAGS: Record<UpdatableTool, string[]> = {
     '--output-schema',
     '--approve-for-me',
     '--dangerously-bypass-hook-trust'
-  ],
-  cline: ['--version', '--plan', '--json', '--cwd', '--thinking', '--compaction', '--model', '--system', '--timeout', '--acp']
+  ]
 }
 
 /** The options in `required` that a --help text doesn't list. */
@@ -77,7 +72,7 @@ export interface UpdateDeps {
   busy: (tool: UpdatableTool) => number
   /** Copies of the tool running outside Starwright (a terminal, an editor): Windows can't replace them. */
   othersRunning: (tool: UpdatableTool) => Promise<number>
-  /** Ends the ones with nothing to do (hosted Clines between requests). */
+  /** Ends the ones with nothing to do. */
   stopIdle: (tool: UpdatableTool) => void
   sleep: (ms: number) => Promise<void>
   now: () => Date
@@ -342,7 +337,7 @@ export function dismissToolUpdate(tool: UpdatableTool): void {
  * for, from a Remote screen say), then runs the update in the background.
  */
 export function startToolUpdate(tool: string, version: string): ToolUpdateState | undefined {
-  if (tool !== 'codex' && tool !== 'cline') throw new Error('Only Codex and Cline can be updated from Starwright.')
+  if (tool !== 'codex') throw new Error('Only Codex can be updated from Starwright.')
   const row = toolVersions().tools.find((t) => t.tool === tool)
   if (!row?.latest || row.latest !== version) throw new Error(`${NAMES[tool]} ${version} isn't the newest version Starwright found.`)
   if (active) throw new Error(`${NAMES[active]} is being updated now: one at a time.`)
@@ -373,7 +368,7 @@ function clip(text: string): string {
   return t.length > 80 ? `${t.slice(0, 77)}…` : t || '(nothing)'
 }
 
-/** Deletes a check's folder; a Cline that's still letting go of it gets a few seconds. */
+/** Deletes a check's folder; a tool that's still letting go of it gets a few seconds. */
 async function removeDir(dir: string): Promise<void> {
   for (let i = 0; i < 6; i++) {
     try {
@@ -400,33 +395,6 @@ async function codexRun(): Promise<string[]> {
   }
 }
 
-async function clineRuns(): Promise<string[]> {
-  const problems: string[] = []
-  const runs: { label: string; mode: 'helper' | 'build'; system?: string }[] = [
-    // Background jobs: a one-off run with Starwright's system prompt.
-    { label: 'A one-off Cline run (as background jobs use)', mode: 'helper', system: 'You are a connection check. Reply with exactly the word asked for.' },
-    // Hand-offs: the Cline Starwright keeps running (ACP), when it's on ClinePass.
-    { label: 'A hosted Cline run (as hand-offs use)', mode: 'build' }
-  ]
-  for (const run of runs) {
-    const cwd = mkdtempSync(join(tmpdir(), 'vibeapp-cline-check-'))
-    try {
-      const r = await runCline({ prompt: READY, mode: run.mode, system: run.system, cwd, thinking: 'none', timeoutMs: 180_000, updateCheck: true })
-      // The 3.0.75 kind of break: the hook refused something Cline now does on every run.
-      if (r.blocked.length) problems.push(`${run.label}: Starwright's safety hook refused ${r.blocked.join('; ')}.`)
-      else if (!r.ok) problems.push(`${run.label} failed: ${r.error ?? r.finishReason}.`)
-      else if (!/\bREADY\b/i.test(r.text)) problems.push(`${run.label} answered "${clip(r.text)}" instead of READY.`)
-    } catch (err) {
-      problems.push(`${run.label} failed: ${(err as Error).message}`)
-    } finally {
-      // The hosted Cline keeps running in its folder: it's only for this check.
-      if (run.mode === 'build') stopIdleHostedCline()
-      await removeDir(cwd)
-    }
-  }
-  return problems
-}
-
 async function helpText(tool: UpdatableTool): Promise<{ text: string; problems: string[] }> {
   const out = (r: { stdout: string; stderr: string }): string => `${r.stdout}\n${r.stderr}`
   if (tool === 'codex') {
@@ -441,14 +409,7 @@ async function helpText(tool: UpdatableTool): Promise<{ text: string; problems: 
     }
     return { text, problems }
   }
-  const launch = await resolveClineLaunch(true)
-  if (!launch) return { text: '', problems: ["Starwright can't find Cline after the update."] }
-  const r = await execFileAsync(launch.file, [...launch.prefixArgs, '--help'], {
-    timeout: 30_000,
-    windowsHide: true,
-    env: { ...process.env, ...launch.env }
-  })
-  return { text: out(r), problems: [] }
+  return { text: '', problems: [] }
 }
 
 /** npm install -g pkg@version, as the user would in a terminal; throws with npm's own words. */
@@ -483,12 +444,10 @@ const realDeps: UpdateDeps = {
   npmVersion: npmGlobalVersion,
   install: npmInstallGlobal,
   help: helpText,
-  tryRuns: (tool) => (tool === 'codex' ? codexRun() : clineRuns()),
+  tryRuns: () => codexRun(),
   busy: (tool) => toolProcessCount(tool),
   othersRunning,
-  stopIdle: (tool) => {
-    if (tool === 'cline') stopIdleHostedCline()
-  },
+  stopIdle: () => undefined,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => new Date(),
   skip: (tool, version) => {
@@ -517,7 +476,7 @@ function testDeps(): UpdateDeps | undefined {
   }
   const first = { ...script.installed }
   const now = { ...script.installed }
-  const toolOf = (pkg: string): UpdatableTool => (pkg === TOOL_PACKAGES.cline ? 'cline' : 'codex')
+  const toolOf = (_pkg: string): UpdatableTool => 'codex'
   const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 700))
   return {
     ...realDeps,

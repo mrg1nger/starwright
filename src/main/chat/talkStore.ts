@@ -69,7 +69,7 @@ export function addTalkMessage(
   return conversation
 }
 
-export const TALK_AGENT_NAMES: Record<TalkAgent, string> = { claude: 'Claude', codex: 'Codex', cline: 'Cline', local: 'the local model' }
+export const TALK_AGENT_NAMES: Record<TalkAgent, string> = { claude: 'Claude', codex: 'Codex', api: 'the API model', local: 'the local model' }
 
 /**
  * The most recent messages that fit, oldest first, as plain text for the next prompt. Each reply
@@ -84,7 +84,7 @@ export function historyText(conversation: TalkConversation, self?: TalkAgent, ma
     const who =
       m.role === 'user'
         ? 'User'
-        : `Reply from ${TALK_AGENT_NAMES[author]}${self ? (author === self ? ' (you)' : ' (another agent, not you)') : ''}`
+        : `Reply from ${TALK_AGENT_NAMES[author] ?? (author === ('cline' as string) ? 'Cline' : author)}${self ? (author === self ? ' (you)' : ' (another agent, not you)') : ''}`
     const line = `${who}: ${m.text}`
     if (used + line.length > maxChars && lines.length > 0) break
     lines.unshift(line)

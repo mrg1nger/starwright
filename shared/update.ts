@@ -27,23 +27,21 @@ export function bannerWanted(s: UpdateState, skipped: string | null): boolean {
   )
 }
 
-/** Codex and Cline with a newer version out that the user hasn't skipped (the Claude SDK comes with Starwright). */
+/** Codex with a newer version out that the user hasn't skipped (the Claude SDK comes with Starwright). */
 export function toolNotices(v: ToolVersions | null, skipped: Partial<Record<ToolId, string>> | undefined): ToolVersion[] {
   return (v?.tools ?? []).filter((t) => t.newer && !t.bundled && !!t.latest && skipped?.[t.tool] !== t.latest)
 }
 
 /**
- * The newest Codex and Cline this Starwright was tested with (the smoke tests, against the real
- * tool). A newer one may well work, but nobody has tried it with Starwright yet: Cline 3.0.75
- * added a step at the end of every run that Starwright's safety hook refused. Raise these when a
- * release has been tested against a newer version.
+ * The newest Codex this Starwright was tested with (the smoke tests, against the real tool). A
+ * newer one may well work, but nobody has tried it with Starwright yet. Raise it when a release has
+ * been tested against a newer version.
  */
-export const TESTED_WITH: Record<'codex' | 'cline', string> = { codex: '0.172.0', cline: '3.0.76' }
+export const TESTED_WITH: Record<'codex', string> = { codex: '0.172.0' }
 
 /** Where to read what changed in a version (each tool's GitHub release). */
 export function toolNotesUrl(tool: ToolId, version: string): string | undefined {
   if (tool === 'codex') return `https://github.com/openai/codex/releases/tag/rust-v${version}`
-  if (tool === 'cline') return `https://github.com/cline/cline/releases/tag/cli-v${version}`
   return undefined
 }
 
@@ -58,14 +56,13 @@ export function updateNeedsChoice(s: ToolUpdateState | undefined): boolean {
 /** How to update each tool, in a terminal on the computer running Starwright. */
 export const TOOL_UPDATE_COMMANDS: Record<ToolId, string> = {
   codex: 'npm i -g @openai/codex@latest',
-  cline: 'npm i -g cline@latest',
   claude: ''
 }
 
 /** For the usage report: a line per tool. */
 export function toolVersionLines(v: ToolVersions): string[] {
   if (!v.tools.length) return []
-  const name: Record<ToolId, string> = { codex: 'Codex', cline: 'Cline', claude: 'Claude Agent SDK (built in)' }
+  const name: Record<ToolId, string> = { codex: 'Codex', claude: 'Claude Agent SDK (built in)' }
   return [
     `## Tools${v.checkedAt ? ` (checked ${v.checkedAt.slice(0, 16).replace('T', ' ')} UTC)` : ''}`,
     ...v.tools.map((t) => {

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { starwrightDataDanger } from '../../src/main/guard/starwrightData'
 import { codexHookAnswer } from '../../src/main/guard/codexHook'
-import { commandDanger } from '../../src/main/cline/hookPolicy'
+import { commandDanger } from '../../src/main/guard/commandPolicy'
 
 const refused = [
   // What the Codex hand-off on Lazarus actually ran.
@@ -53,9 +53,9 @@ test("Codex's hook denies a command, a patch or a tool call that reaches in, and
   assert.equal(codexHookAnswer(JSON.stringify({ hook_event_name: 'PostToolUse', tool_input: { command: refused[0] } }), []), null)
 })
 
-test('Cline and the local model are refused too, even in Go Nutz', () => {
+test("Starwright's own agent (the local and API model) is refused too, even in Go Nutz", () => {
   for (const goNutz of [false, true]) {
-    assert.match(commandDanger(refused[0], { mode: 'build', projectPath: 'D:/Vibe/WebNotes', goNutz }) ?? '', /Starwright's own data/)
+    assert.match(commandDanger(refused[0], { projectPath: 'D:/Vibe/WebNotes', goNutz }) ?? '', /Starwright's own data/)
   }
-  assert.equal(commandDanger('npm test', { mode: 'build', projectPath: 'D:/Vibe/WebNotes', goNutz: true }), null)
+  assert.equal(commandDanger('npm test', { projectPath: 'D:/Vibe/WebNotes', goNutz: true }), null)
 })

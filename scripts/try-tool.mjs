@@ -1,10 +1,10 @@
-// Tries a new Codex or Cline before anyone updates to it: installs it into a throwaway npm
+// Tries a new Codex before anyone updates to it: installs it into a throwaway npm
 // folder (the real install is left alone), runs Starwright's smoke tests against that copy, and
 // writes what changed (options added or gone from its --help, and the release notes since the
 // version Starwright was tested with) to test-results/try-tool/.
 //
 //   npm run try-tool -- codex              npm's newest Codex
-//   npm run try-tool -- cline 3.0.80       that version
+//   npm run try-tool -- codex 0.172.0      that version
 //
 //   --quick   install, --help and notes only: no smoke tests, so no plan usage
 //   --mark    when everything passed, raise TESTED_WITH in shared/update.ts to this version
@@ -12,11 +12,8 @@
 //   --suites a,b   only these smoke files (by name, as npm run smoke -- <name> takes them)
 //
 // The smoke tests: for Codex its own suite (takeovers, Ask, the usage meters, the Chat tab), the
-// hand-offs (collaboration) and an MCP server it's given (memory-and-extensions); for Cline its
-// runs, hosted and one-off, through the safety hook, and an extension it's given (helper-extensions);
-// for both the check an update gets
-// (tool-update). They use some of the tool's plan, and the Codex ones some Claude: about 15-25
-// minutes for Codex, 5-10 for Cline.
+// hand-offs (collaboration) and an MCP server it's given (memory-and-extensions); and the check an
+// update gets (tool-update). They use some of the Codex plan and some Claude: about 15-25 minutes.
 // The trial copy is put first on the PATH for them, so Starwright starts it as it would after an
 // update; the tool-update test makes sure it did.
 
@@ -37,14 +34,6 @@ const TOOLS = {
     tag: 'rust-v',
     help: [[], ['exec'], ['exec', 'resume'], ['app-server']],
     smoke: ['codex', 'collaboration', 'memory-and-extensions', 'tool-update']
-  },
-  cline: {
-    name: 'Cline',
-    pkg: 'cline',
-    repo: 'cline/cline',
-    tag: 'cli-v',
-    help: [[]],
-    smoke: ['cline', 'helper-extensions', 'tool-update']
   }
 }
 
@@ -55,7 +44,7 @@ const suites = suitesAt >= 0 ? (args[suitesAt + 1] ?? '').split(',').filter(Bool
 const [toolId, asked] = args.filter((a, i) => !a.startsWith('--') && (suitesAt < 0 || i !== suitesAt + 1))
 const tool = TOOLS[toolId]
 if (!tool) {
-  console.error('Usage: npm run try-tool -- <codex|cline> [version] [--quick] [--mark] [--keep] [--suites a,b]')
+  console.error('Usage: npm run try-tool -- codex [version] [--quick] [--mark] [--keep] [--suites a,b]')
   process.exit(2)
 }
 
@@ -67,7 +56,7 @@ const newer = (a, b) => {
   return false
 }
 
-/** Runs a command line through the shell (npm, codex and cline are .cmd shims on Windows). */
+/** Runs a command line through the shell (npm and codex are .cmd shims on Windows). */
 function sh(line, env = process.env, timeout = 60_000) {
   const r = spawnSync(line, { shell: true, env, encoding: 'utf8', timeout, windowsHide: true, cwd: root })
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() }
@@ -99,7 +88,6 @@ if (!install.ok) {
 // The environment that finds the trial copy first (the PATH key keeps its spelling on Windows).
 const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
 const trialEnv = { ...process.env, [pathKey]: `${bin}${delimiter}${process.env[pathKey] ?? ''}` }
-delete trialEnv.VIBEAPP_CLINE_BIN
 
 const report = []
 const problems = []

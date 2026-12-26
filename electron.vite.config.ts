@@ -46,17 +46,6 @@ function bundleMemoryServerPlugin() {
         format: 'cjs',
         logLevel: 'warning'
       })
-      // Cline's safety hook: Cline runs it with its own Node for every tool call.
-      buildSync({
-        entryPoints: [resolve('src/main/cline/hookMain.ts')],
-        outfile: resolve('out/main/cline/clineHook.cjs'),
-        bundle: true,
-        platform: 'node',
-        format: 'cjs',
-        target: 'node18',
-        alias: { '@shared': resolve('shared') },
-        logLevel: 'warning'
-      })
       // Codex's safety hook: refuses Starwright's own data folders before a command runs.
       buildSync({
         entryPoints: [resolve('src/main/guard/codexHookMain.ts')],

@@ -386,7 +386,7 @@ try {
       await until(async () => (await label(browser)) === 'Auto', 'the browser to follow', 5000)
     } finally {
       await desktop
-        .evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, cline: 3, local: 3 } })})`)
+        .evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? { claude: 3, codex: 3, api: 3, local: 3 } })})`)
         .catch(() => undefined)
     }
   })

@@ -61,7 +61,7 @@ export interface CalibrateScore {
   timedOut: number
 }
 
-export const AGENT_NAMES: Record<CalibrateAgent, string> = { claude: 'Claude', codex: 'Codex', cline: 'Cline', local: 'Local model' }
+export const AGENT_NAMES: Record<CalibrateAgent, string> = { claude: 'Claude', codex: 'Codex', api: 'API model', local: 'Local model' }
 
 /** The agreed rule for the local model: simple tasks pass at least 4 in 5, each in under 3 minutes, none timed out. */
 export const LOCAL_MAX_SECONDS = 180
@@ -107,7 +107,7 @@ const pct = (passed: number, total: number): string => `${passed}/${total}`
 /**
  * Fader positions from a calibration. Claude's fader is about how much of your Claude plan to spend,
  * not quality, so it stays where it is; an agent that wasn't measured stays too.
- * - Codex and Cline by pass rate over every task: 90% or more Often, 70% Sometimes, 40% Rarely, else Off;
+ * - Codex and the API model by pass rate over every task: 90% or more Often, 70% Sometimes, 40% Rarely, else Off;
  *   one step down if any run timed out.
  * - The local model by the agreed rule (small tasks 4 in 5, under 3 minutes each, no timeouts): Often
  *   if it holds (routing gives it simple work only), else Off (background jobs only).
@@ -117,12 +117,12 @@ export function suggestFaders(runs: CalibrateRun[], current: WorkFaders): FaderS
   const why: Record<WorkRoute, string> = {
     claude: 'Claude\'s fader is about how much of your Claude plan to spend, not quality: left as it is.',
     codex: 'Not measured: left as it is.',
-    cline: 'Not measured: left as it is.',
+    api: 'Not measured: left as it is.',
     local: 'Not measured: left as it is.'
   }
   const measured = (agent: CalibrateAgent): CalibrateRun[] => runs.filter((r) => r.agent === agent)
 
-  for (const agent of ['codex', 'cline'] as const) {
+  for (const agent of ['codex', 'api'] as const) {
     const rs = measured(agent)
     if (!rs.length) continue
     const passed = rs.filter((r) => r.pass).length

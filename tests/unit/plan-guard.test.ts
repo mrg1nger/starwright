@@ -31,7 +31,7 @@ test("planning may write Claude Code's own plan file, and nothing else", () => {
 test('planning may not act: Deploy, hand-offs, installing, clicking on a live site', () => {
   assert.equal(planModeBlock('mcp__vibe_tools__run_deploy', {}), 'run the Deploy')
   assert.equal(planModeBlock('mcp__vibe_tools__run_codex_subtask', {}), 'hand work to Codex')
-  assert.equal(planModeBlock('mcp__vibe_tools__run_cline_subtask', {}), 'hand work to Cline')
+  assert.equal(planModeBlock('mcp__vibe_tools__run_api_subtask', {}), 'hand work to the API model')
   assert.equal(planModeBlock('mcp__vibe_tools__install_extension', {}), 'install a tool')
   assert.ok(planModeBlock('mcp__playwright__browser_click', {}))
   assert.ok(planModeBlock('mcp__playwright__browser_type', {}))

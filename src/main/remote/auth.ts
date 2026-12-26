@@ -265,9 +265,8 @@ const READ_CHANNELS = new Set([
   'vibe:settings:get',
   'vibe:models:claude',
   'vibe:models:codex',
-  'vibe:cline:status',
-  'vibe:cline:usageKey',
-  'vibe:cline:models',
+  'vibe:api:status',
+  'vibe:api:keyStatus',
   'vibe:lmstudio:status',
   'vibe:update:state',
   'vibe:tools:versions',
@@ -308,17 +307,18 @@ const READ_CHANNELS = new Set([
 /**
  * Managing Remote access itself stays on the computer, so a remote device can't widen its own access.
  * So does installing an update: it restarts VibeApp, and someone should be at the computer for that.
- * And the backup password: with it, a backup carries every secret off this computer. And the Cline
- * API key: it's an account key, typed at the computer. And opening a project file in its program:
+ * And the backup password: with it, a backup carries every secret off this computer. And API keys:
+ * they're account keys that spend money, typed at the computer. And opening a project file in its program:
  * it would open on the computer, not on the device asking. And approving plugins (and turning them
  * on, adding them, pausing them): what runs on this computer is decided at it.
  */
-const DESKTOP_ONLY = /^vibe:remote:(?!previewUrl$)|^vibe:update:install$|^vibe:backup:setPassword$|^vibe:cline:setUsageKey$|^vibe:files:open$|^vibe:plugins:(approve|setOff|addExample|openFolder|setPaused)$/
+const DESKTOP_ONLY = /^vibe:remote:(?!previewUrl$)|^vibe:update:install$|^vibe:backup:setPassword$|^vibe:api:setKey$|^vibe:files:open$|^vibe:plugins:(approve|setOff|addExample|openFolder|setPaused)$/
 
 /** A read-only device may look at plugins and open their panels, which may only read. */
 const READ_PLUGIN_CHANNELS = new Set(['vibe:plugins:list', 'vibe:plugins:openPanel', 'vibe:plugins:closePanel', 'vibe:plugins:runs'])
 const READ_PLUGIN_CALLS = new Set(['hello', 'files.list', 'storage.get', 'storage.keys', 'records.requests', 'records.usage', 'records.handoffs', 'records.schedules', 'commands.runs', 'chat.draft'])
-const REMOTE_SETTINGS = ['remoteAccess', 'remotePort', 'remoteReadOnly'] as const
+/** Settings only changed at the computer: Remote access itself, and the Custom API address (the saved key goes wherever it points). */
+const REMOTE_SETTINGS = ['remoteAccess', 'remotePort', 'remoteReadOnly', 'apiUrl'] as const
 
 export interface CallCheck {
   allowed: boolean
@@ -333,8 +333,8 @@ export function checkRemoteCall(channel: string, args: unknown[], readOnly: bool
       allowed: false,
       reason: channel.startsWith('vibe:update:')
         ? 'Updates are installed on the computer running Starwright.'
-        : channel === 'vibe:cline:setUsageKey'
-          ? 'The Cline API key is entered on the computer running Starwright.'
+        : channel === 'vibe:api:setKey'
+          ? 'API keys are entered on the computer running Starwright.'
           : channel === 'vibe:files:open'
             ? 'Files open in their program on the computer running Starwright.'
             : channel.startsWith('vibe:plugins:')

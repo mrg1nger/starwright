@@ -1,7 +1,7 @@
 import type { TaskDifficulty, TaskKind, WorkRoute } from './types'
 
-// How work is split between Claude (leads, plans, reviews) and the helpers (Codex, Cline, the
-// local model). The old Claude/Codex slider's steps live on as the lean under the equalizer's
+// How work is split between Claude (leads, plans, reviews) and the helpers (Codex, the API model,
+// the local model). The old Claude/Codex slider's steps live on as the lean under the equalizer's
 // faders; "auto" follows plan headroom.
 
 export const BALANCE_STEPS = ['claude', 'lean-claude', 'balanced', 'lean-codex', 'codex'] as const
@@ -83,14 +83,14 @@ export const FADER_MAX = 4
 export const FADER_LABELS = ['Off', 'Rarely', 'Sometimes', 'Often', 'First choice'] as const
 
 export const FADER_HELP: Record<WorkRoute, string> = {
-  claude: 'How much Claude builds itself. It always plans, leads and reviews; at Off, whichever of Codex, Cline and the local model is highest takes every request instead (no Claude usage at all).',
+  claude: 'How much Claude builds itself. It always plans, leads and reviews; at Off, whichever of Codex, the API model and the local model is highest takes every request instead (no Claude usage at all).',
   codex: 'Hand-offs to Codex: any difficulty, and it reviews Claude\'s work.',
-  cline: 'Hand-offs to Cline, on its own ClinePass plan: well-specified building, tests, background jobs.',
-  local: 'Hand-offs to the local model in LM Studio (free): simple, clearly specified parts only, never hard work.'
+  api: 'Hand-offs to the API model: Starwright\'s own agent on the AI service you gave a key for (Settings → API model). Costs money per use, within your spending limits.',
+  local: 'Hand-offs to the local model (free, on LM Studio or llama.cpp): simple, clearly specified parts only, never hard work.'
 }
 
-/** Equal faders keep Starwright's usual order (simple work: local, Cline, Codex; harder: Codex first). */
-export const DEFAULT_FADERS: WorkFaders = { claude: 3, codex: 3, cline: 3, local: 3 }
+/** Equal faders keep Starwright's usual order (simple work: local, the API model, Codex; harder: Codex first). */
+export const DEFAULT_FADERS: WorkFaders = { claude: 3, codex: 3, api: 3, local: 3 }
 
 export interface FaderPreset {
   id: string
@@ -101,11 +101,11 @@ export interface FaderPreset {
 
 export const FADER_PRESETS: FaderPreset[] = [
   { id: 'balanced', label: 'Balanced', help: 'Claude and the helpers share the work; simple parts go to the cheaper agents first.', faders: DEFAULT_FADERS },
-  { id: 'save-claude', label: 'Save Claude', help: 'Claude plans and reviews; the helpers do nearly all the building.', faders: { claude: 1, codex: 3, cline: 3, local: 3 } },
-  { id: 'free-first', label: 'Free first', help: 'The free local model and Cline before Codex wherever the work allows.', faders: { claude: 2, codex: 2, cline: 3, local: 4 } },
-  { id: 'best-quality', label: 'Best quality', help: 'Claude and Codex do the work; Cline only as a fallback, the local model not at all.', faders: { claude: 4, codex: 4, cline: 1, local: 0 } },
-  { id: 'cline-leads', label: 'Cline leads', help: 'Claude off: Cline plans, builds and answers every request, on your ClinePass plan. Codex and the local model still take hand-offs.', faders: { claude: 0, codex: 2, cline: 4, local: 2 } },
-  { id: 'local-only', label: 'Local only', help: 'Everything on the local model, for free: no Claude, Codex or Cline, and no plan usage at all. If it can\'t do something, nothing else takes over.', faders: { claude: 0, codex: 0, cline: 0, local: 4 } }
+  { id: 'save-claude', label: 'Save Claude', help: 'Claude plans and reviews; the helpers do nearly all the building.', faders: { claude: 1, codex: 3, api: 3, local: 3 } },
+  { id: 'free-first', label: 'Free first', help: 'The free local model and the API model before Codex wherever the work allows.', faders: { claude: 2, codex: 2, api: 3, local: 4 } },
+  { id: 'best-quality', label: 'Best quality', help: 'Claude and Codex do the work; the API model only as a fallback, the local model not at all.', faders: { claude: 4, codex: 4, api: 1, local: 0 } },
+  { id: 'api-leads', label: 'API leads', help: 'Claude off: the API model plans, builds and answers every request, on the service you gave a key for (within your spending limits). Codex and the local model still take hand-offs.', faders: { claude: 0, codex: 2, api: 4, local: 2 } },
+  { id: 'local-only', label: 'Local only', help: 'Everything on the local model, for free: no Claude, Codex or API model, and no plan usage or spending at all. If it can\'t do something, nothing else takes over.', faders: { claude: 0, codex: 0, api: 0, local: 4 } }
 ]
 
 export function presetOf(faders: WorkFaders): FaderPreset | undefined {
@@ -116,7 +116,7 @@ export function presetOf(faders: WorkFaders): FaderPreset | undefined {
 export function fadersFromBalance(step: BalanceStep): WorkFaders {
   const claude = { claude: 4, 'lean-claude': 3, balanced: 3, 'lean-codex': 2, codex: 1 }[step]
   const helpers = step === 'claude' || step === 'lean-claude' ? 2 : 3
-  return { claude, codex: helpers, cline: helpers, local: helpers }
+  return { claude, codex: helpers, api: helpers, local: helpers }
 }
 
 export function clampFader(n: unknown): number {
@@ -124,14 +124,14 @@ export function clampFader(n: unknown): number {
   return Number.isFinite(v) ? Math.max(0, Math.min(FADER_MAX, v)) : 3
 }
 
-/** The user's faders, filled in and in range (settings saved by older versions have none). */
-export function fadersOf(settings: { workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance }): WorkFaders {
+/** The user's faders, filled in and in range (settings saved by older versions have none; up to 0.51, the API fader was Cline's). */
+export function fadersOf(settings: { workFaders?: (Partial<WorkFaders> & { cline?: number }) | null; agentBalance?: AgentBalance }): WorkFaders {
   const saved = settings.workFaders
   if (!saved) return settings.agentBalance && settings.agentBalance !== 'auto' ? fadersFromBalance(settings.agentBalance) : { ...DEFAULT_FADERS }
   return {
     claude: clampFader(saved.claude ?? DEFAULT_FADERS.claude),
     codex: clampFader(saved.codex ?? DEFAULT_FADERS.codex),
-    cline: clampFader(saved.cline ?? DEFAULT_FADERS.cline),
+    api: clampFader(saved.api ?? saved.cline ?? DEFAULT_FADERS.api),
     local: clampFader(saved.local ?? DEFAULT_FADERS.local)
   }
 }
@@ -144,19 +144,19 @@ export function workModeOf(settings: { workMode?: WorkMode | null; agentBalance?
 
 /** Why these faders can't be used as they are, or null. */
 export function faderProblem(f: WorkFaders): string | null {
-  if (f.claude === 0 && f.codex === 0 && f.cline === 0 && f.local === 0) {
-    return "With Claude off, Codex, Cline or the local model leads every request, so they can't all be off too."
+  if (f.claude === 0 && f.codex === 0 && f.api === 0 && f.local === 0) {
+    return "With Claude off, Codex, the API model or the local model leads every request, so they can't all be off too."
   }
   return null
 }
 
 /**
  * Who leads each request when Claude is at Off, in the order to try: the highest fader first, Codex
- * winning a tie, then Cline (Codex plans best, and the local model is the slowest and weakest at
+ * winning a tie, then the API model (Codex plans best, and the local model is the slowest and weakest at
  * whole requests). Off ones are left out.
  */
 export function leadersInOrder(f: WorkFaders): HelperRoute[] {
-  const order: HelperRoute[] = ['codex', 'cline', 'local']
+  const order: HelperRoute[] = ['codex', 'api', 'local']
   return order.filter((r) => f[r] > 0).sort((a, b) => f[b] - f[a] || order.indexOf(a) - order.indexOf(b))
 }
 
@@ -164,7 +164,7 @@ export function leadersInOrder(f: WorkFaders): HelperRoute[] {
 export function localOnly(settings: { workMode?: WorkMode | null; workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance }): boolean {
   if (workModeOf(settings) !== 'manual') return false
   const f = fadersOf(settings)
-  return f.claude === 0 && f.codex === 0 && f.cline === 0 && f.local > 0
+  return f.claude === 0 && f.codex === 0 && f.api === 0 && f.local > 0
 }
 
 /**
@@ -174,7 +174,7 @@ export function localOnly(settings: { workMode?: WorkMode | null; workFaders?: P
  * it more of the simple parts, not whole jobs. No helper able to take work: Claude does it all.
  */
 export function leanFromFaders(f: WorkFaders, available: Record<HelperRoute, boolean>): number {
-  const weights = [available.codex ? f.codex : 0, available.cline ? f.cline : 0, available.local ? Math.min(f.local, 2) : 0]
+  const weights = [available.codex ? f.codex : 0, available.api ? f.api : 0, available.local ? Math.min(f.local, 2) : 0]
   const strongest = Math.max(...weights)
   if (strongest === 0) return -2
   return Math.max(-2, Math.min(2, strongest - f.claude))
@@ -194,7 +194,7 @@ export function orderByFaders(
 ): HelperRoute[] {
   const on = order.filter((r) => f[r] > 0)
   // Equal faders share the work by who was used least, except hard work: that goes in the usual
-  // order (Codex first). On Lazarus, hard features shared out to Cline ran out of time; Codex
+  // order (Codex first). On Lazarus, hard features shared out to Cline (the API slot's old agent) ran out of time; Codex
   // finished every hand-off it was given.
   const share = difficulty !== 'hard'
   const ranked = (list: HelperRoute[]): HelperRoute[] =>
@@ -206,7 +206,7 @@ export function orderByFaders(
   return [...ranked(on.filter((r) => r !== 'local')), ...on.filter((r) => r === 'local')]
 }
 
-/** Claude's fader at Off (in Manual): Codex, Cline or the local model leads every request (leadersInOrder), as when Claude's plan is used up. */
+/** Claude's fader at Off (in Manual): Codex, the API model or the local model leads every request (leadersInOrder), as when Claude's plan is used up. */
 export function claudeAtZero(settings: { workMode?: WorkMode | null; workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance }): boolean {
   if (workModeOf(settings) !== 'manual') return false
   const f = fadersOf(settings)
@@ -238,15 +238,15 @@ export function withProjectWork<T extends object>(settings: T, work?: ProjectWor
   return { ...settings, workMode: own.mode, workFaders: own.faders, agentBalance: 'auto' }
 }
 
-/** Short form for the request log and the route tag, e.g. "Claude 1 · Codex 3 · Cline 3 · local 3". */
+/** Short form for the request log and the route tag, e.g. "Claude 1 · Codex 3 · API 3 · local 3". */
 export function fadersText(f: WorkFaders): string {
-  return `Claude ${f.claude} · Codex ${f.codex} · Cline ${f.cline} · local ${f.local}`
+  return `Claude ${f.claude} · Codex ${f.codex} · API ${f.api} · local ${f.local}`
 }
 
 /**
  * Who a hand-off goes to, in order of trying (the next one gets it if one fails without changing
- * anything). Simple work goes to the free local model first, then Cline, then Codex; moderate work
- * to Codex first; hard work to Codex, else Cline, never the local model. Tests, boilerplate and docs
+ * anything). Simple work goes to the free local model first, then the API model, then Codex; moderate
+ * work to Codex first; hard work to Codex, else the API model, never the local model. Tests, boilerplate and docs
  * count as simple unless Claude says they're hard. A nearly used-up Codex plan moves Codex last; an
  * agent the user asked for goes first. Only agents that can take work right now are included.
  * With the equalizer on Manual, the faders reorder that (higher first, off dropped; see orderByFaders).
@@ -256,8 +256,8 @@ export function chooseRoutes(input: {
   kind: TaskKind
   available: Record<HelperRoute, boolean>
   codexLow: boolean
-  /** ClinePass nearly used up: Cline only when nobody else can take the work. */
-  clineLow?: boolean
+  /** The API model's monthly spending nearly used up: it only gets work nobody else can take. */
+  apiLow?: boolean
   asked?: HelperRoute
   /** The user's faders, when the equalizer is on Manual. */
   faders?: WorkFaders
@@ -266,16 +266,16 @@ export function chooseRoutes(input: {
 }): HelperRoute[] {
   const plain = input.kind === 'tests' || input.kind === 'boilerplate' || input.kind === 'docs'
   const level = input.difficulty === 'moderate' && plain ? 'simple' : input.difficulty
-  let order: HelperRoute[] = level === 'simple' ? ['local', 'cline', 'codex'] : level === 'moderate' ? ['codex', 'cline', 'local'] : ['codex', 'cline']
+  let order: HelperRoute[] = level === 'simple' ? ['local', 'api', 'codex'] : level === 'moderate' ? ['codex', 'api', 'local'] : ['codex', 'api']
   if (input.faders) order = orderByFaders(order, input.faders, level, input.used)
   if (input.codexLow && order.includes('codex')) order = [...order.filter((r) => r !== 'codex'), 'codex']
-  if (input.clineLow && order.includes('cline')) order = [...order.filter((r) => r !== 'cline'), 'cline']
+  if (input.apiLow && order.includes('api')) order = [...order.filter((r) => r !== 'api'), 'api']
   // An agent asked for by name goes first, unless the user switched it off on the faders.
   if (input.asked && (!input.faders || input.faders[input.asked] > 0)) order = [input.asked, ...order.filter((r) => r !== input.asked)]
   return order.filter((r) => input.available[r])
 }
 
-/** The helper a hand-off of this difficulty would most likely go to now (the plan card's "→ Cline"), or null. */
+/** The helper a hand-off of this difficulty would most likely go to now (the plan card's "→ API model"), or null. */
 export function likelyHelper(
   difficulty: TaskDifficulty,
   settings: { workMode?: WorkMode | null; workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance },

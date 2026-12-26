@@ -1,4 +1,6 @@
 import type { RouteWork, WorkRoute } from '@shared/types'
+import { dollars } from '@shared/apiProviders'
+import { monthSpend } from '../api/apiService'
 import { trackLines, type TrackSummary } from '../delegation/trackReport'
 import { toolVersionLines } from '@shared/update'
 import type { ToolVersions } from '@shared/types'
@@ -43,7 +45,7 @@ const STEP_LABELS: Record<StepKind, string> = {
   server: 'server commands (ssh/scp)',
   browser: 'browser checks',
   handoff: 'hand-offs to Codex',
-  cline: 'hand-offs to Cline',
+  api: 'hand-offs to the API model',
   local: 'hand-offs to the local model',
   deploy: 'saved Deploy',
   progress: 'plan ticks',
@@ -71,8 +73,8 @@ function addTools(into: Record<string, number>, tools: Record<string, number>): 
   for (const [kind, n] of Object.entries(tools)) into[kind] = (into[kind] ?? 0) + n
 }
 
-const ROUTE_LABELS: Record<WorkRoute, string> = { claude: 'Claude', codex: 'Codex', cline: 'Cline', local: 'Local model' }
-const ROUTES: WorkRoute[] = ['claude', 'codex', 'cline', 'local']
+const ROUTE_LABELS: Record<WorkRoute, string> = { claude: 'Claude', codex: 'Codex', api: 'API model', local: 'Local model' }
+const ROUTES: WorkRoute[] = ['claude', 'codex', 'api', 'local']
 
 /** "Claude 45% (10) · Codex 55% (12)": each route's share of one kind of work, routes with none left out. */
 function shares(work: Record<WorkRoute, RouteWork>, pick: (w: RouteWork) => number): string {
@@ -134,7 +136,7 @@ const MODE_LABELS: Record<string, string> = {
   takeover: 'Codex alone (Claude out)'
 }
 
-const AGENT_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', cline: 'Cline', local: 'Local model' }
+const AGENT_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', api: 'API model', cline: 'Cline', local: 'Local model' }
 
 /** The report's Memory section (see memory_misses and fact_uses in the store). */
 export function memoryLines(m: MemoryReport, days: number): string[] {
@@ -220,7 +222,7 @@ export function buildReport(input: {
   reviews?: Record<string, number>
   /** The track record: who's moved down for which kinds of task, and how that went. */
   track?: TrackSummary
-  /** Codex, Cline and the Claude SDK: the version in use and whether a newer one is out. */
+  /** Codex and the Claude SDK: the version in use and whether a newer one is out. */
   tools?: ToolVersions
   /** What memory gave agents, how much of it mattered, and what the user had to tell them again. */
   memory?: MemoryReport
@@ -272,18 +274,18 @@ export function buildReport(input: {
     lines.push('', `## Codex, by kind of work (total ${k(codexTotal)}, on its own plan)`)
     for (const [kind, v] of [...kinds].sort((a, b) => b[1].weight - a[1].weight)) lines.push(`- ${kind}: ${pct(v.weight, codexTotal)} (${v.runs} runs)`)
   }
-  const clineRows = usage.filter((u) => u.agent === 'cline')
-  if (clineRows.length) {
-    const clineTotal = sum(clineRows.map((u) => weight(u)))
+  const apiRows = usage.filter((u) => u.agent === 'api')
+  if (apiRows.length) {
+    const apiTotal = sum(apiRows.map((u) => weight(u)))
     const kinds = new Map<string, { weight: number; runs: number }>()
-    for (const u of clineRows) {
+    for (const u of apiRows) {
       const v = kinds.get(u.kind) ?? { weight: 0, runs: 0 }
       v.weight += weight(u)
       v.runs += u.runs
       kinds.set(u.kind, v)
     }
-    lines.push('', `## Cline, by kind of work (total ${k(clineTotal)}, on the ClinePass plan; background jobs here no longer use Claude)`)
-    for (const [kind, v] of [...kinds].sort((a, b) => b[1].weight - a[1].weight)) lines.push(`- ${kind}: ${pct(v.weight, clineTotal)} (${v.runs} runs)`)
+    lines.push('', `## The API model, by kind of work (total ${k(apiTotal)} tokens, paid per use: ${dollars(monthSpend())} spent this month)`)
+    for (const [kind, v] of [...kinds].sort((a, b) => b[1].weight - a[1].weight)) lines.push(`- ${kind}: ${pct(v.weight, apiTotal)} (${v.runs} runs)`)
   }
 
   const lmRows = usage.filter((u) => u.agent === 'lmstudio')
@@ -319,7 +321,7 @@ export function buildReport(input: {
 
   // ---- the Claude/helpers split: where routing asked for a helper (older rows' tags named Codex,
   // newer ones name the agent a hand-off would go to first, or "the helpers")
-  const ROUTED = /Codex|Cline|local model|helpers|does most of the work|do most of the work|suggested for a part/i
+  const ROUTED = /Codex|Cline|API model|local model|helpers|does most of the work|do most of the work|suggested for a part/i
   const codexRouted = requests.filter((r) => r.mode !== 'plan' && r.mode !== 'takeover' && ROUTED.test(r.route ?? ''))
   if (codexRouted.length) {
     const handedOff = codexRouted.filter((r) => r.handoffs > 0)
@@ -339,10 +341,10 @@ export function buildReport(input: {
       `- Local model: ${toLocal.length} request${toLocal.length === 1 ? '' : 's'} handed work to the local model (${sum(toLocal.map((r) => r.tools.local ?? 0))} hand-offs, free; Claude's per request there: ${k(sum(toLocal.map(reqWeight)) / toLocal.length)}).`
     )
   }
-  const toCline = requests.filter((r) => (r.tools.cline ?? 0) > 0)
-  if (toCline.length) {
+  const toApi = requests.filter((r) => (r.tools.api ?? 0) > 0)
+  if (toApi.length) {
     lines.push(
-      `- Cline: ${toCline.length} request${toCline.length === 1 ? '' : 's'} handed work to Cline (${sum(toCline.map((r) => r.tools.cline ?? 0))} hand-offs, ${k(sum(toCline.map((r) => weight(r.cline))))} Cline tokens; Claude's per request there: ${k(sum(toCline.map(reqWeight)) / toCline.length)}).`
+      `- API model: ${toApi.length} request${toApi.length === 1 ? '' : 's'} handed work to the API model (${sum(toApi.map((r) => r.tools.api ?? 0))} hand-offs, ${k(sum(toApi.map((r) => weight(r.api))))} API model tokens; Claude's per request there: ${k(sum(toApi.map(reqWeight)) / toApi.length)}).`
     )
   }
   const deployByHand = requests.filter((r) => (r.tools.server ?? 0) >= 3).length

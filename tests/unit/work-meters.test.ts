@@ -18,7 +18,7 @@ test('who did the work: building, leading, reviews, background jobs and how hand
   usage('review', 'codex', 2)
   usage('scribe', 'claude', 2)
   usage('scribe', 'lmstudio', 3) // LM Studio is the local model
-  usage('codemap', 'cline')
+  usage('codemap', 'api')
 
   // Claude edited files itself in one of two requests.
   const request = (tools: Record<string, number>): void =>
@@ -38,7 +38,7 @@ test('who did the work: building, leading, reviews, background jobs and how hand
       handoffs: 0,
       claude: zero,
       codex: zero,
-      cline: zero
+      api: zero
     })
   request({ edit: 2, read: 1 })
   request({ read: 4 })
@@ -49,7 +49,7 @@ test('who did the work: building, leading, reviews, background jobs and how hand
   handoff('codex', 'done', false)
   handoff('local', 'done', true)
   handoff('local', 'error', null)
-  handoff('cline', 'done', null)
+  handoff('api', 'done', null)
   startHandoff(db, P, 'codex', 'still running', null) // not counted until it's over
 
   recordReview(db, { projectId: P, reviewer: 'codex', builtBy: ['claude', 'local'], findings: [{ severity: 'high' }, { severity: 'low' }] })
@@ -61,18 +61,18 @@ test('who did the work: building, leading, reviews, background jobs and how hand
   assert.equal(work.claude.build, 1, 'one request where Claude edited files itself')
   assert.equal(work.codex.build, 2)
   assert.equal(work.local.build, 2)
-  assert.equal(work.cline.build, 1)
+  assert.equal(work.api.build, 1)
   assert.deepEqual(work.codex.handoffs, { total: 2, failed: 0, checksRun: 2, checksFailed: 1, reworked: 0 })
   assert.deepEqual(work.local.handoffs, { total: 2, failed: 1, checksRun: 1, checksFailed: 0, reworked: 0 })
   assert.equal(work.codex.review, 2)
   assert.equal(work.claude.background, 2)
   assert.equal(work.local.background, 3)
-  assert.equal(work.cline.background, 1)
+  assert.equal(work.api.background, 1)
   assert.deepEqual(work.claude.reviewed, { total: 2, serious: 1, fixesChecked: 0, fixesFailed: 0 }, 'only high or medium findings count as serious')
   assert.deepEqual(work.local.reviewed, { total: 1, serious: 1, fixesChecked: 0, fixesFailed: 0 })
 
   const text = workSection(work).join('\n')
-  assert.match(text, /Building \(Claude editing itself, or a hand-off\): Claude 17% \(1\) · Codex 33% \(2\) · Cline 17% \(1\) · Local model 33% \(2\)/)
+  assert.match(text, /Building \(Claude editing itself, or a hand-off\): Claude 17% \(1\) · Codex 33% \(2\) · API model 17% \(1\) · Local model 33% \(2\)/)
   assert.match(text, /Codex 2 \(0 failed; checks failed 1 of 2 run; 0 redone\)/)
   assert.match(text, /Local model 1 of 1/)
 })

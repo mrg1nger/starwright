@@ -13,12 +13,12 @@ import { join } from 'path'
 import { request as httpRequest } from 'http'
 import { request as httpsRequest } from 'https'
 
-/** A project's own equalizer settings, e.g. " · own faders: Claude 1 · Codex 3 · Cline 3 · local 0". */
+/** A project's own equalizer settings, e.g. " · own faders: Claude 1 · Codex 3 · API 3 · local 0". */
 function ownWork(work) {
   if (!work || (work.mode !== 'auto' && work.mode !== 'manual')) return ''
   if (work.mode === 'auto') return ' · own equalizer: Auto'
   const f = work.faders ?? {}
-  return ` · own faders: Claude ${f.claude} · Codex ${f.codex} · Cline ${f.cline} · local ${f.local}`
+  return ` · own faders: Claude ${f.claude} · Codex ${f.codex} · API ${f.api ?? f.cline} · local ${f.local}`
 }
 
 const API_FILE = process.env.VIBEAPP_API_FILE || join(__dirname, 'remote-api.json')
@@ -554,16 +554,17 @@ server.registerTool(
 
 server.registerTool(
   'usage',
-  { description: 'How much of the Claude, Codex and ClinePass plans is left, as Starwright shows it.', inputSchema: {} },
+  { description: 'How much of the Claude and Codex plans is left, and what the API model has spent this month, as Starwright shows it.', inputSchema: {} },
   guard(async () => {
     const out = []
-    for (const cli of ['claude', 'codex', 'cline']) {
+    // 'cline' for a Starwright up to 0.51 (ClinePass), 'api' from 0.52: each answers only its own.
+    for (const cli of ['claude', 'codex', 'api', 'cline']) {
       const u = await invoke('vibe:usage:get', cli, false)
-      // A Starwright from before 0.15.6 answers 'cline' with Codex's numbers: leave it out.
+      // A Starwright from before 0.15.6 answers 'cline' with Codex's numbers, and one answers the other's name with its own: leave those out.
       if (u?.cli !== cli) continue
       out.push(
         u.status === 'ok'
-          ? `${cli}: ${u.windows.map((w) => `${w.label} ${Math.round(100 - w.usedPercent)}% left`).join(', ')}`
+          ? `${cli}: ${u.windows.map((w) => `${w.label} ${Math.round(100 - w.usedPercent)}% left`).join(', ')}${cli === 'api' && u.message ? ` (${u.message})` : ''}`
           : `${cli}: ${u.message ?? 'unavailable'}`
       )
     }
@@ -604,11 +605,11 @@ server.registerTool(
   'handoffs',
   {
     description:
-      "The hand-off log: work Claude handed to Codex, Cline or the local model, newest first, with the task, the model, how it went (failed, checks, redone) and the agent's report. Use it to see why an agent's hand-offs fail.",
+      "The hand-off log: work Claude handed to Codex, the API model (Cline up to 0.51) or the local model, newest first, with the task, the model, how it went (failed, checks, redone) and the agent's report. Use it to see why an agent's hand-offs fail.",
     inputSchema: {
       days: z.number().optional().describe('How far back (default 7, at most 90).'),
       project: z.string().optional().describe('Only this project (name or id).'),
-      agent: z.enum(['codex', 'cline', 'local']).optional().describe('Only this agent.'),
+      agent: z.enum(['codex', 'api', 'cline', 'local']).optional().describe('Only this agent.'),
       failed: z.boolean().optional().describe('Only the ones that failed.'),
       limit: z.number().optional().describe('How many (default 30, at most 100).')
     }
@@ -620,7 +621,7 @@ server.registerTool(
       invoke('vibe:project:list')
     ])
     const names = new Map(projects.map((x) => [x.id, x.name]))
-    const agents = { codex: 'Codex', cline: 'Cline', local: 'Local model' }
+    const agents = { codex: 'Codex', api: 'API model', cline: 'Cline', local: 'Local model' }
     const minutes = (r) => (r.finishedAt ? `${Math.max(1, Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 60_000))} min` : '')
     const how = (r) =>
       [r.status === 'error' ? 'FAILED' : r.status, r.checksOk === false ? 'checks failed' : r.checksOk ? 'checks passed' : '', r.redone ? 'redone' : '']

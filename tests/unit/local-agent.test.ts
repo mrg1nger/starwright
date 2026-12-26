@@ -235,16 +235,16 @@ test('a model that stops without a report is asked for one', async () => {
 test('routing offers the local model only when it can take work, and as a way round a low Codex plan', async () => {
   const { routeMessage } = await import('../../src/main/orchestrator/routing')
   const settings = { smartRouting: true, aiRouting: false, agentBalance: 'codex', claudeModel: 'sonnet' } as unknown as Parameters<typeof routeMessage>[1]
-  const withLocal = await routeMessage('Add a shop screen with a sell button', settings, { clineReady: false, localReady: true })
+  const withLocal = await routeMessage('Add a shop screen with a sell button', settings, { apiReady: false, localReady: true })
   assert.match(withLocal.note ?? '', /run_subtask/)
   assert.match(withLocal.note ?? '', /the local model/)
-  const without = await routeMessage('Add a shop screen with a sell button', settings, { clineReady: false, localReady: false })
+  const without = await routeMessage('Add a shop screen with a sell button', settings, { apiReady: false, localReady: false })
   assert.doesNotMatch(without.note ?? '', /local model/)
-  const quick = await routeMessage('Make the title blue', { ...settings, agentBalance: 'balanced' }, { clineReady: false, localReady: true })
+  const quick = await routeMessage('Make the title blue', { ...settings, agentBalance: 'balanced' }, { apiReady: false, localReady: true })
   assert.doesNotMatch(quick.note ?? '', /local model/, 'not for a quick edit')
   // Switched off in Settings (the default): the readiness check says no without asking LM Studio.
   updateSettings({ localHandoffs: false })
-  const off = await routeMessage('Add a shop screen with a sell button', settings, { clineReady: false })
+  const off = await routeMessage('Add a shop screen with a sell button', settings, { apiReady: false })
   assert.doesNotMatch(off.note ?? '', /local model/)
 })
 

@@ -38,7 +38,7 @@ export const SAME_FACT = 0.97
 /** Share of the old fact's words the new one must keep to replace it. */
 const KEEPS_DETAILS = 0.9
 
-// After each request, a cheap background pass (Cline, or Haiku) decides what (if anything) is worth
+// After each request, a cheap background pass (the local or API model, or Haiku) decides what (if anything) is worth
 // remembering. Having Claude and Codex do it themselves cost each of them an
 // extra step per request, and depended on them remembering to.
 
@@ -62,7 +62,7 @@ export interface TurnRecord {
   startedAt?: string
   /** When it finished (set when it's handed to the note-taker, if not before). */
   endedAt?: string
-  /** What helpers (Codex, Cline, the local model) said was worth knowing, from their hand-offs in this request. */
+  /** What helpers (Codex, the API model, the local model) said was worth knowing, from their hand-offs in this request. */
   learned?: string[]
 }
 
@@ -236,7 +236,7 @@ USER: ${clip(turn.request, 3000)}
 WHAT WAS DONE:
 ${actions}${files ? `\nFILES CHANGED:\n${files}` : ''}${commands ? `\nCOMMANDS THAT WERE RUN:\n${commands}` : ''}${
     turn.learned?.length
-      ? `\nWHAT THE HELPERS FOUND OUT while doing hand-offs (Codex, Cline or the local model). Decide on each point: save it (usually as a gotcha) when it is a lasting, non-obvious fact about the project, or leave it when it is temporary or trivial (a port used for one check, a file that didn't exist yet, what was done):\n${turn.learned.map((l) => `- ${l}`).join('\n')}`
+      ? `\nWHAT THE HELPERS FOUND OUT while doing hand-offs (Codex, the API model or the local model). Decide on each point: save it (usually as a gotcha) when it is a lasting, non-obvious fact about the project, or leave it when it is temporary or trivial (a port used for one check, a file that didn't exist yet, what was done):\n${turn.learned.map((l) => `- ${l}`).join('\n')}`
       : ''
   }
 ASSISTANT'S REPLY:

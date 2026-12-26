@@ -9,7 +9,7 @@ interface CodexFeedProps {
   startedAt?: number
   projectPath: string
   /** Who's doing the hand-off (default Codex). */
-  agent?: 'Codex' | 'Cline' | 'Local model' | 'Helper'
+  agent?: 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper'
   /** Its tokens so far ("read 48k · wrote 1.2k"), while this screen has seen them. */
   tokens?: string
 }

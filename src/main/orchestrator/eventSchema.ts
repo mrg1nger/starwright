@@ -33,13 +33,15 @@ function friendlyToolLabel(name: string, input: unknown): string {
     }
     case 'mcp__vibe_tools__run_subtask': {
       const i = input as { prompt?: string; agent?: string }
-      const to = i?.agent === 'codex' ? 'Codex' : i?.agent === 'cline' ? 'Cline' : i?.agent === 'local' ? 'the local model' : 'another agent'
+      const to = i?.agent === 'codex' ? 'Codex' : i?.agent === 'api' ? 'the API model' : i?.agent === 'local' ? 'the local model' : 'another agent'
       return `Handed off to ${to}: ${i?.prompt ?? 'a subtask'}`
     }
     case 'mcp__vibe_tools__run_codex_subtask':
       return `Delegated to Codex: ${(input as { prompt?: string })?.prompt ?? 'a subtask'}`
     case 'mcp__vibe_tools__run_cline_subtask':
       return `Delegated to Cline: ${(input as { prompt?: string })?.prompt ?? 'a subtask'}`
+    case 'mcp__vibe_tools__run_api_subtask':
+      return `Delegated to the API model: ${(input as { prompt?: string })?.prompt ?? 'a subtask'}`
     case 'mcp__vibe_tools__run_local_subtask':
       return `Delegated to the local model: ${(input as { prompt?: string })?.prompt ?? 'a subtask'}`
     case 'mcp__vibe_memory__recall': {

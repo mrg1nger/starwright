@@ -1,8 +1,10 @@
-import type { ClineModelPrice } from '@shared/clineModels'
+import type { ApiProviderId } from '@shared/apiProviders'
 import type { RunRecipe, RunResult, RunState } from '@shared/types'
 import type { CalibrateOptions, CalibrateState } from '@shared/calibrate'
 import type { ProjectWork } from '@shared/balance'
 import type {
+  ApiModel,
+  ApiStatus,
   AppSettings,
   LmStudioStatus,
   CheckpointRecord,
@@ -484,7 +486,7 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       }
     },
 
-    /** A to-do done by Codex or Cline in a copy of the project, merged in when it's done (one per project). */
+    /** A to-do done by Codex or the API model in a copy of the project, merged in when it's done (one per project). */
     background: {
       get: (projectId: string): Promise<BackgroundJob | null> => ipcRenderer.invoke('vibe:background:get', projectId),
       start: (projectId: string, input: { text: string; todoId?: string }): Promise<BackgroundJob> =>
@@ -636,8 +638,8 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
         ipcRenderer.invoke('vibe:extensions:setEnabled', id, enabled),
       setEnv: (id: string, env: Record<string, string>): Promise<void> =>
         ipcRenderer.invoke('vibe:extensions:setEnv', id, env),
-      /** Whether Cline's and the local model's hand-offs get it too. */
-      setHelpers: (id: string, helpers: { forCline?: boolean; forLocal?: boolean }): Promise<void> =>
+      /** Whether the API model's and the local model's hand-offs get it too. */
+      setHelpers: (id: string, helpers: { forApi?: boolean; forLocal?: boolean }): Promise<void> =>
         ipcRenderer.invoke('vibe:extensions:setHelpers', id, helpers),
       remove: (id: string): Promise<void> => ipcRenderer.invoke('vibe:extensions:remove', id),
       check: (id: string): Promise<ExtensionCheck> => ipcRenderer.invoke('vibe:extensions:check', id)
@@ -675,20 +677,20 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
     },
 
     tools: {
-      /** The Codex, Cline and Claude SDK versions in use here, and the newest on npm. */
+      /** The Codex and Claude SDK versions in use here, and the newest on npm. */
       versions: (): Promise<ToolVersions> => ipcRenderer.invoke('vibe:tools:versions'),
       /** Looks now. */
       check: (): Promise<ToolVersions> => ipcRenderer.invoke('vibe:tools:check'),
-      /** Updates Codex or Cline to the newest version (the one the notice names), then checks it works with Starwright. */
-      update: (tool: 'codex' | 'cline', version: string): Promise<unknown> => ipcRenderer.invoke('vibe:tools:update', tool, version),
+      /** Updates Codex to the newest version (the one the notice names), then checks it works with Starwright. */
+      update: (tool: 'codex', version: string): Promise<unknown> => ipcRenderer.invoke('vibe:tools:update', tool, version),
       /** Puts back the version from before an update. */
-      rollBack: (tool: 'codex' | 'cline'): Promise<void> => ipcRenderer.invoke('vibe:tools:rollBack', tool),
+      rollBack: (tool: 'codex'): Promise<void> => ipcRenderer.invoke('vibe:tools:rollBack', tool),
       /** Keeps a new version that failed Starwright's check. */
-      keep: (tool: 'codex' | 'cline'): Promise<unknown> => ipcRenderer.invoke('vibe:tools:keep', tool),
+      keep: (tool: 'codex'): Promise<unknown> => ipcRenderer.invoke('vibe:tools:keep', tool),
       /** Runs the check on the new version again. */
-      recheck: (tool: 'codex' | 'cline'): Promise<void> => ipcRenderer.invoke('vibe:tools:recheck', tool),
+      recheck: (tool: 'codex'): Promise<void> => ipcRenderer.invoke('vibe:tools:recheck', tool),
       /** Forgets a finished update's message. */
-      dismiss: (tool: 'codex' | 'cline'): Promise<void> => ipcRenderer.invoke('vibe:tools:dismiss', tool),
+      dismiss: (tool: 'codex'): Promise<void> => ipcRenderer.invoke('vibe:tools:dismiss', tool),
       onChanged: (cb: (v: ToolVersions) => void): (() => void) => {
         const listener = (_event: unknown, v: ToolVersions): void => cb(v)
         ipcRenderer.on('vibe:tools:changed', listener)
@@ -696,19 +698,18 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       }
     },
 
-    cline: {
-      /** Whether the Cline CLI is installed (and why it can't take work right now, if it can't). */
-      status: (): Promise<{ installed: boolean; version?: string; unavailable?: string }> => ipcRenderer.invoke('vibe:cline:status'),
-      /** A tiny live run: signed in to ClinePass and answering? */
-      check: (): Promise<{ ok: boolean; message: string; model?: string; seconds: number }> => ipcRenderer.invoke('vibe:cline:check'),
-      /** The ClinePass models Cline offers now, and which one it uses when none is chosen. */
-      models: (refresh?: boolean): Promise<{ models: { id: string; name: string; price?: ClineModelPrice }[]; defaultId?: string }> =>
-        ipcRenderer.invoke('vibe:cline:models', refresh),
-      /** Whether a Cline API key is saved for the ClinePass usage meter (its last four characters). */
-      usageKey: (): Promise<{ saved: boolean; hint?: string }> => ipcRenderer.invoke('vibe:cline:usageKey'),
-      /** Saves the key once Cline accepts it (rejects with Cline's reason otherwise); null removes it. */
-      setUsageKey: (key: string | null): Promise<{ saved: boolean; hint?: string; snapshot?: UsageSnapshot }> =>
-        ipcRenderer.invoke('vibe:cline:setUsageKey', key)
+    api: {
+      /** Whether the API model can take work, and what it has spent this month. */
+      status: (): Promise<ApiStatus> => ipcRenderer.invoke('vibe:api:status'),
+      /** Whether a key is saved for a service (its last four characters); the chosen service when none is named. */
+      keyStatus: (provider?: ApiProviderId): Promise<{ saved: boolean; hint?: string }> => ipcRenderer.invoke('vibe:api:keyStatus', provider),
+      /** Saves the key once the service accepts it (rejects with its reason otherwise); null removes it. */
+      setKey: (provider: ApiProviderId, key: string | null): Promise<{ saved: boolean; hint?: string; models?: number }> =>
+        ipcRenderer.invoke('vibe:api:setKey', provider, key),
+      /** The service's models, with context and prices when it lists them. */
+      models: (refresh?: boolean): Promise<ApiModel[]> => ipcRenderer.invoke('vibe:api:models', refresh),
+      /** One tiny request (a fraction of a cent): the key, model and address all work? */
+      check: (): Promise<{ ok: boolean; message: string; model?: string; seconds: number; costUsd?: number }> => ipcRenderer.invoke('vibe:api:check')
     },
 
     lmStudio: {
@@ -725,7 +726,7 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       summary: (days: number): Promise<UsageSummaryRow[]> => ipcRenderer.invoke('vibe:usage:summary', days),
       /** A written report: by project, by kind of work, the Claude/Codex split, the most expensive requests. */
       report: (days: number, projectId?: string): Promise<string> => ipcRenderer.invoke('vibe:usage:report', days, projectId),
-      /** Who did the work over the last `days`, per route (Claude, Codex, Cline, the local model). */
+      /** Who did the work over the last `days`, per route (Claude, Codex, the API model, the local model). */
       work: (days: number): Promise<Record<WorkRoute, RouteWork>> => ipcRenderer.invoke('vibe:usage:work', days)
     },
 

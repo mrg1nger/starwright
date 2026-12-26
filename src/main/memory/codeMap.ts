@@ -11,7 +11,7 @@ import { codeHashes, countCodeFiles, getMeta, hashFile, noteFileChanges, removeC
 
 const execFileAsync = promisify(execFile)
 
-// A one-line summary per source file, written in the background (Cline or Haiku) and refreshed only
+// A one-line summary per source file, written in the background (the local or API model, or Haiku) and refreshed only
 // for files whose content changed. It's what lets an agent answer "which
 // file handles X?" with one search instead of exploring the project.
 

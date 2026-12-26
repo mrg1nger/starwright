@@ -14,7 +14,7 @@ import { runHelperJob } from '../../src/main/helpers/helperJob'
 import { updateSettings } from '../../src/main/settings/store'
 import { makeProject } from '../support/fixtures'
 
-// Who leads with Claude off (Codex, Cline or the local model, by the faders), the local model
+// Who leads with Claude off (Codex, API model or the local model, by the faders), the local model
 // leading a whole request, looking only for questions and plans, and Local only.
 
 /** A stand-in LM Studio playing back the model's turns (tool calls, then a report). */
@@ -43,7 +43,7 @@ before(async () => {
 })
 after(() => {
   server.close()
-  updateSettings({ workMode: 'auto', workFaders: { claude: 3, codex: 3, cline: 3, local: 3 }, localServer: 'lmstudio', lmStudioHelpers: false })
+  updateSettings({ workMode: 'auto', workFaders: { claude: 3, codex: 3, api: 3, local: 3 }, localServer: 'lmstudio', lmStudioHelpers: false })
 })
 beforeEach(() => {
   fake.script = []
@@ -52,42 +52,42 @@ beforeEach(() => {
   forgetLmStudioStatus()
 })
 
-const manual = (claude: number, codex: number, cline: number, local: number): void => {
-  updateSettings({ workMode: 'manual', workFaders: { claude, codex, cline, local } })
+const manual = (claude: number, codex: number, api: number, local: number): void => {
+  updateSettings({ workMode: 'manual', workFaders: { claude, codex, api, local } })
 }
 
 test('with Claude off, any helper can lead; only everyone off is refused', () => {
-  assert.equal(faderProblem({ claude: 0, codex: 0, cline: 3, local: 0 }), null, 'Cline can lead')
-  assert.equal(faderProblem({ claude: 0, codex: 0, cline: 0, local: 2 }), null, 'the local model can lead')
-  assert.match(faderProblem({ claude: 0, codex: 0, cline: 0, local: 0 }) ?? '', /can't all be off too/)
-  assert.deepEqual(leadersInOrder({ claude: 0, codex: 2, cline: 4, local: 2 }), ['cline', 'codex', 'local'], 'highest first, Codex winning a tie')
-  assert.deepEqual(leadersInOrder({ claude: 0, codex: 3, cline: 3, local: 3 }), ['codex', 'cline', 'local'])
-  assert.deepEqual(leadersInOrder({ claude: 0, codex: 0, cline: 0, local: 4 }), ['local'])
-  assert.equal(localOnly({ workMode: 'manual', workFaders: { claude: 0, codex: 0, cline: 0, local: 4 } }), true)
-  assert.equal(localOnly({ workMode: 'manual', workFaders: { claude: 0, codex: 1, cline: 0, local: 4 } }), false)
-  assert.equal(localOnly({ workMode: 'auto', workFaders: { claude: 0, codex: 0, cline: 0, local: 4 } }), false, 'only in Manual')
+  assert.equal(faderProblem({ claude: 0, codex: 0, api: 3, local: 0 }), null, 'API model can lead')
+  assert.equal(faderProblem({ claude: 0, codex: 0, api: 0, local: 2 }), null, 'the local model can lead')
+  assert.match(faderProblem({ claude: 0, codex: 0, api: 0, local: 0 }) ?? '', /can't all be off too/)
+  assert.deepEqual(leadersInOrder({ claude: 0, codex: 2, api: 4, local: 2 }), ['api', 'codex', 'local'], 'highest first, Codex winning a tie')
+  assert.deepEqual(leadersInOrder({ claude: 0, codex: 3, api: 3, local: 3 }), ['codex', 'api', 'local'])
+  assert.deepEqual(leadersInOrder({ claude: 0, codex: 0, api: 0, local: 4 }), ['local'])
+  assert.equal(localOnly({ workMode: 'manual', workFaders: { claude: 0, codex: 0, api: 0, local: 4 } }), true)
+  assert.equal(localOnly({ workMode: 'manual', workFaders: { claude: 0, codex: 1, api: 0, local: 4 } }), false)
+  assert.equal(localOnly({ workMode: 'auto', workFaders: { claude: 0, codex: 0, api: 0, local: 4 } }), false, 'only in Manual')
   for (const p of FADER_PRESETS) assert.equal(faderProblem(p.faders), null, p.id)
-  assert.equal(presetOf({ claude: 0, codex: 0, cline: 0, local: 4 })?.label, 'Local only')
-  assert.equal(presetOf({ claude: 0, codex: 2, cline: 4, local: 2 })?.label, 'Cline leads')
+  assert.equal(presetOf({ claude: 0, codex: 0, api: 0, local: 4 })?.label, 'Local only')
+  assert.equal(presetOf({ claude: 0, codex: 2, api: 4, local: 2 })?.label, 'API leads')
 })
 
 test('who leads: the faders first, skipping one that can\'t take work; Local only never falls back', async () => {
   const up = (...routes: HelperRoute[]) => async (r: HelperRoute) => routes.includes(r)
   manual(0, 2, 4, 2)
-  assert.deepEqual(await chooseLeader(undefined, up('codex', 'cline', 'local')), { leader: 'cline' })
-  assert.deepEqual(await chooseLeader(undefined, up('codex', 'local')), { leader: 'codex' }, 'Cline not set up: the next one')
+  assert.deepEqual(await chooseLeader(undefined, up('codex', 'api', 'local')), { leader: 'api' })
+  assert.deepEqual(await chooseLeader(undefined, up('codex', 'local')), { leader: 'codex' }, 'API model not set up: the next one')
   manual(0, 0, 3, 4)
-  assert.deepEqual(await chooseLeader(undefined, up('cline', 'local')), { leader: 'local' })
-  assert.deepEqual(await chooseLeader(undefined, up('cline')), { leader: 'cline' })
+  assert.deepEqual(await chooseLeader(undefined, up('api', 'local')), { leader: 'local' })
+  assert.deepEqual(await chooseLeader(undefined, up('api')), { leader: 'api' })
   const nobody = await chooseLeader(undefined, up())
-  assert.ok('problem' in nobody && /Cline isn't set up.*local model's server isn't answering/.test(nobody.problem), JSON.stringify(nobody))
+  assert.ok('problem' in nobody && /and the local model and the API model can't either.*API model isn't set up, or is at its spending limit.*local model's server isn't answering/.test(nobody.problem), JSON.stringify(nobody))
   manual(0, 0, 0, 4)
-  const down = await chooseLeader(undefined, up('codex', 'cline'))
+  const down = await chooseLeader(undefined, up('codex', 'api'))
   assert.ok('problem' in down && /Local only is on.*nothing ran/.test(down.problem), JSON.stringify(down))
-  // Claude out by its plan, not the faders: Codex, or Cline when Codex is out too.
+  // Claude out by its plan, not the faders: Codex, or API model when Codex is out too.
   manual(3, 0, 3, 3)
-  assert.deepEqual(await chooseLeader(undefined, up('codex', 'cline')), { leader: 'codex' })
-  assert.deepEqual(await chooseLeader(undefined, up('cline')), { leader: 'cline' })
+  assert.deepEqual(await chooseLeader(undefined, up('codex', 'api')), { leader: 'codex' })
+  assert.deepEqual(await chooseLeader(undefined, up('api')), { leader: 'api' })
 })
 
 test('looking only: just list, read and search are offered, and a change is refused', async () => {
@@ -144,7 +144,7 @@ test('Local only with the local model unreachable: nothing runs, and why is said
   assert.match((events[0] as { message: string }).message, /Local only is on, and the local model can't be reached/)
 })
 
-test('Local only keeps background jobs on the local model: skipped rather than sent to Cline or Haiku', async () => {
+test('Local only keeps background jobs on the local model: skipped rather than sent to the API model or Haiku', async () => {
   manual(0, 0, 0, 4)
   // Background jobs on the local model switched off: nothing is allowed to do them.
   await assert.rejects(runHelperJob({ kind: 'scribe', system: 's', prompt: 'p' } as never), /Local only is on.*skipped/)

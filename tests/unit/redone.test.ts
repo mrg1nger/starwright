@@ -64,7 +64,7 @@ test("at the request's end, only the hand-offs whose lines were rewritten are ma
 
   const built = startHandoff(db, P, 'codex', 'add hooks', 'req', { kind: 'feature', difficulty: 'moderate' })
   finishHandoff(db, built, { status: 'done', report: 'r', files: ['game.js'], checksOk: true, addedLines: addedLinesOf(diff('game.js', STEP_ONE)) })
-  const rewritten = startHandoff(db, P, 'cline', 'add a score', 'req', { kind: 'bugfix', difficulty: 'simple' })
+  const rewritten = startHandoff(db, P, 'api', 'add a score', 'req', { kind: 'bugfix', difficulty: 'simple' })
   const scoreLines = ['let score = computeScore(level)', 'drawScore(score, 10, 20)', 'saveScore(player, score)']
   finishHandoff(db, rewritten, { status: 'done', report: 'r', files: ['score.js'], checksOk: true, addedLines: addedLinesOf(diff('score.js', scoreLines)) })
   const failed = startHandoff(db, P, 'local', 'try', 'req', { kind: 'tests', difficulty: 'simple' })
@@ -77,7 +77,7 @@ test("at the request's end, only the hand-offs whose lines were rewritten are ma
   assert.equal(await settleRedone(dir, P, since), 1)
   assert.equal(await settleRedone(dir, P, since), 0, 'marked once')
   assert.equal(trackRows(db, 'codex', 'feature', since).find(() => true)?.reworked, 0)
-  assert.equal(trackRows(db, 'cline', 'bugfix', since)[0].reworked, 1)
+  assert.equal(trackRows(db, 'api', 'bugfix', since)[0].reworked, 1)
 })
 
 test('the hand-off log shows what each agent was asked and how it went, newest first, filtered', async () => {

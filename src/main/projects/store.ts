@@ -177,7 +177,7 @@ export function setProjectWork(projectId: string, work: ProjectWork | null): Pro
     return null
   }
   const clean = projectWorkOf(work)
-  if (!clean) throw new Error("With Claude off, Codex, Cline or the local model leads every request, so they can't all be off too.")
+  if (!clean) throw new Error("With Claude off, Codex, the API model or the local model leads every request, so they can't all be off too.")
   project.work = clean
   writeStore(data)
   return clean

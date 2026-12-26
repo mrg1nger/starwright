@@ -205,16 +205,16 @@ test('calls are answered within the approved permissions, for the project the pa
     handoffs: 1,
     claude: { fresh: 100, cached: 900, output: 50 },
     codex: zero,
-    cline: { fresh: 7, cached: 0, output: 3 }
+    api: { fresh: 7, cached: 0, output: 3 }
   })
-  logRequest(db, { at, projectId: 'another-project', mode: 'build', balance: null, route: null, size: null, model: null, text: 'not this one', outcome: 'done', seconds: 1, claudeSteps: 1, tools: {}, handoffs: 0, claude: zero, codex: zero, cline: zero })
+  logRequest(db, { at, projectId: 'another-project', mode: 'build', balance: null, route: null, size: null, model: null, text: 'not this one', outcome: 'done', seconds: 1, claudeSteps: 1, tools: {}, handoffs: 0, claude: zero, codex: zero, api: zero })
   const handoff = startHandoff(db, id, 'codex', 'Make the shop bigger', null, { kind: 'feature' })
   finishHandoff(db, handoff, { status: 'done', report: 'Done.', files: ['shop.js', 'style.css'], model: 'gpt-5.5' })
-  const requests = (await callPlugin(full, 'records.requests', [{ days: 1 }])) as { text: string; outcome: string; claude: { cached: number }; cline: { fresh: number } }[]
+  const requests = (await callPlugin(full, 'records.requests', [{ days: 1 }])) as { text: string; outcome: string; claude: { cached: number }; api: { fresh: number } }[]
   assert.equal(requests.length, 1, "only this project's")
   assert.equal(requests[0].text, 'make the shop bigger')
   assert.equal(requests[0].claude.cached, 900)
-  assert.equal(requests[0].cline.fresh, 7)
+  assert.equal(requests[0].api.fresh, 7)
   const handoffs = (await callPlugin(full, 'records.handoffs', [{ days: 1 }])) as { agent: string; status: string; files: number; kind: string; model: string }[]
   assert.deepEqual(
     handoffs.map((h) => [h.agent, h.status, h.files, h.kind, h.model]),

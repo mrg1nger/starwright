@@ -225,7 +225,7 @@ function NotesPane({ projectId, busy, onBuild, onOpenSecrets, onError }: NotesPa
               )}
               {background?.todoId === todo.id ? (
                 <span className="todo-background-badge" title="Being done in a copy of the project; it comes into the chat when it's done">
-                  🌙 {background.agent === 'cline' ? 'Cline' : 'Codex'} is on it
+                  🌙 {background.agent === 'api' ? 'The API model' : 'Codex'} is on it
                 </span>
               ) : (
                 <>
@@ -243,7 +243,7 @@ function NotesPane({ projectId, busy, onBuild, onOpenSecrets, onError }: NotesPa
                     title={
                       background
                         ? 'A background to-do is already running in this project (one at a time)'
-                        : 'Codex or Cline does it in a copy of the project while you carry on; it comes into the chat, with Undo, when it is done'
+                        : 'Codex or the API model does it in a copy of the project while you carry on; it comes into the chat, with Undo, when it is done'
                     }
                     onClick={() => startBackground(todo)}
                   >

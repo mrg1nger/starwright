@@ -7,7 +7,6 @@ import { recentNotableCommands } from './commands'
 import { memoryDb } from './paths'
 import { getMeta, GLOBAL_SCOPE, listCodeFiles, listFacts, recentMessages, setMeta } from './store'
 import { coverage, procedureName } from './wording'
-import { HAND_IN_NOTE } from '../cli/clineExec'
 
 // A short, structured "what a newcomer needs to know" document for each
 // project, kept in the database and shown at the start of every new session.
@@ -81,6 +80,9 @@ export function briefSupport(projectId: string): BriefSupport {
     procedures: facts.filter((f) => procedureName(f.text) !== null).map((f) => f.text)
   }
 }
+
+/** Cline's note that it handed the answer in (Cline is gone since 0.52; old briefs may still have it). */
+const HAND_IN_NOTE = /^\s*Submission recorded(?:\s*\([^)\n]*\))?\s*[:.]?\s*/i
 
 /** A run of commands (cd … && node …; 2>&1; nohup), as opposed to a sentence that names a tool. */
 const COMMAND_RUN = /&&|\|\||;\s|2>&1|\bnohup\b/

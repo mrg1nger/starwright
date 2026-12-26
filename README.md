@@ -4,7 +4,7 @@
 
 **A command center for your AI coding agents.**
 
-Starwright is a Windows desktop app that runs **Claude Code**, **Codex**, **Cline** and a **local model** together on your projects. You give it a request and it decides who does what. Claude leads and plans, then hands self-contained work to whichever agent fits it best, based on your settings, what each plan has left and each agent's track record. The agents share one memory of the project. You can see what every request cost and who did the work, and every change can be undone.
+Starwright is a Windows desktop app that runs **Claude Code**, **Codex**, an **API model** (any AI service you have a key for) and a **local model** together on your projects. You give it a request and it decides who does what. Claude leads and plans, then hands self-contained work to whichever agent fits it best, based on your settings, what each plan has left and each agent's track record. The agents share one memory of the project. You can see what every request cost and who did the work, and every change can be undone.
 
 Around the agents, Starwright has what a project needs day to day:
 
@@ -14,7 +14,7 @@ Around the agents, Starwright has what a project needs day to day:
 - plugins you or the agents write
 - Remote access from a phone or another computer
 
-It runs on the subscriptions you already have (Claude, ChatGPT, and optionally ClinePass) and a local model on your own PC (LM Studio or llama.cpp), so there are no API keys to paste.
+It runs on the subscriptions you already have (Claude, ChatGPT), a local model on your own PC (LM Studio or llama.cpp), and optionally an API key for any AI service, such as OpenRouter, with a monthly spending limit you set.
 
 > **Status:** a personal project, shared as is, and used daily on Windows 11. macOS and Linux build targets are set up but have never been tried.
 >
@@ -49,12 +49,12 @@ It runs on the subscriptions you already have (Claude, ChatGPT, and optionally C
 |---|---|---|
 | **Claude Code** | Leads: talks with you, plans, builds, and decides what to hand off | A Claude subscription (Pro or Max) |
 | **Codex** | Takes harder hand-offs, reviews Claude's changes, and takes over when Claude's plan runs out | A ChatGPT plan with Codex |
-| **Cline** *(optional)* | Takes routine hand-offs and runs the background memory jobs | A ClinePass plan |
+| **API model** *(optional)* | Starwright's own coding agent on a model at an AI service: takes hand-offs, can lead requests, and can run the background memory jobs | An API key for OpenRouter, DeepSeek, Moonshot, Z.ai, OpenAI, Gemini, Mistral, Groq, xAI, Together, Fireworks or any OpenAI-style service; paid per use, within your spending limits |
 | **Local model** *(optional)* | Takes simple jobs for free, on your own computer | [LM Studio](https://lmstudio.ai) with a model loaded, or [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` |
 
 - **Hand-offs carry the full context:** your own words, pasted images, the project brief and the key facts. The result comes back with the files changed and a short diff. Starwright then checks it: script syntax, JSON, and the project's `npm test`.
 - **Every change gets a second look.** Codex reviews Claude's changes, and Claude checks what every hand-off sends back.
-- **Takeover.** When Claude's plan runs out, Codex carries on with the same memory, and Claude is told what happened when it's back. Cline is the last fallback if both are out.
+- **Takeover.** When Claude's plan runs out, Codex carries on with the same memory, and Claude is told what happened when it's back. The API model is the last fallback if both are out.
 - **Only Claude Code is required.** The others add capacity, and whatever an agent you don't have would do falls back to Claude.
 - **The Chat tab** talks to any of the four directly, without building anything. Switch agents mid-conversation, and whoever answers sees everything said so far.
 
@@ -67,8 +67,8 @@ It runs on the subscriptions you already have (Claude, ChatGPT, and optionally C
   - **Plan** looks around without changing anything, then shows a numbered plan to approve, edit or cancel. Each step says whether Claude builds it or hands it off, and how hard it is.
   - **Ask** answers from your files on a cheaper model. Plain questions typed in Build are answered this way automatically.
 - **The work equalizer** has a fader for each agent, from Off to First choice. Beside each fader, a meter shows what that agent actually built this week.
-  - Set the faders by hand, use Auto, or pick a preset: Balanced, Save Claude, Free first, Best quality, Cline leads or Local only.
-  - With Claude at Off, whichever of Codex, Cline and the local model is highest leads every request: it plans, builds and answers questions. **Local only** puts everything on the local model, background jobs included, with no plan usage at all and no fallback.
+  - Set the faders by hand, use Auto, or pick a preset: Balanced, Save Claude, Free first, Best quality, API leads or Local only.
+  - With Claude at Off, whichever of Codex, the API model and the local model is highest leads every request: it plans, builds and answers questions. **Local only** puts everything on the local model, background jobs included, with no plan usage at all and no fallback.
   - A project can have its own settings instead: with the project open, choose **Only** *its name* in the equalizer. Other projects keep the global settings.
   - If you turn Claude Off, Codex plans, builds and answers everything.
 - **A track record** for each agent and model. An agent that keeps failing at a kind of task is offered it later, and the chat says when that happens and why.
@@ -79,19 +79,19 @@ It runs on the subscriptions you already have (Claude, ChatGPT, and optionally C
 
 ## Seeing what it costs
 
-- **Usage meters** for the Claude, Codex and ClinePass plans in the top bar. The ClinePass meter needs a Cline API key, which is stored encrypted and sent only to Cline. With less than 15% of a ClinePass window left, Starwright gives Cline only the work no other agent can take.
+- **Usage meters** for the Claude and Codex plans in the top bar, and for what the API model has spent this month against your limit. With less than 15% of the limit left, Starwright gives the API model only the work no other agent can take; at the limit it takes none until next month. A single task also stops at its own limit ($1 by default).
 - **Live token counts** on the working line while a request runs, for Claude and for each hand-off.
 - **A usage report:**
   - where the tokens went, by request, agent, model and kind of task
   - hand-offs and the track record
   - the versions of the tools in use
-- **Tool updates you choose, then checked.** When there's a newer Codex or Cline, Starwright says so, links to what's new, and marks a version it hasn't been tested with. It never updates them by itself, because a new version can change things Starwright relies on. Press **Update** and it waits for running work to finish, installs the new version with npm, and checks that the version is right, that it still accepts the options Starwright passes it, and that a short run through Starwright's safety hook works. If the check fails, the tool gets no work until you put the old version back (one click) or keep the new one.
+- **Tool updates you choose, then checked.** When there's a newer Codex, Starwright says so, links to what's new, and marks a version it hasn't been tested with. It never updates them by itself, because a new version can change things Starwright relies on. Press **Update** and it waits for running work to finish, installs the new version with npm, and checks that the version is right, that it still accepts the options Starwright passes it, and that a short run through Starwright's safety hook works. If the check fails, the tool gets no work until you put the old version back (one click) or keep the new one.
 
 ---
 
 ## Shared memory
 
-- **One local SQLite database** holds the project's facts, procedures, to-dos and brief. Claude, Codex and Cline all read and write it.
+- **One local SQLite database** holds the project's facts, procedures, to-dos and brief. Claude, Codex and the API model all read and write it (the local model reads it).
 - **Found by meaning.** "Put it online" finds the fact about deploying, even with no word in common. A small language model does this on your computer, and nothing is sent anywhere for it.
 - **Facts that go together come together.** Starwright learns which facts are needed at the same time, so finding one brings the others along.
 - **Knows when a fact may be old.** Facts are linked to the files they're about. When those files change a lot, the agents are told the fact may be out of date, and the tidy-up checks it. Facts nobody has used in two months are retired, and can be restored.
@@ -103,7 +103,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT, and optionally C
 - **Long chats are compacted in place**, keeping the rules, decisions and work in progress. A meter shows how full the chat is.
 - **Keeps a record of how it's doing:** which facts each agent was given, which of them mattered, and when you had to tell an agent something memory already held. The usage report's Memory section shows it week by week, so you can see whether memory is getting smarter or just bigger.
 - **Checks its own health.** Once a day it looks over what's saved for what goes wrong: the brief repeating its own instructions, a fact saved twice in other words, a test step saved as a procedure, the same lesson learned in several projects. Each comes with a fix (rewrite the brief, merge, unmark key, forget, make it one fact for all projects) on the Memory screen, and nothing changes until you choose one. The usage report says when a problem turns up in several projects, which points at Starwright itself.
-- **Hand-offs bring back what was learned.** Codex, Cline and the local model end each hand-off with what's worth knowing next time, and it's saved like anything else.
+- **Hand-offs bring back what was learned.** Codex, the API model and the local model end each hand-off with what's worth knowing next time, and it's saved like anything else.
 
 ---
 
@@ -196,7 +196,7 @@ Settings shows the exact command. The server's tools can:
 |---|---|
 | Anthropic | What Claude reads and writes |
 | OpenAI | What Codex reads and writes |
-| ClinePass *(only if Cline is switched on)* | Chat and code excerpts for background jobs and hand-offs, sent to Cline's model providers. Each use can be switched off in Settings. |
+| The AI service you gave a key for *(only if the API model is set up)* | Code excerpts and the task for its hand-offs and requests, and chat text for background jobs if you switch those on. The key is stored encrypted and sent only to that service. |
 | LM Studio or llama.cpp *(only if set up)* | Hand-offs and chat sent to the local model, on your computer or one you choose |
 | ntfy *(only if phone alerts are on)* | A project name and what's waiting, never code or chat text |
 
@@ -205,13 +205,13 @@ Settings shows the exact command. The server's tools can:
 - **Secrets** are encrypted with your Windows account (DPAPI) and stored outside your projects. Some are never given to the agents. Starwright warns before a key ends up in the chat, a file, a commit or a published site.
 - **Destructive commands need your OK**, unless Go Nutz is on.
 - **Plan mode is enforced by Starwright**, not left to the agent. Edits, commands that aren't read-only, Deploy and hand-offs are turned away while planning.
-- **Cline's every action is checked** before it runs:
-  - It works only inside the project.
+- **The API model's and the local model's every action is checked** before it runs (Starwright carries out each one itself):
+  - They work only inside the project; a command that reaches outside gets the Allow/Deny prompt.
   - Commands that delete folders, push or wipe history are blocked.
-  - Its account connectors are switched off.
+  - Their only tools are reading, searching, editing files and running commands, plus extensions you give them (never the browser).
 - **The preview** only shows `localhost`, with no access to Starwright's own controls.
 - **Plugins** run only once approved, from the copy you approved, without the project's secrets.
-- **Your sign-ins** stay with Claude Code, Codex, Cline and the GitHub CLI. Starwright never stores or reads them.
+- **Your sign-ins** stay with Claude Code, Codex and the GitHub CLI. Starwright never stores or reads them.
 
 **Reporting a vulnerability:** please use GitHub's [private vulnerability reporting](../../security/advisories/new) rather than a public issue.
 
@@ -239,7 +239,7 @@ The **Accounts** screen sets up everything Starwright drives, from inside the ap
 
 The optional agents:
 
-- **Cline:** run `npm i -g cline`, then `cline auth`, and choose ClinePass. Then press **Test Cline** under **Settings → Cline (ClinePass)**.
+- **API model:** in **Settings → API model**, pick the service (OpenRouter gives one key for hundreds of models), paste your key, choose a model and set your spending limits. Then press **Test the API model**.
 - **Local model:** start LM Studio's server with a model loaded. Starwright finds it, and you can point it at LM Studio on another computer.
   - **Or llama.cpp:** in Settings → Local model, choose llama.cpp and give the server's address (default `http://localhost:8080`). Start it with one model, e.g. `llama-server -m model.gguf -c 32768 --jinja`, or with `--models-dir` for several (router mode): Starwright then loads the chosen model when a job needs it and unloads it when idle. Add `--host 0.0.0.0` to reach it from another computer. The context comes from how it was started (`-c`).
 
@@ -281,7 +281,7 @@ The release script uploads the installer, its `.blockmap` and `latest.yml`. The 
 - **`ELECTRON_RUN_AS_NODE` must not be set.** If it is, Electron starts as plain Node and `electron.app` is undefined. Clear the variable and run it again.
 - **The node-pty patch** drops the old winpty build target, which doesn't build on modern Windows. node-pty uses ConPTY instead.
 
-**Built with** Electron, electron-vite, React, TypeScript, the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), the Codex CLI, the Cline CLI, LM Studio's and llama.cpp's OpenAI-compatible servers, SQLite (`node:sqlite`) with [sqlite-vec](https://github.com/asg017/sqlite-vec), the [gte-small](https://huggingface.co/Xenova/gte-small) language model on the ONNX runtime, highlight.js, xterm.js and node-pty. The language model isn't in this repository: `npm install` fetches it (34 MB, checked against a checksum) into `resources/models/`.
+**Built with** Electron, electron-vite, React, TypeScript, the [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), the Codex CLI, OpenAI-compatible AI services (LM Studio, llama.cpp, OpenRouter and others), SQLite (`node:sqlite`) with [sqlite-vec](https://github.com/asg017/sqlite-vec), the [gte-small](https://huggingface.co/Xenova/gte-small) language model on the ONNX runtime, highlight.js, xterm.js and node-pty. The language model isn't in this repository: `npm install` fetches it (34 MB, checked against a checksum) into `resources/models/`.
 
 ---
 
@@ -290,15 +290,15 @@ The release script uploads the installer, its `.blockmap` and `latest.yml`. The 
 ```
 npm test               # unit tests: fast, offline, no plan usage
 npm run smoke          # the real Claude Code and Codex CLIs (uses a little of both plans)
-npm run smoke -- cline # the real Cline CLI, including its safety checks
-npm run try-tool -- codex  # a new Codex (or cline) in a throwaway install, before updating
+npm run smoke -- api-model # the API model on a real service (VIBEAPP_API_KEY, or VIBEAPP_API_URL)
+npm run try-tool -- codex  # a new Codex in a throwaway install, before updating
 npm run e2e            # the built app, clicked through end to end, with its own data folder
 npm run e2e:remote     # Remote access: the API, a real browser, the MCP server, HTTPS
 npm run e2e:mobile     # every screen at phone size
 npm run eval           # real tasks, measuring who did what and what it cost
 ```
 
-The tests never touch your real projects, memory or settings, because they run against a temporary data folder. See [tests/README.md](tests/README.md) for details. Run the smoke tests after updating Claude Code, Codex, Cline or the Agent SDK, because Starwright relies on some of their less-documented behaviour. For a new Codex or Cline, `npm run try-tool -- <codex|cline> [version]` does that before anyone updates. It installs the version into a throwaway npm folder, runs the smoke tests against it, and writes the release notes since the tested version, and what its `--help` gained or lost, to `test-results/try-tool/`. Add `--mark` to raise the tested-with version when everything passed, or `--quick` for the notes alone with no plan usage.
+The tests never touch your real projects, memory or settings, because they run against a temporary data folder. See [tests/README.md](tests/README.md) for details. Run the smoke tests after updating Claude Code, Codex or the Agent SDK, because Starwright relies on some of their less-documented behaviour. For a new Codex or Cline, `npm run try-tool -- <codex|cline> [version]` does that before anyone updates. It installs the version into a throwaway npm folder, runs the smoke tests against it, and writes the release notes since the tested version, and what its `--help` gained or lost, to `test-results/try-tool/`. Add `--mark` to raise the tested-with version when everything passed, or `--quick` for the notes alone with no plan usage.
 
 ---
 
@@ -307,9 +307,10 @@ The tests never touch your real projects, memory or settings, because they run a
 ```
 src/main/           Electron main process
   orchestrator/     Claude sessions, routing, takeover, plans, command safety
-  delegation/       hand-offs to Codex, Cline and the local model
-  cli/              running Claude Code, Codex and Cline
-  cline/            Cline's safety hook
+  delegation/       hand-offs to Codex, the API model and the local model
+  cli/              running Claude Code and Codex, and the local model's servers
+  api/              the API model's service: keys, models, spending
+  local/            Starwright's own coding agent (the local model and the API model)
   memory/           shared SQLite memory, its MCP server, search by meaning, scribe, tidy, brief, code map
   plugins/          plugin approval, panels, commands, hooks and schedules
   remote/           Remote access server, pairing, Tailscale certificates, MCP server
@@ -331,9 +332,9 @@ patches/            patch-package fixes for dependencies
 ## Known limits
 
 - **Windows only in practice.** The command handling assumes Windows (PowerShell, Git Bash, `.cmd` shims).
-- **It depends on the CLIs' behaviour.** A Claude Code, Codex or Cline update can change things Starwright relies on, which is why it only updates Codex or Cline when you press Update, and checks the new version afterwards. Each release is tested against particular versions (Settings shows a newer one as not yet tested), and the smoke tests are how such changes show up.
+- **It depends on the CLIs' behaviour.** A Claude Code or Codex update can change things Starwright relies on, which is why it only updates Codex when you press Update, and checks the new version afterwards. Each release is tested against particular versions (Settings shows a newer one as not yet tested), and the smoke tests are how such changes show up.
 - **Bring your own subscriptions.** Starwright drives the official CLIs with your own sign-ins. Check each provider's current terms for how you use them.
-- **The ClinePass meter reads Cline's dashboard data**, which isn't a published API. If Cline changes it, the meter shows "—" and nothing else is affected.
+- **The API model's spending is Starwright's own count**, from what the service says each step cost (OpenRouter) or the model's prices (listed by the service, or typed in Settings). Without either, it can't keep to the limits; check the service's own dashboard too.
 - **Not code-signed.** Windows SmartScreen warns on first install. Updates are checked against the release's SHA-512. That protects against a damaged download, but not against someone who controls the GitHub account.
 
 ---

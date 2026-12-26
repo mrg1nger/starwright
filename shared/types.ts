@@ -1,11 +1,12 @@
 import type { LocalServerKind } from './localServer'
+import type { ApiPrices, ApiProviderId } from './apiProviders'
 import type { AgentBalance, ProjectWork, WorkFaders, WorkMode } from './balance'
 import type { PlanStep } from './plan'
 
 export type CliName = 'claude' | 'codex'
 
-/** Plans with usage meters: the two signed-in CLIs, and ClinePass (read with an API key). */
-export type UsageSource = CliName | 'cline'
+/** Usage meters: the two signed-in CLIs' plans, and the API helper's spending this month. */
+export type UsageSource = CliName | 'api'
 
 export type AuthStatus = 'checking' | 'logged_in' | 'logged_out' | 'not_installed'
 
@@ -74,7 +75,7 @@ export type VibeEvent =
   /** Claude's plan limit was reached; it can't run until `resetsAt` (epoch ms, if known). */
   | { type: 'claude_limit'; resetsAt: number | null; message: string }
   /** Codex is handling the request directly because Claude is out. */
-  | { type: 'takeover_started'; resetsAt: number | null; /** 'faders': the user set Claude's fader to Off. */ why?: 'limit' | 'faders'; /** Who is doing it (Codex when not said). */ by?: 'codex' | 'cline' | 'local' }
+  | { type: 'takeover_started'; resetsAt: number | null; /** 'faders': the user set Claude's fader to Off. */ why?: 'limit' | 'faders'; /** Who is doing it (Codex when not said). */ by?: 'codex' | 'api' | 'local' }
   /** Claude is out; the user can choose to let Codex handle the request. */
   | { type: 'takeover_offer'; text: string; resetsAt: number | null }
   /** One step of what Codex is doing during a hand-off (shown as a live feed under its card). */
@@ -84,7 +85,7 @@ export type VibeEvent =
   /** The conversation was moved into a fresh Claude session to keep it fast. */
   /** The conversation is being compacted (shrunk in place) to keep it fast. */
   /** Plan mode: Claude proposed a plan, waiting for the user to approve, change or cancel it. */
-  | { type: 'plan_proposed'; toolUseId: string; plan: string; steps: PlanStep[]; by?: 'claude' | 'codex' | 'cline' | 'local' }
+  | { type: 'plan_proposed'; toolUseId: string; plan: string; steps: PlanStep[]; by?: 'claude' | 'codex' | 'api' | 'local' }
   /** Building an approved plan ended: how many of its steps were reported, and whether it was stopped. */
   | { type: 'plan_finished'; total: number; tracked: number; stopped: boolean }
   /** A big request was sent in Build: VibeApp asks whether to plan it first. */
@@ -176,11 +177,11 @@ export interface RemoteStatus {
   error?: string
 }
 
-export type TalkAgent = 'claude' | 'codex' | 'cline' | 'local'
+export type TalkAgent = 'claude' | 'codex' | 'api' | 'local'
 
 /** Which of the optional Chat-tab agents are set up on this computer right now. */
 export interface TalkAgentsReady {
-  cline: boolean
+  api: boolean
   local: boolean
 }
 
@@ -225,12 +226,12 @@ export interface ExtensionInfo {
   needsKeys: string[]
   /** Where an agent-built server's files were copied to (inside VibeApp's data folder). */
   folder?: string
-  /** Also offered to Cline's hand-offs (off unless the user switches it on). */
-  forCline?: boolean
+  /** Also offered to the API model's hand-offs (off unless the user switches it on). */
+  forApi?: boolean
   /** Also offered to the local model's hand-offs (off unless the user switches it on). */
   forLocal?: boolean
-  /** Why it can't be given to Cline or the local model, when it can't (a browser; keys, for Cline). */
-  notForCline?: string
+  /** Why it can't be given to the API model or the local model, when it can't (a browser). */
+  notForApi?: string
   notForLocal?: string
 }
 
@@ -499,11 +500,11 @@ export const MEMORY_CATEGORIES = ['about', 'setup', 'decision', 'preference', 'g
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number]
 
 /** The four routes work can take (the work equalizer's faders). */
-export type WorkRoute = 'claude' | 'codex' | 'cline' | 'local'
+export type WorkRoute = 'claude' | 'codex' | 'api' | 'local'
 
 /** What one route did over a period: the work equalizer's meters. */
 export interface RouteWork {
-  /** Requests it handled as the one in charge (Claude normally; Codex or Cline when they took over). */
+  /** Requests it handled as the one in charge (Claude normally; another agent when it took over). */
   lead: number
   /** Pieces of building: requests where Claude edited files itself, or hand-offs it carried out. */
   build: number
@@ -640,7 +641,7 @@ export interface Schedule {
 
 /** One item on a project's to-do list. */
 /** Who does a background to-do. */
-export type BackgroundAgent = 'codex' | 'cline'
+export type BackgroundAgent = 'codex' | 'api'
 /** A clash's answer: the background version wins the clashing lines, the user's do, or it's dropped. */
 export type BackgroundChoice = 'background' | 'mine' | 'discard'
 
@@ -897,15 +898,25 @@ export interface AppSettings {
   codexReview: boolean
   /** Run the automatic checks (script syntax, JSON, npm test) after Claude changes code itself, and have Claude fix a failure. */
   checkClaude: boolean
-  /** Claude may hand straightforward work to Cline (when it's installed and signed in to ClinePass). */
-  clineHandoffs: boolean
-  /** VibeApp's background jobs (saving memory, tidy-up, brief, summaries) run on Cline instead of Haiku, when Cline is there. */
-  clineHelpers: boolean
-  /** Cline model for hand-offs; null = Cline's own default. */
-  clineModel: string | null
-  /** Cline model for background jobs; null = the hand-off model. */
-  clineHelperModel: string | null
-  /** VibeApp's background jobs run on a model in LM Studio on this computer (first choice, before Cline and Haiku). */
+  /** Claude may hand work to Starwright's own agent on the API service (when a key and model are set). */
+  apiHandoffs: boolean
+  /** VibeApp's background jobs (saving memory, tidy-up, brief, summaries) run on the API model instead of Haiku. Off by default: it costs money. */
+  apiHelpers: boolean
+  /** Which service the API helper uses. */
+  apiProvider: ApiProviderId
+  /** The service's OpenAI-style address, for Custom (e.g. https://example.com/v1). */
+  apiUrl: string | null
+  /** The model to use on the service. */
+  apiModel: string | null
+  /** The model's context in tokens, when the service doesn't list it (null: the list's figure, else 128k). */
+  apiContext: number | null
+  /** Prices per million tokens, when the service doesn't list them (null: the list's, else not counted). */
+  apiPrices: ApiPrices | null
+  /** Most the API helper may spend in a calendar month, US dollars (0: no limit). */
+  apiMonthlyLimit: number
+  /** Most one task (a hand-off, a question, a whole request) may spend, US dollars (0: no limit). */
+  apiTaskLimit: number
+  /** VibeApp's background jobs run on a model in LM Studio on this computer (first choice, before the API model and Haiku). */
   lmStudioHelpers: boolean
   /** Which server runs the local model: LM Studio, or llama.cpp's llama-server. */
   localServer: LocalServerKind
@@ -927,7 +938,7 @@ export interface AppSettings {
   updateChecks: boolean
   /** A version the user chose to skip: no banner for it (a newer one still shows). */
   skippedVersion: string | null
-  /** The same for Codex and Cline: a new version of theirs not to mention again. */
+  /** The same for Codex: a new version of it not to mention again. */
   skippedToolVersions: Partial<Record<ToolId, string>>
   /** The version that ran last time, to notice an update and say so once. */
   lastRunVersion: string | null
@@ -988,11 +999,35 @@ export interface LiveTokens {
   steps: number
 }
 
+/** A model the API service offers (GET /models). */
+export interface ApiModel {
+  id: string
+  name?: string
+  contextLength?: number
+  /** Per million tokens, when the service lists prices (OpenRouter does). */
+  prices?: ApiPrices
+  /** Whether it can call tools, when the service says (OpenRouter does); the agent needs them. */
+  tools?: boolean
+}
+
+/** Whether the API helper can take work, and what it has spent this month. */
+export interface ApiStatus {
+  ready: boolean
+  /** Why not, in a few words. */
+  reason?: string
+  provider: ApiProviderId
+  providerName: string
+  model?: string
+  spent: number
+  monthlyLimit: number
+  taskLimit: number
+}
+
 /** What vibe:chat:live carries: Claude's turn, or the hand-off running now. */
 export type LiveUsageUpdate = ({ kind: 'claude'; turn: number } | { kind: 'handoff' }) & LiveTokens
 
 /** The tools Starwright runs work through, for the new-version notice. */
-export type ToolId = 'codex' | 'cline' | 'claude'
+export type ToolId = 'codex' | 'claude'
 
 export interface ToolVersion {
   tool: ToolId
@@ -1010,7 +1045,7 @@ export interface ToolVersion {
   error?: string
   /** Installed with npm (so Starwright can update it); false: some other way, updated the way it was installed. */
   npm?: boolean
-  /** The newest version this Starwright was tested with (Codex and Cline). */
+  /** The newest version this Starwright was tested with (Codex). */
   testedWith?: string
   /** latest is newer than testedWith: nobody has tried it with Starwright yet. */
   untested?: boolean
@@ -1018,7 +1053,7 @@ export interface ToolVersion {
   notesUrl?: string
 }
 
-/** Where an update Starwright runs (Codex or Cline) has got to. */
+/** Where an update Starwright runs (Codex) has got to. */
 export type ToolUpdatePhase =
   | 'waiting'
   | 'installing'

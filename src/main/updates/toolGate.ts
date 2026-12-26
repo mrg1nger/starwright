@@ -1,7 +1,7 @@
 import type { ToolId } from '@shared/types'
 
-// While Starwright updates Codex or Cline, the tool is held back from new work. Kept apart from
-// the updater (no imports) so the code that starts Codex and Cline can ask without a cycle.
+// While Starwright updates Codex, the tool is held back from new work. Kept apart from
+// the updater (no imports) so the code that starts Codex can ask without a cycle.
 //
 // - drain: no new runs (they fall back to another agent); the ones under way finish.
 // - install: the tool's files are being replaced: nothing may start it at all, not even

@@ -34,7 +34,7 @@ test("work run for a project gets a private temp folder, and what's left there f
   assert.equal(existsSync(fresh), true)
   assert.match(helperTempDir('C:\\Projects\\My App'), /starwright-helpers[\\/][0-9a-f]{16}$/, 'a path becomes a safe name')
   assert.ok(HANDOFF_ENDING.startsWith(CLEANUP_RULE) && /only ever delete what they created themselves/.test(CLEANUP_RULE))
-  assert.match(NO_BROWSER_RULE, /no browser tools.*don't install, download or script a browser.*left for Claude/s, 'the local model and Cline leave browser checks to Claude')
+  assert.match(NO_BROWSER_RULE, /no browser tools.*don't install, download or script a browser.*left for Claude/s, 'the local model and the API model leave browser checks to Claude')
 })
 
 test("the project's tests run with that temp folder, so a clean-up that empties os.tmpdir() can't reach the real one", async () => {
@@ -128,13 +128,8 @@ test('a changed key fact makes the brief due for rewriting', () => {
   assert.equal(keyFactsChanged(p, writtenFrom), true)
 })
 
-test("Cline's hand-in note never starts an answer, and a brief that has it is cleaned", async () => {
-  const { finalAnswer, withoutHandInNote } = await import('../../src/main/cli/clineExec')
+test("a brief that still has Cline's hand-in note (from before 0.29.2) is cleaned", async () => {
   const { cleanBrief } = await import('../../src/main/memory/brief')
-  assert.equal(withoutHandInNote('Submission recorded (verified): WHAT IT IS\ntally'), 'WHAT IT IS\ntally')
-  assert.equal(withoutHandInNote('Submission recorded. Done.'), 'Done.')
-  assert.equal(withoutHandInNote('WHAT IT IS\nNo note here.'), 'WHAT IT IS\nNo note here.')
-  assert.equal(finalAnswer('Submission recorded (verified): WHAT IT IS\ntally', undefined), 'WHAT IT IS\ntally')
   const { text, dropped } = cleanBrief('Submission recorded (verified): WHAT IT IS\ntally counts words.', { userSaid: [], procedures: [] })
   assert.equal(text, 'WHAT IT IS\ntally counts words.')
   assert.equal(dropped[0].why, "is Cline's note that it handed the answer in")

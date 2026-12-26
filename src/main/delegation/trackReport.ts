@@ -47,7 +47,7 @@ export function trackSummary(db: DatabaseSync, projectId?: string): TrackSummary
   return { moved: moved.sort(order), watching: watching.sort(order), changed: { total: rows.length, byAgent } }
 }
 
-const AGENT_LABELS: Record<string, string> = { codex: 'Codex', cline: 'Cline', local: 'Local model' }
+const AGENT_LABELS: Record<string, string> = { codex: 'Codex', api: 'API model', cline: 'Cline', local: 'Local model' }
 
 /** The report's section. */
 export function trackLines(t: TrackSummary): string[] {

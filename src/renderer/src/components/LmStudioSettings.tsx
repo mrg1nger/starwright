@@ -141,8 +141,8 @@ function LmStudioSettings({ settings, onSettingsChange }: LmStudioSettingsProps)
           Background jobs on the local model
           <small>
             Saving memory, the memory tidy-up, the project brief, file summaries and chat summaries run on your own
-            computer for free, before Cline or Claude are asked. The text never leaves this computer. If {name} is
-            closed or can't do a job, Cline or Haiku does it as before. A model of about 8B or larger with at least
+            computer for free, before the API model or Claude are asked. The text never leaves this computer. If {name} is
+            closed or can't do a job, the API model (if you let it) or Haiku does it as before. A model of about 8B or larger with at least
             16k of context works best; smaller ones save less reliably.
           </small>
         </span>
@@ -158,7 +158,7 @@ function LmStudioSettings({ settings, onSettingsChange }: LmStudioSettingsProps)
           Claude can hand coding work to the local model
           <small>
             Straightforward, well-specified work can go to Starwright's own coding agent on this model, for free, instead
-            of Codex or Cline. The model can only list, read, search, edit and write files and run commands, and Starwright
+            of Codex or the API model. The model can only list, read, search, edit and write files and run commands, and Starwright
             carries out each one itself, only inside the project: deleting folders, pushing and anything outside it are
             refused. Codex reviews what it changed. It's slower than Codex; give the model 32k or more of context.
           </small>

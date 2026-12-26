@@ -22,7 +22,7 @@ import Calibrate from './Calibrate'
 const ROUTES: { id: WorkRoute; label: string }[] = [
   { id: 'claude', label: 'Claude' },
   { id: 'codex', label: 'Codex' },
-  { id: 'cline', label: 'Cline' },
+  { id: 'api', label: 'API' },
   { id: 'local', label: 'Local' }
 ]
 
@@ -40,12 +40,12 @@ interface EqualizerProps {
 function notReady(route: WorkRoute, settings: AppSettings, statuses: Record<CliName, CliStatus>): string | null {
   if (route === 'claude') return statuses.claude.status === 'logged_in' ? null : 'not signed in'
   if (route === 'codex') return statuses.codex.status === 'logged_in' ? null : 'not signed in'
-  if (route === 'cline') return settings.clineHandoffs ? null : 'hand-offs off in Settings'
+  if (route === 'api') return !settings.apiHandoffs ? 'hand-offs off in Settings' : !settings.apiModel ? 'not set up (Settings → API model)' : null
   return settings.localHandoffs ? null : 'hand-offs off in Settings'
 }
 
 /**
- * The work equalizer: a fader per route (Claude, Codex, Cline, the local model) with a meter beside
+ * The work equalizer: a fader per route (Claude, Codex, the API model, the local model) with a meter beside
  * each showing what it actually did this week, Auto or Manual, and presets. Opens from the top bar.
  */
 function Equalizer({ settings, statuses, onChange, project, onProjectChange }: EqualizerProps) {
@@ -122,7 +122,7 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
       <button
         className={`eq-toggle${open ? ' on' : ''}${own ? ' eq-own' : ''}`}
         aria-expanded={open}
-        title={`Who does the work${whose}: ${label}${mode === 'manual' ? ` (Claude ${faders.claude}, Codex ${faders.codex}, Cline ${faders.cline}, local ${faders.local})` : ''}. Click to change.`}
+        title={`Who does the work${whose}: ${label}${mode === 'manual' ? ` (Claude ${faders.claude}, Codex ${faders.codex}, API ${faders.api}, local ${faders.local})` : ''}. Click to change.`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="eq-bars" aria-hidden>
@@ -212,8 +212,8 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
           {mode === 'manual' && faders.claude === 0 && !problem && (
             <p className="eq-hint">
               {localOnly({ workMode: mode, workFaders: faders })
-                ? "Local only: the local model plans, builds and answers every request, and does the background jobs. Nothing uses Claude, Codex or Cline, and if the local model can't do something, nothing else takes over."
-                : `Claude is at Off: ${{ codex: 'Codex', cline: 'Cline', local: 'the local model' }[leadersInOrder(faders)[0]]} plans, builds and answers every request${leadersInOrder(faders).length > 1 ? ` (${leadersInOrder(faders).slice(1).map((r) => ({ codex: 'Codex', cline: 'Cline', local: 'the local model' })[r]).join(', then ')} when it isn't available)` : ''}, and nothing uses your Claude plan.`}
+                ? "Local only: the local model plans, builds and answers every request, and does the background jobs. Nothing uses Claude, Codex or the API model, and if the local model can't do something, nothing else takes over."
+                : `Claude is at Off: ${{ codex: 'Codex', api: 'the API model', local: 'the local model' }[leadersInOrder(faders)[0]]} plans, builds and answers every request${leadersInOrder(faders).length > 1 ? ` (${leadersInOrder(faders).slice(1).map((r) => ({ codex: 'Codex', api: 'the API model', local: 'the local model' })[r]).join(', then ')} when it isn't available)` : ''}, and nothing uses your Claude plan.`}
             </p>
           )}
 

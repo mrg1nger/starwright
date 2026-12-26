@@ -4,7 +4,7 @@ import type { RouteWork, WorkRoute } from '@shared/types'
 const ROUTES: { id: WorkRoute; label: string }[] = [
   { id: 'claude', label: 'Claude' },
   { id: 'codex', label: 'Codex' },
-  { id: 'cline', label: 'Cline' },
+  { id: 'api', label: 'API' },
   { id: 'local', label: 'Local model' }
 ]
 

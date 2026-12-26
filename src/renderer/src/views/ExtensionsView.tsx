@@ -111,7 +111,7 @@ function ExtensionsView({ onError }: ExtensionsViewProps) {
         <h3>Extensions</h3>
         <p className="review-muted">
           Extra tools for Claude and Codex, installed once and available in every project. Switch one off to
-          stop both agents using it; changes apply to the next message. You can also give one to Cline and the
+          stop both agents using it; changes apply to the next message. You can also give one to the API model and the
           local model when they take a hand-off. Each tool adds to what the local model reads every step, so give
           it only small ones.
         </p>
@@ -145,11 +145,11 @@ function ExtensionsView({ onError }: ExtensionsViewProps) {
             </label>
             <div className="extension-helpers">
               <HelperSwitch
-                label="Also for Cline"
-                on={!!ext.forCline}
-                blocked={ext.notForCline}
+                label="Also for the API model"
+                on={!!ext.forApi}
+                blocked={ext.notForApi}
                 disabled={busyId === ext.id}
-                onChange={(on) => run(ext.id, () => window.vibe.extensions.setHelpers(ext.id, { forCline: on }))}
+                onChange={(on) => run(ext.id, () => window.vibe.extensions.setHelpers(ext.id, { forApi: on }))}
               />
               <HelperSwitch
                 label="Also for the local model"
@@ -307,7 +307,7 @@ function ExtensionsView({ onError }: ExtensionsViewProps) {
   )
 }
 
-/** Whether Cline's or the local model's hand-offs get the extension too; greyed out, with why, when they can't. */
+/** Whether the API model's or the local model's hand-offs get the extension too; greyed out, with why, when they can't. */
 function HelperSwitch(props: { label: string; on: boolean; blocked?: string; disabled: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className="extension-helper" title={props.blocked}>

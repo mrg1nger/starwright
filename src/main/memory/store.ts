@@ -276,7 +276,7 @@ CREATE INDEX IF NOT EXISTS memory_misses_at ON memory_misses(at);
 -- What was run for each request (a command, a tool of another program, the saved Deploy): what it
 -- was, whether it worked and the start of its output, searchable by the history tool. Commands
 -- live in the chat log too, but agents can't search that. kind: command | server | tool | deploy;
--- agent: claude | codex | cline | local | hand-off | deploy.
+-- agent: claude | codex | api | local | hand-off | deploy (cline: up to 0.51).
 CREATE TABLE IF NOT EXISTS run_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id TEXT NOT NULL,
@@ -1789,7 +1789,7 @@ export function fillHandoffModelsFromUsage(db: DatabaseSync): number {
            AND u.agent = CASE handoffs.agent WHEN 'local' THEN 'lmstudio' ELSE handoffs.agent END
            AND u.at >= handoffs.started_at AND u.at <= handoffs.finished_at
          ORDER BY u.at LIMIT 1)
-       WHERE model IS NULL AND agent IN ('cline', 'local') AND finished_at IS NOT NULL`
+       WHERE model IS NULL AND agent IN ('cline', 'api', 'local') AND finished_at IS NOT NULL`
     )
     .run()
   return Number(result.changes)
@@ -1810,7 +1810,7 @@ export function setHandoffModel(db: DatabaseSync, id: number, model: string, eff
 // ---- who did the work (for the work equalizer's meters and the usage report) ----
 
 export type { WorkRoute, RouteWork }
-export const WORK_ROUTES: WorkRoute[] = ['claude', 'codex', 'cline', 'local']
+export const WORK_ROUTES: WorkRoute[] = ['claude', 'codex', 'api', 'local']
 
 /** A usage_log / handoffs agent name as a route ("lmstudio" is the local model). */
 export function routeOf(agent: string): WorkRoute | null {
@@ -2602,12 +2602,12 @@ export type UsageKind =
   | 'chat' // a question answered without building (Ask mode or the Chat tab)
   | 'brief' // Haiku writing the project brief
   | 'compact' // Claude compacting a long conversation (estimated: the SDK doesn't report it)
-// (A background job's agent is "claude" when Haiku did it, "cline" when Cline did, "lmstudio" when LM Studio did.)
+// (A background job's agent is "claude" when Haiku did it, "api" when the API model did ("cline" up to 0.51), "lmstudio" when the local model did.)
 
 export interface UsageRecord {
   projectId?: string
   kind: UsageKind
-  agent: 'claude' | 'codex' | 'cline' | 'lmstudio'
+  agent: 'claude' | 'codex' | 'api' | 'lmstudio'
   model?: string
   /** Tokens that were newly processed (not served from the cache), input side. */
   fresh: number
@@ -2677,17 +2677,17 @@ export function codexUsageSince(db: DatabaseSync, projectId: string, sinceIso: s
   return agentUsageSince(db, projectId, sinceIso, 'codex')
 }
 
-/** One agent's tokens for one project since a time (Cline: its hand-offs only, not background jobs). */
+/** One agent's tokens for one project since a time (the API model: its hand-offs only, not background jobs). */
 export function agentUsageSince(
   db: DatabaseSync,
   projectId: string,
   sinceIso: string,
-  agent: 'codex' | 'cline'
+  agent: 'codex' | 'api'
 ): { fresh: number; cached: number; output: number } {
   const row = db
     .prepare(
       `SELECT COALESCE(SUM(fresh), 0) AS fresh, COALESCE(SUM(cached), 0) AS cached, COALESCE(SUM(output), 0) AS output
-       FROM usage_log WHERE project_id = ? AND agent = ? AND at >= ? ${agent === 'cline' ? "AND kind = 'handoff'" : ''}`
+       FROM usage_log WHERE project_id = ? AND agent = ? AND at >= ? ${agent === 'api' ? "AND kind = 'handoff'" : ''}`
     )
     .get(projectId, agent, sinceIso) as { fresh: number; cached: number; output: number }
   return { fresh: Number(row.fresh), cached: Number(row.cached), output: Number(row.output) }
@@ -2713,7 +2713,8 @@ export interface RequestLogRow {
   handoffs: number
   claude: { fresh: number; cached: number; output: number }
   codex: { fresh: number; cached: number; output: number }
-  cline: { fresh: number; cached: number; output: number }
+  /** The API model's hand-off tokens (stored in the cline_* columns, Cline's up to 0.51). */
+  api: { fresh: number; cached: number; output: number }
   /** Who changed files for it: "claude" for its own edits, and the agents of its hand-offs. */
   builtBy?: string[]
   /** The snapshot from before it (what Undo goes back to). */
@@ -2751,9 +2752,9 @@ export function logRequest(db: DatabaseSync, row: RequestLogRow): void {
     Math.round(row.codex.fresh),
     Math.round(row.codex.cached),
     Math.round(row.codex.output),
-    Math.round(row.cline.fresh),
-    Math.round(row.cline.cached),
-    Math.round(row.cline.output),
+    Math.round(row.api.fresh),
+    Math.round(row.api.cached),
+    Math.round(row.api.output),
     JSON.stringify(row.builtBy ?? []),
     row.snapshot ?? null,
     row.review ?? null
@@ -2787,7 +2788,7 @@ export function listRequests(db: DatabaseSync, sinceIso: string, projectId?: str
       handoffs: Number(r.handoffs),
       claude: { fresh: Number(r.claude_fresh), cached: Number(r.claude_cached), output: Number(r.claude_output) },
       codex: { fresh: Number(r.codex_fresh), cached: Number(r.codex_cached), output: Number(r.codex_output) },
-      cline: { fresh: Number(r.cline_fresh ?? 0), cached: Number(r.cline_cached ?? 0), output: Number(r.cline_output ?? 0) },
+      api: { fresh: Number(r.cline_fresh ?? 0), cached: Number(r.cline_cached ?? 0), output: Number(r.cline_output ?? 0) },
       builtBy: (() => {
         try {
           return JSON.parse(String(r.built_by ?? '[]')) as string[]

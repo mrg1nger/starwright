@@ -2,6 +2,17 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.52.0 (2026-12-26)
+
+- **The API model takes Cline's place.** ClinePass ends on January 15, 2027, so Cline is gone from Starwright. In its place, Starwright's own coding agent (the one the local model runs on) can now use a model at any AI service you have an API key for. Set it up in **Settings → API model**:
+  - Pick the service: **OpenRouter** (one key for hundreds of models, including Kimi, DeepSeek, GLM and Qwen, the models ClinePass had), DeepSeek, Moonshot (Kimi), Z.ai (GLM), OpenAI, Google Gemini, xAI, Mistral, Groq, Together, Fireworks, or **Custom** for any service with an OpenAI-style API.
+  - Paste your key. Starwright checks it with the service before keeping it, stores it encrypted on this computer, and only ever sends it to that service. Each service keeps its own key, so switching back loses nothing. A key can't be entered from a phone or another computer over Remote access, and nor can the Custom address.
+  - Choose a model from the service's list, which shows each model's price and context where the service gives them. **Test the API model** sends one tiny request.
+- **Spending limits.** It costs money per use, so there's a limit a month ($10 to start) and one for each task ($1). A hand-off, a question or a whole request stops when it reaches its limit, and at the month's limit the API model takes no work until next month. The top bar's **API** meter shows what it has spent this month. Starwright counts the cost from what the service says each step cost (OpenRouter does), or from the model's prices.
+- **It does what Cline did.** Its fader in the equalizer replaces Cline's (yours carry over, globally and per project), and **API leads** replaces the Cline leads preset. It takes hand-offs, can plan, build and answer every request with Claude at Off, takes over when Claude and Codex are both out, does background to-dos, answers on the Chat tab, and can be measured with Calibrate. Background memory jobs can run on it too, but that's off until you switch it on. Extensions you gave Cline carry over to it.
+- **The same rules as the local model.** It can only list, read, search and edit files and run commands, and Starwright carries out each step itself: only inside the project, nothing destructive, no pushing. A command that reaches outside the project gets the Allow/Deny prompt, and Go Nutz works as it does for the local model. When the service says "too many requests", it waits and tries again; a key turned down or an account out of credit ends the task with a plain reason.
+- Cline's updates, its usage meter, its model menus and its Settings section are gone. Past hand-offs keep Cline's name in the history and reports.
+
 ## 0.51.2 (2026-12-25)
 
 - **Claude Agent SDK 0.3.358** (Claude Code 2.1.358), up from 0.3.332. Its new SavePlugin tool, for Claude's own app, isn't offered in Starwright. Claude Code's own tool descriptions are longer in this version, so what Claude reads on every request grew from about 23,000 to about 29,000 tokens. It's mostly cached after the first message.

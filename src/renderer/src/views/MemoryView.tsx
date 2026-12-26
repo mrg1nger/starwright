@@ -253,7 +253,7 @@ function MemoryView({ scope, project, onBack, onOpenGlobal, onError }: MemoryVie
         {fact.mayBeOutdated && (
           <span
             className="memory-outdated"
-            title="Claude, Codex and Cline are told this too. The next tidy-up checks it against the files; edit the fact if you know it's still right."
+            title="Claude, Codex and the other agents are told this too. The next tidy-up checks it against the files; edit the fact if you know it's still right."
           >
             ⚠ May be out of date: {fact.mayBeOutdated}
           </span>
@@ -317,7 +317,7 @@ function MemoryView({ scope, project, onBack, onOpenGlobal, onError }: MemoryVie
 
       {effectiveScope === 'global' ? (
         <p className="memory-hint">
-          What Claude, Codex and Cline remember for every project: your preferences and lessons that aren't about one
+          What Claude, Codex and the other agents remember for every project: your preferences and lessons that aren't about one
           project. Each project's own memory is under 🧠 Memory in its chat.
         </p>
       ) : (

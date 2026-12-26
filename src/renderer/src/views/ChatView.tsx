@@ -64,7 +64,7 @@ type ChatItem =
       summary?: string
       isDelegation: boolean
       /** Which agent a hand-off went to. */
-      agent?: 'Codex' | 'Cline' | 'Local model' | 'Helper'
+      agent?: 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper'
       progressNote?: string
       /** The hand-off's tokens so far (live; not in the saved history). */
       tokens?: LiveTokens
@@ -104,7 +104,7 @@ type ChatItem =
       agents?: Record<number, string>
       /** While it's being built: each step's progress (by step number). */
       progress: Record<number, 'doing' | 'done'>
-      by?: 'claude' | 'codex' | 'cline' | 'local'
+      by?: 'claude' | 'codex' | 'api' | 'local'
       /** Its build ended: how many steps were reported along the way. */
       finished?: { total: number; tracked: number; stopped: boolean }
     }
@@ -121,16 +121,19 @@ type ChatItem =
 
 const DELEGATION_TOOL_NAME = 'mcp__vibe_tools__run_codex_subtask'
 const CLINE_TOOL_NAME = 'mcp__vibe_tools__run_cline_subtask'
+const API_TOOL_NAME = 'mcp__vibe_tools__run_api_subtask'
 const LOCAL_TOOL_NAME = 'mcp__vibe_tools__run_local_subtask'
-const HANDOFF_TOOLS = new Set([DELEGATION_TOOL_NAME, CLINE_TOOL_NAME, LOCAL_TOOL_NAME, SUBTASK_TOOL_NAME])
+const HANDOFF_TOOLS = new Set([DELEGATION_TOOL_NAME, CLINE_TOOL_NAME, API_TOOL_NAME, LOCAL_TOOL_NAME, SUBTASK_TOOL_NAME])
 
 /** Who a hand-off card is for: the named tools say; a routed one says when the user asked, else "Helper" until Starwright picks. */
-function handoffAgent(name: string, input: unknown): 'Codex' | 'Cline' | 'Local model' | 'Helper' {
+function handoffAgent(name: string, input: unknown): 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper' {
+  // Cline's tool: chats from before 0.52.
   if (name === CLINE_TOOL_NAME) return 'Cline'
+  if (name === API_TOOL_NAME) return 'API model'
   if (name === LOCAL_TOOL_NAME) return 'Local model'
   if (name === SUBTASK_TOOL_NAME) {
     const asked = (input as { agent?: string } | undefined)?.agent
-    return asked === 'codex' ? 'Codex' : asked === 'cline' ? 'Cline' : asked === 'local' ? 'Local model' : 'Helper'
+    return asked === 'codex' ? 'Codex' : asked === 'api' ? 'API model' : asked === 'local' ? 'Local model' : 'Helper'
   }
   return 'Codex'
 }
@@ -749,7 +752,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             return [...prev, notice, { kind: 'user_text', text: event.text }]
           }
           case 'background': {
-            const who = event.agent === 'cline' ? 'Cline' : 'Codex'
+            const who = event.agent === 'api' ? 'The API model' : 'Codex'
             // The review's verdict leads (its first line in the message, its findings with the report).
             const reviewLine = event.review ? ` ${event.review.split('\n')[0]}` : ''
             const fullReport = [event.review, event.report?.trim() ? `${who}'s report:\n${event.report.trim()}` : ''].filter(Boolean).join('\n\n')
@@ -886,7 +889,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               {
                 kind: 'notice',
                 text: (() => {
-                  const who = { codex: 'Codex', cline: 'Cline', local: 'the local model' }[event.by ?? 'codex']
+                  const who = { codex: 'Codex', api: 'the API model', cline: 'Cline', local: 'the local model' }[event.by ?? 'codex']
                   return event.why === 'faders'
                     ? `Claude's fader is at Off, so ${who} is handling this directly (change it in the equalizer at the top).`
                     : `Claude is out${event.resetsAt ? ` until ${formatClock(event.resetsAt)}` : ''}. ${who[0].toUpperCase()}${who.slice(1)} is handling this directly.`
@@ -930,8 +933,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
     (difficulty: TaskDifficulty): string | null => {
       if (!settings) return null
       // The project's own equalizer settings, when it has them.
-      const route = likelyHelper(difficulty, withProjectWork(settings, project.work), { codex: true, cline: settings.clineHandoffs, local: settings.localHandoffs })
-      return route ? ({ codex: 'Codex', cline: 'Cline', local: 'Local model' } as const)[route] : null
+      const route = likelyHelper(difficulty, withProjectWork(settings, project.work), { codex: true, api: settings.apiHandoffs && !!settings.apiModel, local: settings.localHandoffs })
+      return route ? ({ codex: 'Codex', api: 'API model', local: 'Local model' } as const)[route] : null
     },
     [settings, project.work]
   )
@@ -1525,7 +1528,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           >
             ⏰ Schedules
           </button>
-          <button onClick={onOpenMemory} title="What Claude, Codex and Cline remember about this project (what applies to every project is on the Global memory tab)">
+          <button onClick={onOpenMemory} title="What Claude, Codex and the other agents remember about this project (what applies to every project is on the Global memory tab)">
             🧠 Memory
           </button>
           <button onClick={onOpenHistory}>History</button>
@@ -2028,7 +2031,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           {background && (
             <div className={`background-strip${background.status === 'clash' ? ' clash' : ''}`}>
               <span>
-                🌙 {background.agent === 'cline' ? 'Cline' : 'Codex'}{' '}
+                🌙 {background.agent === 'api' ? 'The API model' : 'Codex'}{' '}
                 {background.status === 'working'
                   ? `is doing "${background.text}" in the background.`
                   : background.status === 'reviewing'

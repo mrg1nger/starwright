@@ -173,9 +173,9 @@ app.whenReady().then(() => {
   setCalibrateSender((channel, ...args) => toScreens()?.send(channel, ...args))
   // New versions on GitHub Releases (a banner when there's one).
   startUpdateChecks((channel, ...args) => toScreens()?.send(channel, ...args))
-  // New versions of Codex and Cline (and the built-in Claude SDK): a notice; updated only on the user's say.
+  // New versions of Codex (and the built-in Claude SDK): a notice; updated only on the user's say.
   startToolVersionChecks((channel, ...args) => toScreens()?.send(channel, ...args))
-  // A Codex or Cline update that failed its check holds the tool back again (see toolUpdate.ts).
+  // A Codex update that failed its check holds the tool back again (see toolUpdate.ts).
   restoreToolUpdates()
   // Remote access, if the user switched it on.
   applyRemoteSettings().catch((err) => console.warn('Remote access failed to start:', (err as Error).message))

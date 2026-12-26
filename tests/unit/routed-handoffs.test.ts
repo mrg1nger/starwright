@@ -17,24 +17,24 @@ import {
 } from '../../src/main/memory/store'
 import { chooseRoutes, handoffNote, saysLastFailed } from '../../src/main/orchestrator/routing'
 
-const all = { codex: true, cline: true, local: true }
+const all = { codex: true, api: true, local: true }
 
 test('Starwright picks who gets a hand-off from how hard it is, and who can take work', () => {
   const pick = (difficulty: 'simple' | 'moderate' | 'hard', kind = 'feature', extra: Partial<Parameters<typeof chooseRoutes>[0]> = {}) =>
     chooseRoutes({ difficulty, kind: kind as never, available: all, codexLow: false, ...extra })
-  assert.deepEqual(pick('simple'), ['local', 'cline', 'codex'], 'simple work: free first')
-  assert.deepEqual(pick('moderate'), ['codex', 'cline', 'local'])
-  assert.deepEqual(pick('moderate', 'tests'), ['local', 'cline', 'codex'], 'tests count as simple unless said to be hard')
-  assert.deepEqual(pick('hard'), ['codex', 'cline'], 'never the local model for hard work')
-  assert.deepEqual(pick('hard', 'feature', { codexLow: true }), ['cline', 'codex'], 'a nearly used-up Codex goes last')
-  assert.deepEqual(pick('simple', 'feature', { asked: 'codex' }), ['codex', 'local', 'cline'], 'the agent the user asked for goes first')
-  assert.deepEqual(pick('hard', 'feature', { asked: 'local' }), ['local', 'codex', 'cline'], 'even for hard work, if asked')
-  assert.deepEqual(pick('simple', 'feature', { available: { codex: true, cline: false, local: false } }), ['codex'])
-  assert.deepEqual(pick('hard', 'feature', { available: { codex: false, cline: false, local: true } }), [], 'nobody: Claude does it')
+  assert.deepEqual(pick('simple'), ['local', 'api', 'codex'], 'simple work: free first')
+  assert.deepEqual(pick('moderate'), ['codex', 'api', 'local'])
+  assert.deepEqual(pick('moderate', 'tests'), ['local', 'api', 'codex'], 'tests count as simple unless said to be hard')
+  assert.deepEqual(pick('hard'), ['codex', 'api'], 'never the local model for hard work')
+  assert.deepEqual(pick('hard', 'feature', { codexLow: true }), ['api', 'codex'], 'a nearly used-up Codex goes last')
+  assert.deepEqual(pick('simple', 'feature', { asked: 'codex' }), ['codex', 'local', 'api'], 'the agent the user asked for goes first')
+  assert.deepEqual(pick('hard', 'feature', { asked: 'local' }), ['local', 'codex', 'api'], 'even for hard work, if asked')
+  assert.deepEqual(pick('simple', 'feature', { available: { codex: true, api: false, local: false } }), ['codex'])
+  assert.deepEqual(pick('hard', 'feature', { available: { codex: false, api: false, local: true } }), [], 'nobody: Claude does it')
 })
 
 test("the hand-off note names only the agents that can take work, and asks Claude to split big jobs", () => {
-  const note = handoffNote({ codex: true, cline: false, local: true })
+  const note = handoffNote({ codex: true, api: false, local: true })
   assert.match(note, /run_subtask/)
   assert.match(note, /the local model \(free, on this computer\) or Codex/)
   assert.doesNotMatch(note, /Cline/)
@@ -43,7 +43,7 @@ test("the hand-off note names only the agents that can take work, and asks Claud
 
 test('the chat card learns the agent from the progress note', () => {
   assert.equal(agentOfRoutedNote(routedNote('Local model', 'simple', 'tests')), 'Local model')
-  assert.equal(agentOfRoutedNote(routedNote('Cline', 'moderate', 'bugfix')), 'Cline')
+  assert.equal(agentOfRoutedNote(routedNote('API model', 'moderate', 'bugfix')), 'API model')
   assert.equal(agentOfRoutedNote('Reading src/app.js'), null)
 })
 
@@ -95,7 +95,7 @@ test('quality records: redone hand-offs, kinds of task, fixes that held, and you
     handoffs: 1,
     claude: { fresh: 0, cached: 0, output: 0 },
     codex: { fresh: 0, cached: 0, output: 0 },
-    cline: { fresh: 0, cached: 0, output: 0 },
+    api: { fresh: 0, cached: 0, output: 0 },
     builtBy: ['claude', 'local', 'codex'],
     snapshot: 'snap-1',
     review: 'reviewed'
@@ -121,12 +121,12 @@ test('a hand-off passes to the next agent only when one fails without changing a
     outcome: { ok, stopped, changed }
   })
   const tried: string[] = []
-  const passed = await tryInOrder(['local', 'cline', 'codex'], async (route) => {
+  const passed = await tryInOrder(['local', 'api', 'codex'], async (route) => {
     tried.push(route)
     return route === 'codex' ? result(true) : result(false)
   }, 'simple tests')
-  assert.deepEqual(tried, ['local', 'cline', 'codex'])
-  assert.match(passed.content[0].text, /gave this simple tests task to Codex after the local model couldn't do it \(LM Studio is not running\); Cline couldn't do it/)
+  assert.deepEqual(tried, ['local', 'api', 'codex'])
+  assert.match(passed.content[0].text, /gave this simple tests task to Codex after the local model couldn't do it \(LM Studio is not running\); the API model couldn't do it/)
   assert.equal(passed.isError, false)
 
   // A failure that already changed files stops there: the next agent would build on a half-done change.
@@ -137,21 +137,21 @@ test('a hand-off passes to the next agent only when one fails without changing a
 
   // Stopped by the user: nobody else is tried.
   tried.length = 0
-  await tryInOrder(['cline', 'codex'], async (route) => (tried.push(route), result(false, 0, true)), 'simple docs')
-  assert.deepEqual(tried, ['cline'])
+  await tryInOrder(['api', 'codex'], async (route) => (tried.push(route), result(false, 0, true)), 'simple docs')
+  assert.deepEqual(tried, ['api'])
 })
 
-test('out of time part-way with files changed: the same agent gets one more go to finish (all of Cline\'s failures on Lazarus)', async () => {
+test('out of time part-way with files changed: the same agent gets one more go to finish (all of API model\'s failures on Lazarus)', async () => {
   const { tryInOrder, carryOnPrompt } = await import('../../src/main/delegation/codexTool')
   const result = (ok: boolean, changed: number, text: string) => ({ content: [{ type: 'text' as const, text }], isError: !ok, outcome: { ok, stopped: false, changed } })
   const calls: string[] = []
-  const done = await tryInOrder(['cline', 'codex'], async (route, _last, carryOn) => {
+  const done = await tryInOrder(['api', 'codex'], async (route, _last, carryOn) => {
     calls.push(`${route}${carryOn ? ' carry on' : ''}`)
-    return carryOn ? result(true, 21, 'Finished the dashboard; tests pass.') : result(false, 17, 'Cline timed out after 15 minutes')
+    return carryOn ? result(true, 21, 'Finished the dashboard; tests pass.') : result(false, 17, 'API model timed out after 15 minutes')
   }, 'hard feature')
-  assert.deepEqual(calls, ['cline', 'cline carry on'], 'Cline again, not Codex on top of a half-done change')
+  assert.deepEqual(calls, ['api', 'api carry on'], 'API model again, not Codex on top of a half-done change')
   assert.equal(done.isError, false)
-  assert.match(done.content[0].text, /to Cline; it ran out of time part-way and was given one more go to finish/)
+  assert.match(done.content[0].text, /to the API model; it ran out of time part-way and was given one more go to finish/)
   assert.match(carryOnPrompt('Build the agents page'), /Carry on from where you stopped[\s\S]*The task:\nBuild the agents page/)
 
   // Only once, and only for running out of time with changes: other failures are as before.
@@ -159,8 +159,8 @@ test('out of time part-way with files changed: the same agent gets one more go t
   await tryInOrder(['local', 'codex'], async (route, _l, carryOn) => (calls.push(`${route}${carryOn ? ' carry on' : ''}`), result(false, 3, 'The local model ran out of time.')), 'simple bugfix')
   assert.deepEqual(calls, ['local', 'local carry on'])
   calls.length = 0
-  await tryInOrder(['cline', 'codex'], async (route, _l, carryOn) => (calls.push(`${route}${carryOn ? ' carry on' : ''}`), result(false, 4, 'Cline stopped (refusal).')), 'moderate feature')
-  assert.deepEqual(calls, ['cline'], 'not out of time: no second go')
+  await tryInOrder(['api', 'codex'], async (route, _l, carryOn) => (calls.push(`${route}${carryOn ? ' carry on' : ''}`), result(false, 4, 'API model stopped (refusal).')), 'moderate feature')
+  assert.deepEqual(calls, ['api'], 'not out of time: no second go')
   calls.length = 0
   await tryInOrder(['codex'], async (route, _l, carryOn) => (calls.push(`${route}${carryOn ? ' carry on' : ''}`), result(false, 4, 'Codex timed out after 15 minutes')), 'hard feature')
   assert.deepEqual(calls, ['codex'], 'Codex keeps its own behaviour')

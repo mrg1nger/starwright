@@ -25,20 +25,20 @@ test('scoreRuns: pass rate, median and worst time per agent and size', () => {
   assert.equal(scores.find((s) => s.size === 'real')?.passed, 1)
 })
 
-test('scoreRuns keeps Cline models apart', () => {
-  const scores = scoreRuns([run('cline', 'small', true, 10, { model: 'a' }), run('cline', 'small', false, 10, { model: 'b' })])
+test('scoreRuns keeps API model models apart', () => {
+  const scores = scoreRuns([run('api', 'small', true, 10, { model: 'a' }), run('api', 'small', false, 10, { model: 'b' })])
   assert.equal(scores.length, 2)
 })
 
 test('suggestFaders: the 2026-11-30 calibration keeps the local model on simple hand-offs', () => {
   const runs = [
     ...many(20, () => run('codex', 'small', true, 45)),
-    ...many(20, () => run('cline', 'small', true, 25)),
+    ...many(20, () => run('api', 'small', true, 25)),
     ...many(10, (i) => run('local', 'small', true, i === 0 ? 123 : 22)),
     ...many(10, (i) => run('local', 'real', i < 6, 87))
   ]
-  const { faders, why } = suggestFaders(runs, { claude: 2, codex: 1, cline: 1, local: 0 })
-  assert.deepEqual(faders, { claude: 2, codex: 3, cline: 3, local: 3 })
+  const { faders, why } = suggestFaders(runs, { claude: 2, codex: 1, api: 1, local: 0 })
+  assert.deepEqual(faders, { claude: 2, codex: 3, api: 3, local: 3 })
   assert.match(why.local, /real-size 6\/10/)
   assert.match(why.claude, /left as it is/)
 })
@@ -53,19 +53,19 @@ test('suggestFaders: the local model goes to background jobs when the agreed rul
   assert.equal(timedOut.faders.local, 0)
 })
 
-test('suggestFaders: pass rate sets Codex and Cline, a timeout costs a step, unmeasured stay put', () => {
-  const { faders } = suggestFaders([...many(7, () => run('cline', 'real', true)), ...many(3, () => run('cline', 'real', false))], { ...DEFAULT_FADERS, codex: 4 })
-  assert.equal(faders.cline, 2)
+test('suggestFaders: pass rate sets Codex and API model, a timeout costs a step, unmeasured stay put', () => {
+  const { faders } = suggestFaders([...many(7, () => run('api', 'real', true)), ...many(3, () => run('api', 'real', false))], { ...DEFAULT_FADERS, codex: 4 })
+  assert.equal(faders.api, 2)
   assert.equal(faders.codex, 4, 'Codex was not measured')
-  const out = suggestFaders([...many(9, () => run('cline', 'real', true)), run('cline', 'real', false, 900, { timedOut: true })], DEFAULT_FADERS)
-  assert.equal(out.faders.cline, 2)
+  const out = suggestFaders([...many(9, () => run('api', 'real', true)), run('api', 'real', false, 900, { timedOut: true })], DEFAULT_FADERS)
+  assert.equal(out.faders.api, 2)
 })
 
 test('suggestFaders never suggests faders the equalizer refuses', () => {
-  const { faders } = suggestFaders(many(5, () => run('codex', 'small', false)), { claude: 0, codex: 3, cline: 3, local: 3 })
+  const { faders } = suggestFaders(many(5, () => run('codex', 'small', false)), { claude: 0, codex: 3, api: 3, local: 3 })
   assert.equal(faderProblem(faders), null)
-  assert.ok(faders.codex + faders.cline + faders.local >= 1, 'someone leads with Claude off')
+  assert.ok(faders.codex + faders.api + faders.local >= 1, 'someone leads with Claude off')
   // Everyone failing: one is kept on (Codex), as the equalizer won't take them all off.
-  const none = suggestFaders([...many(5, () => run('codex', 'small', false)), ...many(5, () => run('cline', 'small', false)), ...many(5, () => run('local', 'small', false))], { claude: 0, codex: 3, cline: 3, local: 3 })
+  const none = suggestFaders([...many(5, () => run('codex', 'small', false)), ...many(5, () => run('api', 'small', false)), ...many(5, () => run('local', 'small', false))], { claude: 0, codex: 3, api: 3, local: 3 })
   assert.equal(faderProblem(none.faders), null)
 })

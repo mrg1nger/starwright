@@ -7,17 +7,17 @@ interface ToolUpdateBannerProps {
   onSettingsChange: (patch: Partial<AppSettings>) => Promise<void>
 }
 
-export const TOOL_NAMES: Record<ToolId, string> = { codex: 'Codex', cline: 'Cline', claude: 'Claude Agent SDK' }
+export const TOOL_NAMES: Record<ToolId, string> = { codex: 'Codex', claude: 'Claude Agent SDK' }
 
-type Updatable = 'codex' | 'cline'
-const UPDATABLE: Updatable[] = ['codex', 'cline']
+type Updatable = 'codex'
+const UPDATABLE: Updatable[] = ['codex']
 
 /** An error from the main process, without Electron's "Error invoking remote method" wrapping. */
 function plain(err: unknown): string {
   return String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 }
 
-/** The Codex and Cline versions, kept up to date (an update's progress comes the same way). */
+/** The Codex versions, kept up to date (an update's progress comes the same way). */
 export function useToolVersions(): [ToolVersions | null, (v: ToolVersions) => void] {
   const [versions, setVersions] = useState<ToolVersions | null>(null)
   useEffect(() => {
@@ -27,7 +27,7 @@ export function useToolVersions(): [ToolVersions | null, (v: ToolVersions) => vo
   return [versions, setVersions]
 }
 
-/** Any Codex or Cline update under way (one at a time). */
+/** Any Codex update under way (one at a time). */
 export function updateRunning(v: ToolVersions | null): boolean {
   return UPDATABLE.some((t) => {
     const s = v?.updates?.[t]
@@ -133,7 +133,7 @@ export function ToolUpdateStatus({ tool, state }: { tool: Updatable; state: Tool
 }
 
 /**
- * Says when a newer Codex or Cline is out than the one installed, with an Update button. Never
+ * Says when a newer Codex is out than the one installed, with an Update button. Never
  * updates by itself: an update can change what Starwright relies on, so the user chooses when,
  * and the new version is checked afterwards (with the old one a click away if it fails).
  */

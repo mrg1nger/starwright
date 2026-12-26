@@ -2110,7 +2110,7 @@ textarea {
   margin: 0.5rem 0.75rem 0;
 }
 
-/* A new Codex or Cline: the same place, quieter (only a notice). */
+/* A new Codex: the same place, quieter (only a notice). */
 .tool-banner {
   margin: 0.5rem 0.75rem 0;
   border-color: var(--border);
@@ -3022,7 +3022,7 @@ textarea {
   margin-top: 4px;
 }
 
-/* "Also for Cline" / "Also for the local model", on its own line under the extension's name. */
+/* "Also for the API model" / "Also for the local model", on its own line under the extension's name. */
 .extension-helpers {
   order: 10; /* after the Check and Remove buttons */
   flex-basis: 100%;
@@ -3450,7 +3450,7 @@ textarea {
   font-size: 12px;
 }
 
-/* On a phone with three plan meters (Cline too), the local model is its light alone. */
+/* On a phone with three meters (the API model too), the local model is its light alone. */
 @media (max-width: 760px) {
   .app-nav.compact
     .usage-meters:has(.usage-meter:not(.local-model) ~ .usage-meter:not(.local-model) ~ .usage-meter:not(.local-model))
@@ -5396,7 +5396,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-/* A Codex or Cline update under way, done, or failed its check (ToolUpdateBanner.tsx). */
+/* A Codex update under way, done, or failed its check (ToolUpdateBanner.tsx). */
 .tool-update,
 .tool-notice {
   margin: 2px 0;
@@ -5789,4 +5789,20 @@ textarea {
 .run-form textarea {
   font-family: 'Cascadia Code', Consolas, monospace;
   font-size: 0.82rem;
+}
+
+/* The API model's spending limits and prices, side by side when there's room (ApiSettings.tsx). */
+.api-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0 16px;
+}
+.api-grid > .settings-hint {
+  grid-column: 1 / -1;
+}
+.api-status.ready {
+  color: var(--success-text);
+}
+.api-key .settings-row input {
+  flex: 1;
 }

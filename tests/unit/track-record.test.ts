@@ -48,7 +48,7 @@ test('what counts against an agent: failures, failed checks, redone work; not a 
   assert.equal(verdictOf(row({ checksOk: 0 })), 'bad')
   assert.equal(verdictOf(row({ reworked: 1 })), 'bad')
   assert.equal(verdictOf(row({ status: 'stopped' })), null, 'the user stopped it')
-  assert.equal(verdictOf(row({ status: 'error', report: 'Done half.\n[Starwright refused one thing Cline tried: pushing]' })), null)
+  assert.equal(verdictOf(row({ status: 'error', report: 'Done half.\n[Starwright refused one thing API model tried: pushing]' })), null)
 })
 
 test('the record: last 5 of a kind, on its current model, since its last fix', () => {
@@ -56,8 +56,8 @@ test('the record: last 5 of a kind, on its current model, since its last fix', (
   // Newest first.
   let t = assess('codex', 'feature', [bad, bad, row(), bad, row(), bad, bad])
   assert.deepEqual([t.bad, t.of], [3, 5], 'only the last five count')
-  t = assess('cline', 'feature', [bad, bad, row({ status: 'error', version: '0.19.1' }), row({ status: 'error', version: null })])
-  assert.deepEqual([t.bad, t.of, t.since], [2, 2, '0.19.2'], "failures before Cline's fix don't count")
+  t = assess('local', 'feature', [bad, bad, row({ status: 'error', version: '0.20.0' }), row({ status: 'error', version: null })])
+  assert.deepEqual([t.bad, t.of, t.since], [2, 2, '0.20.1'], "failures before the local model's fix don't count")
   t = assess('local', 'tests', [bad, bad, row({ status: 'error', model: 'm0' }), row({ status: 'error', model: 'm0' })], 'm1')
   assert.deepEqual([t.bad, t.of], [2, 2], "another model's failures don't count: a new model starts clean")
   t = assess('codex', 'feature', [row({ model: null, status: 'error' })], null)
@@ -66,27 +66,27 @@ test('the record: last 5 of a kind, on its current model, since its last fix', (
 
 test('an agent that keeps failing goes behind the next one, never one asked for by name', () => {
   const track = (route: Track['route'], bad: number): Track => ({ route, kind: 'feature', bad, of: 5 })
-  let out = applyTrackRecord(['local', 'cline', 'codex'], { local: track('local', 3), cline: track('cline', 1), codex: track('codex', 0) })
-  assert.deepEqual(out.routes, ['cline', 'local', 'codex'], 'one place down, still before Codex')
+  let out = applyTrackRecord(['local', 'api', 'codex'], { local: track('local', 3), api: track('api', 1), codex: track('codex', 0) })
+  assert.deepEqual(out.routes, ['api', 'local', 'codex'], 'one place down, still before Codex')
   assert.deepEqual(out.moved.map((m) => m.route), ['local'])
-  out = applyTrackRecord(['local', 'cline', 'codex'], { local: track('local', 3), cline: track('cline', 4), codex: track('codex', 0) })
-  assert.deepEqual(out.routes, ['codex', 'local', 'cline'], 'both behind the first that does well, keeping their order')
-  out = applyTrackRecord(['codex', 'cline'], { codex: track('codex', 0), cline: track('cline', 5) })
-  assert.deepEqual(out.routes, ['codex', 'cline'], 'already last: nothing to move')
+  out = applyTrackRecord(['local', 'api', 'codex'], { local: track('local', 3), api: track('api', 4), codex: track('codex', 0) })
+  assert.deepEqual(out.routes, ['codex', 'local', 'api'], 'both behind the first that does well, keeping their order')
+  out = applyTrackRecord(['codex', 'api'], { codex: track('codex', 0), api: track('api', 5) })
+  assert.deepEqual(out.routes, ['codex', 'api'], 'already last: nothing to move')
   assert.equal(out.moved.length, 0, "and it isn't reported as moved")
-  out = applyTrackRecord(['local', 'cline', 'codex'], { local: track('local', 5) }, 'local')
-  assert.deepEqual(out.routes, ['local', 'cline', 'codex'], 'asked for by name')
-  out = applyTrackRecord(['cline', 'codex'], { cline: track('cline', 2) })
-  assert.deepEqual(out.routes, ['cline', 'codex'], 'two bad of five is not enough')
+  out = applyTrackRecord(['local', 'api', 'codex'], { local: track('local', 5) }, 'local')
+  assert.deepEqual(out.routes, ['local', 'api', 'codex'], 'asked for by name')
+  out = applyTrackRecord(['api', 'codex'], { api: track('api', 2) })
+  assert.deepEqual(out.routes, ['api', 'codex'], 'two bad of five is not enough')
 })
 
 test('the words: chat, header, and the records', () => {
-  const t: Track = { route: 'cline', kind: 'feature', model: 'model-x', bad: 3, of: 5, since: '0.19.2' }
-  assert.equal(whoOf(t), 'Cline (model-x)')
+  const t: Track = { route: 'api', kind: 'feature', model: 'model-x', bad: 3, of: 5, since: '0.19.2' }
+  assert.equal(whoOf(t), 'The API model (model-x)')
   assert.equal(whoOf({ route: 'local' }, false), 'the local model')
   assert.equal(recordText(t), '3 of its last 5 feature hand-offs failed or were redone, since 0.19.2')
-  assert.equal(moveTag(t), 'cline:model-x feature 3/5')
-  assert.equal(orderNote(['codex', 'cline', 'local'], [t]), 'codex, cline↓ (feature 3/5), local')
+  assert.equal(moveTag(t), 'api:model-x feature 3/5')
+  assert.equal(orderNote(['codex', 'api', 'local'], [t]), 'codex, api↓ (feature 3/5), local')
 })
 
 test('hand-off records keep the version, the model and the moves; the track record and report come from them', async () => {
@@ -98,50 +98,48 @@ test('hand-off records keep the version, the model and the moves; the track reco
     finishHandoff(db, id, { status, report: 'r', files: [], checksOk: null, model, effort: agent === 'codex' ? 'high' : null })
     return id
   }
-  // Cline on model-x: 3 failed features since its fix, 2 before it (not counted).
-  add('cline', 'trk-feature', 'error', 'model-x', '0.19.0')
-  add('cline', 'trk-feature', 'error', 'model-x', '0.19.1')
-  add('cline', 'trk-feature', 'done', 'model-x')
-  add('cline', 'trk-feature', 'error', 'model-x')
-  add('cline', 'trk-feature', 'error', 'model-x')
-  add('cline', 'trk-feature', 'error', 'model-x')
+  // The API model on model-x: 3 failed features of 4.
+  add('api', 'trk-feature', 'done', 'model-x')
+  add('api', 'trk-feature', 'error', 'model-x')
+  add('api', 'trk-feature', 'error', 'model-x')
+  add('api', 'trk-feature', 'error', 'model-x')
   // The local model: 2 failed tests, not enough.
   add('local', 'trk-tests', 'error', 'qwen')
   add('local', 'trk-tests', 'error', 'qwen')
   add('local', 'trk-tests', 'done', 'qwen')
-  // A hand-off the record changed: Cline was moved down, Codex took it.
-  add('codex', 'trk-feature', 'done', 'gpt-x', '0.21.0', { order: 'codex, cline↓ (trk-feature 3/4), local', movedDown: 'cline:model-x trk-feature 3/4' })
+  // A hand-off the record changed: API model was moved down, Codex took it.
+  add('codex', 'trk-feature', 'done', 'gpt-x', '0.21.0', { order: 'codex, api↓ (trk-feature 3/4), local', movedDown: 'api:model-x trk-feature 3/4' })
 
-  assert.equal(latestHandoffModel(db, 'cline'), 'model-x')
+  assert.equal(latestHandoffModel(db, 'api'), 'model-x')
   const window = new Date(Date.now() - TRACK_DAYS * 86_400_000).toISOString()
-  const cline = assess('cline', 'trk-feature', trackRows(db, 'cline', 'trk-feature', window), latestHandoffModel(db, 'cline'))
-  assert.deepEqual([cline.bad, cline.of], [3, 4])
+  const api = assess('api', 'trk-feature', trackRows(db, 'api', 'trk-feature', window), latestHandoffModel(db, 'api'))
+  assert.deepEqual([api.bad, api.of], [3, 4])
 
-  assert.deepEqual(handoffMovesSince(db, P, since), ['cline:model-x trk-feature 3/4'])
-  assert.ok(handoffModelsSince(db, P, since).includes('cline:model-x'))
+  assert.deepEqual(handoffMovesSince(db, P, since), ['api:model-x trk-feature 3/4'])
+  assert.ok(handoffModelsSince(db, P, since).includes('api:model-x'))
   assert.ok(handoffModelsSince(db, P, since).includes('codex:gpt-x'))
   const codexRow = db.prepare("SELECT model, effort, app_version, order_note FROM handoffs WHERE project_id = ? AND agent = 'codex'").get(P) as Record<string, string>
-  assert.deepEqual({ ...codexRow }, { model: 'gpt-x', effort: 'high', app_version: '0.21.0', order_note: 'codex, cline↓ (trk-feature 3/4), local' })
+  assert.deepEqual({ ...codexRow }, { model: 'gpt-x', effort: 'high', app_version: '0.21.0', order_note: 'codex, api↓ (trk-feature 3/4), local' })
 
   // A review records the models of the hand-offs that built the change.
-  const review = recordReview(db, { projectId: P, reviewer: 'codex', builtBy: ['cline'], builtModels: handoffModelsSince(db, P, since), findings: [] })
+  const review = recordReview(db, { projectId: P, reviewer: 'codex', builtBy: ['api'], builtModels: handoffModelsSince(db, P, since), findings: [] })
   const built = JSON.parse((db.prepare('SELECT built_models FROM review_log WHERE id = ?').get(review) as { built_models: string }).built_models) as string[]
-  assert.ok(built.includes('cline:model-x'))
+  assert.ok(built.includes('api:model-x'))
 
   // The report: per kind and model, and the track record.
   const byKind = workByKind(db, since, P)
-  assert.ok(byKind.some((k) => k.route === 'cline' && k.model === 'model-x' && k.kind === 'trk-feature' && k.total === 6))
+  assert.ok(byKind.some((k) => k.route === 'api' && k.model === 'model-x' && k.kind === 'trk-feature' && k.total === 4))
   const summary = trackSummary(db, P)
-  assert.ok(summary.moved.some((m) => m.route === 'cline' && m.kind === 'trk-feature' && m.model === 'model-x'))
+  assert.ok(summary.moved.some((m) => m.route === 'api' && m.kind === 'trk-feature' && m.model === 'model-x'))
   assert.ok(summary.watching.some((m) => m.route === 'local' && m.kind === 'trk-tests' && m.bad === 2))
   const lines = trackLines(summary).join('\n')
-  assert.match(lines, /^## Track record \(last 30 days; 3 bad of an agent's last 5 hand-offs of a kind moves it down; counting since its last fix: Cline from 0\.19\.2, Local model from 0\.20\.1\)/)
-  assert.match(lines, /- Moved down now: .*Cline \(model-x\) for trk-feature \(3 of 4\)/)
+  assert.match(lines, /^## Track record \(last 30 days; 3 bad of an agent's last 5 hand-offs of a kind moves it down; counting since its last fix: Local model from 0\.20\.1\)/)
+  assert.match(lines, /- Moved down now: .*API model \(model-x\) for trk-feature \(3 of 4\)/)
   assert.match(lines, /- Some bad lately: .*The local model \(qwen\) trk-tests 2 of 3/)
   assert.match(lines, /- Changed who got the task: 1 time; those went to Codex 1 done, 0 failed/)
 })
 
-test("earlier hand-offs get their model: Cline's and the local model's from the token log, Codex's from its session files", async () => {
+test("earlier hand-offs get their model: API model's and the local model's from the token log, Codex's from its session files", async () => {
   const db = memoryDb()
   const P = 'track-fill-project'
   db.prepare("DELETE FROM meta WHERE key = 'filled_handoff_models'").run()
@@ -154,11 +152,11 @@ test("earlier hand-offs get their model: Cline's and the local model's from the 
     return id
   }
   const local = old('local', 0, 60_000)
-  const cline = old('cline', 120_000, 180_000)
+  const cline = old('api', 120_000, 180_000)
   const usage = db.prepare("INSERT INTO usage_log (at, project_id, kind, agent, model) VALUES (?, ?, 'handoff', ?, ?)")
   usage.run(at(55_000), P, 'lmstudio', 'qwen/qwen3.6-35b-a3b')
-  usage.run(at(175_000), P, 'cline', 'cline-model')
-  usage.run(at(400_000), P, 'cline', 'later-model') // another run, outside the hand-off
+  usage.run(at(175_000), P, 'api', 'cline-model')
+  usage.run(at(400_000), P, 'api', 'later-model') // another run, outside the hand-off
 
   // Codex: a session file for the hand-off, and its command reviewer's beside it (not the one).
   const codexStart = new Date(Date.now() - 3_600_000 + 300_000)

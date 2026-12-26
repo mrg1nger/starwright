@@ -7,20 +7,19 @@ import { memoryDb } from '../../src/main/memory/paths'
 import { deleteFact, finishHandoff, GLOBAL_SCOPE, linkFactFiles, listFacts, noteFactUses, noteFileChanges, rememberFact, startHandoff, usageSummary } from '../../src/main/memory/store'
 import { tidyMemory } from '../../src/main/memory/tidy'
 import { recordProjectOpened } from '../../src/main/projects/store'
-import { updateSettings } from '../../src/main/settings/store'
+import { getSettings, updateSettings } from '../../src/main/settings/store'
 import { weight } from '../../src/main/usage/report'
 import type { MemoryCategory } from '@shared/types'
 import { makeProject, projectId } from '../support/fixtures'
-import { listClineModels, stopHostedCline } from '../../src/main/cli/clineAcp'
 import { forgetLmStudioStatus } from '../../src/main/cli/lmStudio'
 
-// The background-job evaluation: the same memory-saving cases on Haiku and on
-// Cline (each model named), scored on getting them right, with time and
+// The background-job evaluation: the same memory-saving cases on Haiku, the local model and
+// the API model (each model named), scored on getting them right, with time and
 // tokens. Saving memory is the background job that runs most and matters
 // most (a wrong fact misleads every later request).
 //
 //   npm run eval -- helpers
-//   VIBEAPP_EVAL_HELPERS="haiku,cline-pass/glm-5.3-flash" npm run eval -- helpers
+//   VIBEAPP_EVAL_HELPERS="haiku,api:moonshotai/kimi-k2" npm run eval -- helpers   (api: the service in Settings; costs money)
 //   VIBEAPP_EVAL_HELPERS="lmstudio" npm run eval -- helpers         (the model loaded in LM Studio)
 //   VIBEAPP_EVAL_HELPERS="lmstudio:qwen/qwen3.6-35b-a3b" npm run eval -- helpers
 //   VIBEAPP_EVAL_ONLY=memory npm run eval -- helpers      (only the cases about memory's own record, 0.27.0)
@@ -31,12 +30,11 @@ import { forgetLmStudioStatus } from '../../src/main/cli/lmStudio'
 // 2026-11-11 (0.7.0, eight cases with the two about memory's age): kimi-k3.1-pro and minimax-m3.1-flash 24/24
 // over three runs, haiku 8/8. Before the check was told when a file is shown only in part, both ClinePass
 // models retired a fact whose proof lay further down the file.
-// "all": every ClinePass model offered now (VIBEAPP_EVAL_HELPERS=all npm run eval -- helpers).
-const WANTED = process.env.VIBEAPP_EVAL_HELPERS ?? 'haiku,cline-pass/minimax-m3.1-flash,cline-pass/deepseek-v4.1-flash,cline-pass/qwen3.8-max'
+// (The scores above were on Cline's ClinePass models, before 0.52 replaced Cline with the API model.)
+const WANTED = process.env.VIBEAPP_EVAL_HELPERS ?? 'haiku,lmstudio'
 const BACKENDS = WANTED.split(',')
   .map((b) => b.trim())
   .filter(Boolean)
-after(() => stopHostedCline())
 
 interface Case {
   name: string
@@ -330,38 +328,30 @@ after(() => {
   console.log('\nBackground-job eval (saving memory):')
   for (const r of rows) {
     console.log(
-      `- ${r.backend}: ${r.passed}/${r.total} right · ${r.seconds.toFixed(1)} s per job · ${Math.round(r.tokens / r.total / 1000)}k tokens per job${r.fellBack ? ' · SOME JOBS FELL BACK (to Haiku or Cline)' : ''}${r.failures.length ? `\n    wrong: ${r.failures.join('; ')}` : ''}`
+      `- ${r.backend}: ${r.passed}/${r.total} right · ${r.seconds.toFixed(1)} s per job · ${Math.round(r.tokens / r.total / 1000)}k tokens per job${r.fellBack ? ' · SOME JOBS FELL BACK (to Haiku or the API model)' : ''}${r.failures.length ? `\n    wrong: ${r.failures.join('; ')}` : ''}`
     )
   }
   console.log(`Saved to test-results/eval/${file}`)
 })
 
-if (WANTED === 'all') {
-  test('background jobs: saving memory on every ClinePass model', { timeout: 240 * 60_000 }, async () => {
-    const models = (await listClineModels(true)).models.map((m) => m.id)
-    console.log(`  models: ${models.join(', ')}`)
-    for (const model of models) await evaluate(model, false)
-  })
-} else {
-  for (const backend of BACKENDS) {
-    test(`background jobs: saving memory on ${backend}`, { timeout: 900_000 }, () => evaluate(backend, true))
-  }
+for (const backend of BACKENDS) {
+  test(`background jobs: saving memory on ${backend}`, { timeout: 900_000 }, () => evaluate(backend, true))
 }
 
 async function evaluate(backend: string, strict: boolean): Promise<void> {
   {
     const onLmStudio = backend === 'lmstudio' || backend.startsWith('lmstudio:')
-    const onCline = !onLmStudio && backend !== 'haiku'
+    const onApi = backend === 'api' || backend.startsWith('api:')
     updateSettings({
       lmStudioHelpers: onLmStudio,
       lmStudioModel: onLmStudio ? backend.slice('lmstudio:'.length) || null : null,
-      clineHelpers: onCline,
-      clineHelperModel: onCline ? backend : null,
+      apiHelpers: onApi,
+      apiModel: onApi ? backend.slice('api:'.length) || getSettings().apiModel : getSettings().apiModel,
       autoMemory: true
     })
     forgetLmStudioStatus()
-    // Off Haiku, a job Haiku did instead (or, from LM Studio, Cline) is a fall-back.
-    const fellBackRe = onLmStudio ? /^(scribe|tidy) \((claude|cline)\)$/ : /^(scribe|tidy) \(claude\)$/
+    // Off Haiku, a job Haiku did instead (or, from the local model, the API model) is a fall-back.
+    const fellBackRe = onLmStudio ? /^(scribe|tidy) \((claude|api)\)$/ : /^(scribe|tidy) \(claude\)$/
     const plain = ONLY_MEMORY ? [] : CASES
     const scripted = ONLY_MEMORY ? MEMORY_CASES : [...AGE_CASES, ...MEMORY_CASES]
     const row: Row = { backend, passed: 0, total: plain.length + scripted.length, failures: [], seconds: 0, tokens: 0, fellBack: false }

@@ -4,7 +4,7 @@ import { cleanCommand, isTrivialCommand } from './commands'
 import type { RunEntry, RunKind } from './store'
 
 // What was run for each request, kept for the history tool ("how did we restart the VM last
-// time?"): commands Claude ran, commands a hand-off ran (Codex, Cline, the local model), tools of
+// time?"): commands Claude ran, commands a hand-off ran (Codex, the API model, the local model), tools of
 // other programs (a Hyper-V or SSH server, say) and the saved Deploy. Read from the chat's own
 // events, which already have the project's secret values masked; commands are scrubbed again for
 // keys that look like secrets. Commands that only look around (ls, cat, git status) are left out.
@@ -15,6 +15,7 @@ const SERVER_COMMAND = /\b(ssh|scp|rsync|sftp|plink|pscp)\b/i
 const HANDOFF_AGENTS: [RegExp, string][] = [
   [/run_codex_subtask$/, 'codex'],
   [/run_cline_subtask$/, 'cline'],
+  [/run_api_subtask$/, 'api'],
   [/run_local_subtask$/, 'local'],
   [/run_subtask$/, 'hand-off']
 ]

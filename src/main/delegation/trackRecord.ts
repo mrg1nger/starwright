@@ -16,11 +16,10 @@ export const TRACK_DAYS = 30
 /**
  * Failures before a fix that dealt with them don't count against the agent: hand-offs count from
  * this Starwright version on (older records, with no version, don't count at all).
- * - Cline, 0.19.2: an edit with no path stopped the whole run (2 of its failures on Lazarus).
  * - Local model, 0.20.1: its failures were running out of time, which 0.20.0 (only what fits,
  *   undoing before the next agent) and 0.20.1 (only slow reading hands over) dealt with.
  */
-export const FIXED_SINCE: Partial<Record<HelperRoute, string>> = { cline: '0.19.2', local: '0.20.1' }
+export const FIXED_SINCE: Partial<Record<HelperRoute, string>> = { local: '0.20.1' }
 
 export interface TrackRow {
   status: string
@@ -101,9 +100,9 @@ export function applyTrackRecord(
   return { routes: order, moved }
 }
 
-const NAMES: Record<HelperRoute, string> = { codex: 'Codex', cline: 'Cline', local: 'the local model' }
+const NAMES: Record<HelperRoute, string> = { codex: 'Codex', api: 'the API model', local: 'the local model' }
 
-/** "Cline (model-x)". */
+/** "The API model (model-x)". */
 export function whoOf(t: Pick<Track, 'route' | 'model'>, capital = true): string {
   const name = NAMES[t.route]
   const shown = capital ? name[0].toUpperCase() + name.slice(1) : name
@@ -115,12 +114,12 @@ export function recordText(t: Track): string {
   return `${t.bad} of its last ${t.of} ${t.kind} hand-offs failed or were redone${t.since ? `, since ${t.since}` : ''}`
 }
 
-/** For the hand-off row and the request row: "cline:model-x feature 3/5". */
+/** For the hand-off row and the request row: "api:model-x feature 3/5". */
 export function moveTag(t: Track): string {
   return `${t.route}${t.model ? `:${t.model}` : ''} ${t.kind} ${t.bad}/${t.of}`
 }
 
-/** The order the agents were offered the task in, with the moved ones marked: "codex, cline↓ (feature 3/5), local". */
+/** The order the agents were offered the task in, with the moved ones marked: "codex, api↓ (feature 3/5), local". */
 export function orderNote(routes: HelperRoute[], moved: Track[]): string {
   return routes
     .map((r) => {

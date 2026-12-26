@@ -10,11 +10,10 @@ import { runCodexExec } from '../cli/codexExec'
 import { codexRunModel } from '../cli/codexSessions'
 import { checkCodexStatus } from '../cli/codex'
 import { checkClaudeStatus } from '../cli/claude'
-import { clineStatus, runCline } from '../cli/clineExec'
-import { clineModelFor } from '../cli/clineAcp'
+import { apiStatus } from '../api/apiService'
 import { lmStudioStatus, serverName } from '../cli/lmStudio'
 import { runLocalAgent, type LocalAgentRun } from '../local/localAgent'
-import { CLINE_INSTRUCTIONS, HANDOFF_TIMEOUT_MS, carryOnPrompt } from '../delegation/codexTool'
+import { HANDOFF_TIMEOUT_MS, carryOnPrompt } from '../delegation/codexTool'
 import { NO_BROWSER_RULE } from '../memory/context'
 import { countsFromCodexEvents } from '../usage/tokens'
 import { ClaudeSession } from '../orchestrator/session'
@@ -23,7 +22,7 @@ import { REAL_TASKS } from './realTasks'
 
 // The work equalizer's Calibrate button: the standard coding tasks (tests/eval/calibrate.test.ts runs
 // the same ones) on each agent, each run the way its hand-off runs it (the same instructions, the
-// 15-minute limit, one more go for Cline or the local model when they run out of time part-way), but
+// 15-minute limit, one more go for the API model or the local model when they run out of time part-way), but
 // alone, in a throwaway folder, with no fallback to another agent. Claude does the task itself, as
 // the reference. Scored by checks the agent never sees; the renderer turns the runs into suggested
 // fader positions (shared/calibrate.ts).
@@ -114,7 +113,7 @@ async function runClaude(prompt: string, dir: string, signal?: AbortSignal): Pro
     tokens: usage.reduce((n, u) => n + u.fresh + u.cached + u.output, 0),
     model: usage.at(-1)?.model,
     error: completed ? undefined : signal?.aborted ? 'stopped' : `timed out after ${HANDOFF_TIMEOUT_MS / 60_000} minutes`,
-    handedOff: events.some((e) => e.type === 'tool_call' && /run_subtask|run_codex|run_cline|run_local/.test(e.name))
+    handedOff: events.some((e) => e.type === 'tool_call' && /run_subtask|run_codex|run_api|run_local/.test(e.name))
   }
 }
 
@@ -126,9 +125,9 @@ export async function runAgent(agent: CalibrateAgent, model: string | undefined,
     const used = await codexRunModel(result.threadId).catch(() => null)
     return { ok: result.exitCode === 0, tokens: counts.fresh + counts.cached + counts.output, model: used?.model, error: result.exitCode === 0 ? undefined : result.finalMessage.slice(0, 200) }
   }
-  if (agent === 'cline') {
-    const result = await runCline({ prompt: [CLINE_INSTRUCTIONS, `Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), mode: 'build', cwd: dir, model, timeoutMs: HANDOFF_TIMEOUT_MS, signal })
-    return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model ?? model, error: result.error }
+  if (agent === 'api') {
+    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), via: 'api', model, cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal })
+    return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model ?? model, error: result.error, fixRounds: result.fixRounds }
   }
   if (agent === 'local') {
     const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal, ...local })
@@ -137,7 +136,7 @@ export async function runAgent(agent: CalibrateAgent, model: string | undefined,
   return runClaude(prompt, dir, signal)
 }
 
-/** One task on one agent in a fresh folder, scored, with Cline's and the local model's one more go. */
+/** One task on one agent in a fresh folder, scored, with the API model's and the local model's one more go. */
 export async function runTask(agent: CalibrateAgent, model: string | undefined, task: CalibrateTask, n: number, signal?: AbortSignal, local?: LocalVariant): Promise<CalibrateRun> {
   const dir = makeTaskProject(task.files)
   const started = Date.now()
@@ -145,7 +144,7 @@ export async function runTask(agent: CalibrateAgent, model: string | undefined, 
   let carriedOn = false
   try {
     attempt = await runAgent(agent, model, task.prompt, dir, signal, local)
-    if (!attempt.ok && !signal?.aborted && (agent === 'cline' || agent === 'local') && RAN_OUT.test(attempt.error ?? '') && changedFiles(dir)) {
+    if (!attempt.ok && !signal?.aborted && (agent === 'api' || agent === 'local') && RAN_OUT.test(attempt.error ?? '') && changedFiles(dir)) {
       const first = attempt
       attempt = await runAgent(agent, model, carryOnPrompt(task.prompt), dir, signal, local)
       attempt.tokens += first.tokens
@@ -179,14 +178,13 @@ export async function runTask(agent: CalibrateAgent, model: string | undefined, 
   }
 }
 
-/** Whether an agent can be run now, and the model to use (Cline: its hand-off model). */
+/** Whether an agent can be run now, and the model to use (the API model: the one chosen in Settings). */
 async function readiness(agent: CalibrateAgent): Promise<{ ok: true; model?: string } | { ok: false; why: string }> {
   if (agent === 'claude') return (await checkClaudeStatus()).status === 'logged_in' ? { ok: true } : { ok: false, why: 'Claude is not signed in' }
   if (agent === 'codex') return (await checkCodexStatus()).status === 'logged_in' ? { ok: true } : { ok: false, why: 'Codex is not signed in' }
-  if (agent === 'cline') {
-    const status = await clineStatus()
-    if (!status.installed) return { ok: false, why: `Cline is not installed${status.unavailable ? ` (${status.unavailable})` : ''}` }
-    return { ok: true, model: await clineModelFor('handoff') }
+  if (agent === 'api') {
+    const status = apiStatus()
+    return status.ready ? { ok: true, model: status.model } : { ok: false, why: `The API model can't be used (${status.reason})` }
   }
   const status = await lmStudioStatus()
   return status.running && status.models.some((m) => m.loaded) ? { ok: true } : { ok: false, why: `${serverName()} is not running with a model loaded` }

@@ -5,8 +5,6 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import * as z from 'zod/v4'
 import { codexReport, runCodexExec, type CodexExecArgs, type CodexExecResult } from '../cli/codexExec'
-import { runCline } from '../cli/clineExec'
-import { clineModelFor } from '../cli/clineAcp'
 import { runLocalAgent } from '../local/localAgent'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
@@ -31,7 +29,8 @@ import { DEFAULT_LOAD_CONTEXT } from '../cli/lmStudio'
 import { verifyChanges } from '../review/checks'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import type { DelegationActivity, LiveTokens, TaskDifficulty, TaskKind } from '@shared/types'
-import { agentName, routedNote, type HandoffAgent } from '@shared/handoff'
+import { agentId, agentName, routedNote, type HandoffAgent } from '@shared/handoff'
+import { dollars } from '@shared/apiProviders'
 import { chooseRoutes, helperAvailability, recentHandoffUse, type HelperRoute } from '../orchestrator/routing'
 import { fadersOf, fadersText, workModeOf } from '@shared/balance'
 import type { AgentInstallRequest } from '../extensions/install'
@@ -61,24 +60,23 @@ export interface CodexThread {
 
 /** How long a hand-off may run before it is stopped (real tasks on a big project take a while). */
 export const HANDOFF_TIMEOUT_MS = 15 * 60_000
-/** A routed hand-off to Cline or the local model with another agent behind it gets this long before it's passed on. */
+/** A routed hand-off to the API model or the local model with another agent behind it gets this long before it's passed on. */
 const FALLBACK_TIMEOUT_MS = 10 * 60_000
-const ROUTE_AGENT: Record<HelperRoute, HandoffAgent> = { codex: 'Codex', cline: 'Cline', local: 'Local model' }
+const ROUTE_AGENT: Record<HelperRoute, HandoffAgent> = { codex: 'Codex', api: 'API model', local: 'Local model' }
 
 /** The local model's recall tool: this project's and the global facts that match, listed as Claude's recall lists them. */
 export async function localRecall(projectId: string, query: string): Promise<string> {
   const found = await recallFacts(memoryDb(), projectId, query, 8)
-  // Counted as looked up by the local model, as the memory tool counts Claude's, Codex's and Cline's.
+  // Counted as looked up by the local model (or the API model: Starwright's own agent either way), as the memory tool counts Claude's and Codex's.
   noteFactUses(memoryDb(), projectId, found.map((f) => f.id), 'recalled', 'local')
   if (!found.length) return `Nothing remembered matches "${query}".`
   return `Remembered about "${query}":\n${found.map((f) => `- [${f.category}] ${f.text}`).join('\n')}`
 }
 
-/** Ahead of every Cline hand-off: what VibeApp expects of it. */
-export const CLINE_INSTRUCTIONS = `You are working for Claude inside Starwright, on the user's project in the current folder. Do the task below completely, then check it the way the task says (run the tests it names), and finish with a short report: what you changed, file by file, and how the checks went. Stay inside the project folder. Some things are refused by Starwright (deleting folders, pushing, anything outside the project): if a command comes back "BLOCKED by Starwright", don't try another way, just say in your report what was needed. You share a memory with Claude through the vibe_memory tools: recall searches it, where finds which file holds something, handoffs shows earlier hand-offs, other_projects shows how the user's other projects did something similar. Don't save facts unless the task asks you to. Before installing a tool for the computer (a toolchain, CLI or SDK), check with recall "installed tools" and its usual folder whether it's already there; if you do install one, say in your report where it is and the command that runs it.`
-
 /** Most memory context sent with a local-model hand-off (its room is limited). */
 const LOCAL_CONTEXT_CHARS = 6000
+/** The same for the API model: more room, but every token it reads is paid for. */
+const API_CONTEXT_CHARS = 12000
 
 /** Longest summary returned to Claude; the full report is kept for the handoffs tool. */
 const SUMMARY_CHARS = 1500
@@ -91,17 +89,6 @@ function currentKeyFacts(projectId: string): string | undefined {
   } catch {
     return undefined // memory unavailable: Codex can still search it
   }
-}
-
-/** One Cline conversation per user request (a new request starts a new one). */
-const clineSessions = new WeakMap<RequestContext, string>()
-function clineSessionFor(request: RequestContext): string {
-  let key = clineSessions.get(request)
-  if (!key) {
-    key = `request-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    clineSessions.set(request, key)
-  }
-  return key
 }
 
 /** Never lets bookkeeping failures get in the way of the hand-off itself. */
@@ -180,7 +167,7 @@ export async function tryInOrder(
     let result = await attempt(routes[i], last, false, note)
     const before = result.outcome.before
     let carried = false
-    // Cline or the local model ran out of time part-way, with files already changed: nobody else can
+    // The API model or the local model ran out of time part-way, with files already changed: nobody else can
     // take a half-done change over, so it gets one more go to finish (on Lazarus all four of Cline's
     // failures in a week were this, on 17-22 file features, left half-built for Claude).
     if (!result.outcome.ok && !result.outcome.stopped && result.outcome.changed > 0 && routes[i] !== 'codex' && ranOutOfTime(result)) {
@@ -215,7 +202,7 @@ export async function tryInOrder(
   return { content: [{ type: 'text' as const, text: 'No agent could take the task.' }], isError: true }
 }
 
-/** The hand-off stopped at its time limit (Cline's or the local model's own words for it). */
+/** The hand-off stopped at its time limit (Starwright's own agent's words for it, or Codex's). */
 function ranOutOfTime(result: HandOffResult): boolean {
   return /\b(timed out after|ran out of time)\b/i.test(result.content[0]?.text ?? '')
 }
@@ -342,76 +329,21 @@ export function createCodexDelegationServer(
     }
     }
 
-  const clineWork =
-    (prompt: string, timeoutMs?: number) =>
+  /** A hand-off to Starwright's own agent, with the local model or the API model. */
+  const ownWork =
+    (via: 'local' | 'api', prompt: string, timeoutMs?: number) =>
     async (): Promise<WorkResult> => {
       const signal = getStopSignal?.()
       const request = getRequestContext?.()
-    const settings = getSettings()
-    if (!settings.clineHandoffs) {
-      return { report: 'Hand-offs to Cline are switched off in Starwright\'s Settings. Do the work yourself or hand it to Codex.', ok: false }
+    const who = via === 'api' ? 'the API model' : 'the local model'
+    const Who = via === 'api' ? 'The API model' : 'The local model'
+    const switchedOn = via === 'api' ? getSettings().apiHandoffs : getSettings().localHandoffs
+    if (!switchedOn) {
+      return { report: `Hand-offs to ${who} are switched off in Starwright's Settings. Do the work yourself or hand it to Codex.`, ok: false }
     }
-    const context = memory ? await attemptLater(() => handoffContext(memory.projectId, prompt, request, 'cline')) : undefined
-    // The extensions the user gave Cline in the Extensions screen.
-    const extensions = attempt(() => helperExtensions('cline')) ?? []
-    const fullPrompt = [
-      CLINE_INSTRUCTIONS,
-      memory ? `Key facts:\n${currentKeyFacts(memory.projectId) ?? '(none yet)'}` : undefined,
-      memory ? attempt(() => briefBlock(memory.projectId)) : undefined,
-      context,
-      secretsNote(),
-      helperExtensionNote(extensions),
-      `Task from Claude:\n${prompt}`,
-      NO_BROWSER_RULE,
-      memory ? HANDOFF_ENDING : undefined
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-    const result = await runCline(
-      {
-        prompt: fullPrompt,
-        env: { ...secrets(), ...helperTempEnv(memory?.projectId ?? projectPath) },
-        mode: 'build',
-        cwd: projectPath,
-        model: await clineModelFor('handoff'),
-        goNutz: isGoNutzMode(),
-        timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
-        signal,
-        memory: memory ? { scriptPath: memory.scriptPath, dbPath: memory.dbPath, projectId: memory.projectId, projectPath: memory.projectPath } : undefined,
-        extensions,
-        // Later hand-offs in the same request carry on Cline's conversation.
-        session: request ? clineSessionFor(request) : undefined,
-        ask: askAboutCommand ? (command) => askAboutCommand('Cline', command) : undefined,
-        onTokens
-      },
-      (activity) => {
-        onActivity?.(activity)
-        const note = progressNote(activity)
-        if (note) onProgress(note)
-      }
-    )
-    recordUsage(memory?.projectId, 'handoff', 'cline', result.usage)
-    if (signal?.aborted) throw new Error('Cline run was cancelled')
-    const blocked = result.blocked.length
-      ? `\n[Starwright refused ${result.blocked.length === 1 ? 'one thing' : `${result.blocked.length} things`} Cline tried: ${[...new Set(result.blocked)].join('; ')}. If it's needed, ask the user or do it yourself.]`
-      : ''
-    return {
-      report: `${result.text || result.error || '(Cline finished with no final message.)'}${result.ok || !result.text || !result.error ? '' : `\n[${result.error}]`}${blocked}`,
-      ok: result.ok,
-      model: result.model
-    }
-    }
-
-  const localWork =
-    (prompt: string, timeoutMs?: number) =>
-    async (): Promise<WorkResult> => {
-      const signal = getStopSignal?.()
-      const request = getRequestContext?.()
-    if (!getSettings().localHandoffs) {
-      return { report: "Hand-offs to the local model are switched off in Starwright's Settings. Do the work yourself or hand it to Codex.", ok: false }
-    }
-    const context = memory ? await attemptLater(() => handoffContext(memory.projectId, prompt, request, 'local')) : undefined
-    // Kept short: the local model's room is limited, and the task matters most.
+    const context = memory ? await attemptLater(() => handoffContext(memory.projectId, prompt, request, via)) : undefined
+    // Kept short: the local model's room is limited, and the task matters most (an API model's
+    // room is bigger, but each token read is paid for).
     const background = [
       memory ? `Key facts:\n${currentKeyFacts(memory.projectId) ?? '(none yet)'}` : undefined,
       memory ? attempt(() => briefBlock(memory.projectId)) : undefined,
@@ -419,9 +351,9 @@ export function createCodexDelegationServer(
     ]
       .filter(Boolean)
       .join('\n\n')
-      .slice(0, LOCAL_CONTEXT_CHARS)
-    // The extensions the user gave the local model in the Extensions screen.
-    const extensions = attempt(() => helperExtensions('local')) ?? []
+      .slice(0, via === 'api' ? API_CONTEXT_CHARS : LOCAL_CONTEXT_CHARS)
+    // The extensions the user gave this model in the Extensions screen.
+    const extensions = attempt(() => helperExtensions(via)) ?? []
     const task = [
       background ? `Background on the project (from Starwright's memory):\n${background}` : undefined,
       secretsNote(),
@@ -434,6 +366,7 @@ export function createCodexDelegationServer(
       .join('\n\n')
     const result = await runLocalAgent({
       task,
+      via,
       env: secrets(),
       temp: helperTempEnv(memory?.projectId ?? projectPath),
       extensions,
@@ -442,10 +375,10 @@ export function createCodexDelegationServer(
       signal,
       timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
       // A local model writing slowly gets longer (up to 2½ times), instead of running out of time on work it's getting right.
-      scaleToSpeed: true,
+      scaleToSpeed: via === 'local',
       // Read-only memory search, for what turns out to matter part-way (how things run here, where a tool is installed).
       recall: memory ? (query) => localRecall(memory.projectId, query) : undefined,
-      ask: askAboutCommand ? (command) => askAboutCommand('The local model', command) : undefined,
+      ask: askAboutCommand ? (command) => askAboutCommand(Who, command) : undefined,
       onTokens,
       onActivity: (activity) => {
         onActivity?.(activity)
@@ -453,15 +386,16 @@ export function createCodexDelegationServer(
         if (note) onProgress(note)
       }
     })
-    recordUsage(memory?.projectId, 'handoff', 'lmstudio', result.usage)
-    if (signal?.aborted) throw new Error('The local model run was cancelled')
+    recordUsage(memory?.projectId, 'handoff', via === 'api' ? 'api' : 'lmstudio', result.usage)
+    if (signal?.aborted) throw new Error(`${Who} run was cancelled`)
     const blocked = result.blocked.length
-      ? `\n[Starwright refused ${result.blocked.length === 1 ? 'one thing' : `${result.blocked.length} things`} the local model tried: ${[...new Set(result.blocked)].join('; ')}. If it's needed, ask the user or do it yourself.]`
+      ? `\n[Starwright refused ${result.blocked.length === 1 ? 'one thing' : `${result.blocked.length} things`} ${who} tried: ${[...new Set(result.blocked)].join('; ')}. If it's needed, ask the user or do it yourself.]`
       : ''
     // Why it failed comes first: it's what the next agent and the header are told.
-    const report = !result.ok && result.text && result.error ? `${result.error}\nIts last report: ${result.text}` : result.text || result.error || '(The local model finished with no report.)'
+    const report = !result.ok && result.text && result.error ? `${result.error}\nIts last report: ${result.text}` : result.text || result.error || `(${Who} finished with no report.)`
+    const cost = via === 'api' && result.costUsd ? `, ${dollars(result.costUsd)}` : ''
     return {
-      report: `${report}\n[${result.model ?? 'local model'}, ${result.steps} steps]${blocked}`,
+      report: `${report}\n[${result.model ?? who}, ${result.steps} steps${cost}]${blocked}`,
       ok: result.ok,
       model: result.model
     }
@@ -481,11 +415,11 @@ export function createCodexDelegationServer(
   }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
     // The project's own equalizer settings, when it has them.
     const settings = workSettingsFor(memory?.projectId)
-    const { available, codexLow, clineLow } = await helperAvailability(settings)
+    const { available, codexLow, apiLow } = await helperAvailability(settings)
     const faders = workModeOf(settings) === 'manual' ? fadersOf(settings) : undefined
     // Equal faders share the work: whoever took fewer hand-offs this past week goes first.
     const used = faders ? recentHandoffUse() : undefined
-    let routes = chooseRoutes({ difficulty: args.difficulty, kind: args.kind, available, codexLow, clineLow, asked: args.agent, faders, used })
+    let routes = chooseRoutes({ difficulty: args.difficulty, kind: args.kind, available, codexLow, apiLow, asked: args.agent, faders, used })
     // The local model only gets what fits: a task whose files fill more than half its context has it
     // reading, losing what it read and running out of time, while another agent does it in seconds.
     // Not when the user asked for it by name, or when it's the only one there.
@@ -523,7 +457,7 @@ export function createCodexDelegationServer(
     const movedDown = moved.map(moveTag).join('; ')
     let tries = 0
 
-    if (!routes.length && faders && (['codex', 'cline', 'local'] as const).some((r) => available[r])) {
+    if (!routes.length && faders && (['codex', 'api', 'local'] as const).some((r) => available[r])) {
       return {
         content: [
           {
@@ -539,7 +473,7 @@ export function createCodexDelegationServer(
         content: [
           {
             type: 'text' as const,
-            text: "No other agent can take work right now (Codex isn't signed in, and Cline and the local model are switched off or not running). Do it yourself."
+            text: "No other agent can take work right now (Codex isn't signed in, and the API model and the local model are switched off, not set up or not running). Do it yourself."
           }
         ],
         isError: true
@@ -555,7 +489,7 @@ export function createCodexDelegationServer(
       const timeoutMs = capped ? Math.min(args.timeoutMs ?? HANDOFF_TIMEOUT_MS, FALLBACK_TIMEOUT_MS) : args.timeoutMs
       const task = note ? `${args.prompt}\n\n${note}` : args.prompt
       const prompt = carryOn ? carryOnPrompt(task) : task
-      const work = route === 'codex' ? codexWork(prompt, timeoutMs) : route === 'cline' ? clineWork(prompt, timeoutMs) : localWork(prompt, timeoutMs)
+      const work = route === 'codex' ? codexWork(prompt, timeoutMs) : ownWork(route, prompt, timeoutMs)
       // The moves are put on the first try's record: the hand-off they changed.
       return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined }, since)
     }, `${args.difficulty} ${args.kind}`, {
@@ -718,7 +652,7 @@ export function createCodexDelegationServer(
       ),
       tool(
         'install_extension',
-        "Install an MCP server (a set of tools) for the user, available to you and to Codex in every project, switchable in Starwright's Extensions screen (where the user can also give it to Cline and the local model). Use it after you have built an MCP server in the project, or when the user asks to add one. The user is asked to confirm and the server is started once to check it works. Put the server's code in a project folder and pass it as sourceDir: the folder is copied into Starwright's data so it outlives the project, and \"{{dir}}\" in args becomes that copy's path (for example command \"node\", args [\"{{dir}}/index.js\"]). If it needs API keys, list their names in keys and read them from environment variables; never ask the user to paste a key into the chat.",
+        "Install an MCP server (a set of tools) for the user, available to you and to Codex in every project, switchable in Starwright's Extensions screen (where the user can also give it to the API model and the local model). Use it after you have built an MCP server in the project, or when the user asks to add one. The user is asked to confirm and the server is started once to check it works. Put the server's code in a project folder and pass it as sourceDir: the folder is copied into Starwright's data so it outlives the project, and \"{{dir}}\" in args becomes that copy's path (for example command \"node\", args [\"{{dir}}/index.js\"]). If it needs API keys, list their names in keys and read them from environment variables; never ask the user to paste a key into the chat.",
         {
           name: z.string().describe('Short human name, e.g. "Weather lookup".'),
           description: z.string().optional().describe('One sentence on what the tools do.'),
@@ -745,7 +679,7 @@ export function createCodexDelegationServer(
       ),
       tool(
         'run_subtask',
-        `Hand a scoped coding subtask to another agent and get its result. Starwright picks the agent from the user's settings, what each plan has left and how hard you say the task is: the local model (free, on this computer) or Cline (on its own plan) for simple, well-specified work, Codex for harder work; if one fails, its changes are undone and the next one gets it, with what the failed one reported. Name the files it must read (files), so a task too big for the local model goes elsewhere. Each is given the user's request, the key facts and relevant memories, and several Codex hand-offs in one request continue the same Codex session, so say what to do, which files are involved, what \"done\" looks like and how to check it (tests to run; for visible changes, what to try in the browser). ${helperToolsNote(attempt(currentHelperTools) ?? { codex: [], cline: [], local: [] })} Split bigger jobs and hand the simple parts off separately. The result says who did it, with its report, the files changed (with a small diff) the automatic checks (script syntax, JSON, the project's npm test) and any new files that look like scratch or backups; the full report is available from the handoffs tool. Hand-offs run one at a time (they share the project folder), so asking for several at once doesn't make them faster.`,
+        `Hand a scoped coding subtask to another agent and get its result. Starwright picks the agent from the user's settings, what each plan has left and how hard you say the task is: the local model (free, on this computer) or the API model (a paid AI service) for simple, well-specified work, Codex for harder work; if one fails, its changes are undone and the next one gets it, with what the failed one reported. Name the files it must read (files), so a task too big for the local model goes elsewhere. Each is given the user's request, the key facts and relevant memories, and several Codex hand-offs in one request continue the same Codex session, so say what to do, which files are involved, what \"done\" looks like and how to check it (tests to run; for visible changes, what to try in the browser). ${helperToolsNote(attempt(currentHelperTools) ?? { codex: [], api: [], local: [] })} Split bigger jobs and hand the simple parts off separately. The result says who did it, with its report, the files changed (with a small diff) the automatic checks (script syntax, JSON, the project's npm test) and any new files that look like scratch or backups; the full report is available from the handoffs tool. Hand-offs run one at a time (they share the project folder), so asking for several at once doesn't make them faster.`,
         {
           prompt: z.string().describe('The subtask: what to do, which files, what "done" looks like, and how to check it.'),
           kind: z.enum(['feature', 'bugfix', 'tests', 'refactor', 'boilerplate', 'docs', 'other']).describe('What kind of task it is.'),
@@ -754,7 +688,7 @@ export function createCodexDelegationServer(
             .describe(
               'simple: a clear change in named files, boilerplate, tests for existing code, a bug with a failing test. moderate: a typical feature or fix across a few files. hard: tricky, vague, or wide-reaching work.'
             ),
-          agent: z.enum(['codex', 'cline', 'local']).optional().describe('Only when the user asked for a particular agent: that one is tried first.'),
+          agent: z.enum(['codex', 'api', 'local']).optional().describe('Only when the user asked for a particular agent: that one is tried first.'),
           files: z
             .array(z.string())
             .optional()
@@ -784,7 +718,7 @@ export function createCodexDelegationServer(
 
     const handoffId = projectId
       ? attempt(() =>
-          startHandoff(memoryDb(), projectId, agent === 'Local model' ? 'local' : agent.toLowerCase(), prompt, request?.text ?? null, {
+          startHandoff(memoryDb(), projectId, agentId(agent), prompt, request?.text ?? null, {
             ...task,
             version: app.getVersion()
           })

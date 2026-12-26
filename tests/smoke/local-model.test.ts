@@ -44,7 +44,7 @@ test('Claude hands a task to the local model and gets back the files changed', {
 test('a simple hand-off with no agent named goes to the free local model first', { timeout: 15 * MINUTES }, async (t) => {
   const status = await lmStudioStatus('http://localhost:1234')
   if (!status.running || !status.models.some((m) => m.loaded)) return t.skip('LM Studio is not running with a model loaded')
-  updateSettings({ claudeModel: 'haiku', autoMemory: false, localHandoffs: true, clineHandoffs: false, lmStudioUrl: 'http://localhost:1234', lmStudioModel: null })
+  updateSettings({ claudeModel: 'haiku', autoMemory: false, localHandoffs: true, apiHandoffs: false, lmStudioUrl: 'http://localhost:1234', lmStudioModel: null })
   forgetLmStudioStatus()
   const pid = projectId('routed-handoff')
   const since = new Date(Date.now() - 1000).toISOString()

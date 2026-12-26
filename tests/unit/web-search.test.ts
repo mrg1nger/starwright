@@ -1,6 +1,5 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideToolCall, type ClinePolicy } from '../../src/main/cline/hookPolicy'
 import { codexWebSearchArgs } from '../../src/main/cli/codexExec'
 import { WEB_TOOLS } from '../../src/main/chat/ask'
 import { WEB_RULE } from '../../src/main/memory/context'
@@ -14,15 +13,6 @@ test("Codex's web search: live, off, or its own default", () => {
   assert.deepEqual(codexWebSearchArgs(true), ['-c', 'web_search="live"'])
   assert.deepEqual(codexWebSearchArgs(false), ['-c', 'web_search="disabled"'])
   assert.deepEqual(codexWebSearchArgs(undefined), [])
-})
-
-test("Cline's web tools stay refused in every mode", () => {
-  for (const mode of ['build', 'review', 'helper'] as const) {
-    const policy: ClinePolicy = { mode, projectPath: process.cwd() }
-    for (const name of ['web_search', 'fetch_web_content']) {
-      assert.equal(decideToolCall(policy, { name, input: { query: 'x' } }).allow, false, `${mode} ${name}`)
-    }
-  }
 })
 
 test('Claude gets the two web tools and is told when to use them', () => {

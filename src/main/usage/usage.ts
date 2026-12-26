@@ -8,7 +8,7 @@ import { claudeAtZero } from '@shared/balance'
 import { workSettingsFor } from '../projects/work'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { killTree, resolveCodexLaunch, trackChild } from '../cli/codexExec'
-import { fetchClineUsage } from '../cline/clineUsage'
+import { apiUsageSnapshot } from '../api/apiService'
 
 const TIMEOUT_MS = 20_000
 /** Repeat requests inside this window get the cached snapshot. */
@@ -45,7 +45,7 @@ export function getUsage(cli: UsageSource, force = false): Promise<UsageSnapshot
     if (now < (retryAt.get(cli) ?? 0)) return Promise.resolve(cached)
   }
   lastAttempt.set(cli, now)
-  const fetch = (cli === 'claude' ? fetchClaudeUsage() : cli === 'codex' ? fetchCodexUsage() : fetchClineUsage())
+  const fetch = (cli === 'claude' ? fetchClaudeUsage() : cli === 'codex' ? fetchCodexUsage() : Promise.resolve(apiUsageSnapshot()))
     .catch((err): UsageSnapshot => ({
       cli,
       status: 'error',
@@ -87,16 +87,7 @@ export function peekUsage(cli: UsageSource): UsageSnapshot | undefined {
   return cache.get(cli)
 }
 
-/** Below this share of a ClinePass window left, Cline only takes work nobody else can. */
-export const CLINE_LOW = 15
-
-/** ClinePass nearly used up (known only with a Cline API key saved for the usage meter). */
-export function clineLowNow(): { low: boolean; left?: number } {
-  const left = percentLeft(peekUsage('cline'))
-  return { low: left !== undefined && left < CLINE_LOW, left }
-}
-
-/** A new or removed ClinePass key: the next check starts afresh instead of showing the old answer. */
+/** A changed API key or limit: the next check starts afresh instead of showing the old answer. */
 export function forgetUsage(cli: UsageSource): void {
   cache.delete(cli)
   lastGood.delete(cli)
@@ -294,7 +285,7 @@ export function claudeBlockedUntil(): number | null {
   return until > now ? until : null
 }
 
-/** The user set Claude's fader to Off (the project's own, when it has them): Codex, Cline or the local model leads every request (as when Claude's plan is used up). */
+/** The user set Claude's fader to Off (the project's own, when it has them): Codex, the API model or the local model leads every request (as when Claude's plan is used up). */
 export function claudeStandsDown(projectId?: string | null): boolean {
   try {
     return claudeAtZero(workSettingsFor(projectId))

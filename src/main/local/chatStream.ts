@@ -1,4 +1,4 @@
-// One streamed request to LM Studio's OpenAI-style chat endpoint, so Starwright can tell a model
+// One streamed request to an OpenAI-style chat endpoint (LM Studio, llama.cpp, or an API service), so Starwright can tell a model
 // still reading its context (silent until the first token) from one that's writing, and from one
 // that has stopped. LM Studio's native /api/v1/chat reports reading progress, but it refuses
 // caller-defined tools (tested 2026-11-19: "Unrecognized key(s) in object: 'tools'"), and the
@@ -17,6 +17,8 @@ export interface ChatReply {
     prompt_tokens?: number
     completion_tokens?: number
     prompt_tokens_details?: { cached_tokens?: number }
+    /** What the step cost in US dollars, when the service says (OpenRouter does). */
+    cost?: number
   }
   error?: { message?: string } | string
 }
@@ -33,6 +35,10 @@ export interface StreamProgress {
 
 export interface StreamedReply {
   reply: ChatReply
+  /** The HTTP status, when the server refused the request (429: too many requests). */
+  status?: number
+  /** Seconds the server asked to wait before trying again (Retry-After). */
+  retryAfter?: number
   /** How long the model read before its first token: the time its context took. Undefined when it didn't stream. */
   firstTokenMs?: number
   totalMs: number
@@ -57,6 +63,8 @@ export interface StreamOptions {
   onProgress?: (progress: StreamProgress) => void
   /** How often onProgress is called (ms). */
   progressEveryMs?: number
+  /** Extra request headers: an API service's key (Authorization). */
+  headers?: Record<string, string>
 }
 
 /**
@@ -97,7 +105,7 @@ export async function streamChat(url: string, body: Record<string, unknown>, opt
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...options.headers },
       body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
       signal: options.signal ? AbortSignal.any([options.signal, watchdog.signal]) : watchdog.signal
     })
@@ -105,7 +113,8 @@ export async function streamChat(url: string, body: Record<string, unknown>, opt
     if (!res.ok || !res.body || !type.includes('text/event-stream')) {
       const reply = (await res.json().catch(() => ({ error: `HTTP ${res.status}` }))) as ChatReply
       if (!res.ok && !reply.error) reply.error = `HTTP ${res.status}`
-      return { reply, totalMs: Date.now() - started }
+      const wait = Number(res.headers.get('retry-after'))
+      return { reply, totalMs: Date.now() - started, ...(res.ok ? {} : { status: res.status }), ...(Number.isFinite(wait) && wait > 0 ? { retryAfter: wait } : {}) }
     }
 
     let content = ''
@@ -123,7 +132,7 @@ export async function streamChat(url: string, body: Record<string, unknown>, opt
         error?: ChatReply['error']
         usage?: ChatReply['usage']
         choices?: {
-          delta?: { content?: string | null; reasoning_content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }
+          delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }
           finish_reason?: string | null
         }[]
       }
@@ -139,7 +148,7 @@ export async function streamChat(url: string, body: Record<string, unknown>, opt
       if (choice?.finish_reason) finish = choice.finish_reason
       const delta = choice?.delta
       if (!delta) return
-      if (delta.content || delta.reasoning_content || delta.tool_calls?.length) {
+      if (delta.content || delta.reasoning_content || delta.reasoning || delta.tool_calls?.length) {
         const now = Date.now()
         firstTokenMs ??= now - started
         lastPieceAt = now

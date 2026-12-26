@@ -184,7 +184,7 @@ server.registerTool(
   'history',
   {
     description:
-      'Look back at this project\'s past. kind "conversation" (the default): what the user asked for and what was answered. kind "commands": what was actually run, by you or a hand-off (Codex, Cline, the local model): shell and server commands, other programs\' tools, the saved Deploy, each with whether it worked, the start of its output and the request it was for. kind "all": both. Pass a few words to search ("shop screen", "restart nginx", "vm clone"), or nothing for the most recent. Useful for the user\'s exact wording, earlier decisions, and how something was done before (a deploy, a restart, a server fix) instead of working it out again.',
+      'Look back at this project\'s past. kind "conversation" (the default): what the user asked for and what was answered. kind "commands": what was actually run, by you or a hand-off (Codex, the API model, the local model): shell and server commands, other programs\' tools, the saved Deploy, each with whether it worked, the start of its output and the request it was for. kind "all": both. Pass a few words to search ("shop screen", "restart nginx", "vm clone"), or nothing for the most recent. Useful for the user\'s exact wording, earlier decisions, and how something was done before (a deploy, a restart, a server fix) instead of working it out again.',
     inputSchema: {
       query: z.string().optional().describe('A few words about what you want to find.'),
       kind: z.enum(['conversation', 'commands', 'all']).optional().describe('What to look in (default conversation).'),

@@ -3,12 +3,12 @@ import { activeExtensions, helperExtensions, isBrowserServer, type ActiveExtensi
 /** Which extensions each helper has, as the hand-off tool's description is built (fresh each session). */
 export interface HelperTools {
   codex: ActiveExtension[]
-  cline: ActiveExtension[]
+  api: ActiveExtension[]
   local: ActiveExtension[]
 }
 
 export function currentHelperTools(): HelperTools {
-  return { codex: activeExtensions(), cline: helperExtensions('cline'), local: helperExtensions('local') }
+  return { codex: activeExtensions(), api: helperExtensions('api'), local: helperExtensions('local') }
 }
 
 const names = (list: ActiveExtension[]): string => (list.length ? list.map((e) => e.name).join(', ') : 'none')
@@ -20,9 +20,9 @@ const names = (list: ActiveExtension[]): string => (list.length ? list.map((e) =
  */
 export function helperToolsNote(tools: HelperTools): string {
   const browser = tools.codex.some((e) => isBrowserServer(e.args))
-  const list = `Besides files and commands, Codex has the user's extensions (${names(tools.codex)}), Cline has ${names(tools.cline)} and the local model has ${names(tools.local)}.`
+  const list = `Besides files and commands, Codex has the user's extensions (${names(tools.codex)}), the API model has ${names(tools.api)} and the local model has ${names(tools.local)}.`
   return browser
-    ? `${list} Only Codex has the browser: the local model and Cline are told to leave browser checks to you, so when the result says one of them did the task, do the browser check yourself.`
+    ? `${list} Only Codex has the browser: the local model and the API model are told to leave browser checks to you, so when the result says one of them did the task, do the browser check yourself.`
     : `${list} None of them has a browser, so do browser checks yourself after the hand-off.`
 }
 

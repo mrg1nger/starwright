@@ -12,14 +12,14 @@ const POLL_INTERVAL_MS = 3 * 60_000
 const CLIS: { cli: UsageSource; name: string }[] = [
   { cli: 'claude', name: 'Claude' },
   { cli: 'codex', name: 'Codex' },
-  // ClinePass: shown once a Cline API key is saved (Settings → Cline).
-  { cli: 'cline', name: 'Cline' }
+  // The API model's spending this month: shown once it's set up (Settings → API model).
+  { cli: 'api', name: 'API' }
 ]
 
-/** Fired by Settings when the Cline API key changes, so the meter appears (or goes) at once. */
+/** Fired by Settings when the API key, model or limits change, so the meter follows at once. */
 export const USAGE_CHANGED_EVENT = 'starwright:usage-changed'
 
-const SHORT_LABELS: Record<string, string> = { '5-hour': '5h', Weekly: 'wk', Monthly: 'mo' }
+const SHORT_LABELS: Record<string, string> = { '5-hour': '5h', Weekly: 'wk', Monthly: 'mo', Month: 'mo' }
 
 function formatReset(resetsAt: number | null): string {
   if (!resetsAt) return ''
@@ -116,14 +116,14 @@ function LocalModelIndicator() {
   )
 }
 
-/** Compact plan-usage bars for Claude, Codex and ClinePass, shown in the top bar. */
+/** Compact plan-usage bars for Claude and Codex, and the API model's spending, shown in the top bar. */
 function UsageMeters({ statuses, children }: UsageMetersProps) {
   const [usage, setUsage] = useState<Partial<Record<UsageSource, UsageSnapshot>>>({})
 
   const refresh = useCallback(
     (force = false) => {
       for (const { cli } of CLIS) {
-        if (cli !== 'cline' && statuses[cli].status !== 'logged_in') continue
+        if (cli !== 'api' && statuses[cli].status !== 'logged_in') continue
         window.vibe.usage
           .get(cli, force)
           .then((snapshot) => setUsage((prev) => ({ ...prev, [cli]: snapshot })))
@@ -158,7 +158,7 @@ function UsageMeters({ statuses, children }: UsageMetersProps) {
   )
 
   const shown = CLIS.filter(({ cli }) =>
-    cli === 'cline' ? !!usage.cline && usage.cline.status !== 'unavailable' : statuses[cli].status === 'logged_in'
+    cli === 'api' ? !!usage.api && usage.api.status !== 'unavailable' : statuses[cli].status === 'logged_in'
   )
 
   return (
@@ -171,7 +171,7 @@ function UsageMeters({ statuses, children }: UsageMetersProps) {
           : snapshot.status !== 'ok'
             ? `${name} usage unavailable${snapshot.message ? `: ${snapshot.message}` : ''}`
             : [
-                `${name}${snapshot.plan ? ` (${snapshot.plan} plan)` : ''}`,
+                cli === 'api' ? `API model (${snapshot.plan}): ${snapshot.message ?? ''}` : `${name}${snapshot.plan ? ` (${snapshot.plan} plan)` : ''}`,
                 ...snapshot.windows.map(
                   (w) => `${w.label}: ${Math.round(w.usedPercent)}% used, ${formatReset(w.resetsAt)}`
                 ),

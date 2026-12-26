@@ -103,7 +103,7 @@ Exit code 0 means it worked. Lines that start like this mean something to Starwr
 - **A button** in the Plugins pane runs it. How it went shows in the chat.
 - **A panel** runs it with `starwright.commands.run(id, input)` and gets the run back.
 - **A hook** runs it when something happens: `request-end` (a request in the chat finished),
-  `files-changed` (a request changed files), `handoff-end` (a hand-off to Codex, Cline or the
+  `files-changed` (a request changed files), `handoff-end` (a hand-off to Codex, the API model or the
   local model finished) or `deploy-end` (a Deploy finished). The event comes in
   `STARWRIGHT_EVENT`, for example
   `{ "type": "request-end", "at": "…", "outcome": "done", "request": "…", "files": ["src/a.js"] }`.

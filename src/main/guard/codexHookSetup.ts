@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { spawn } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { findNode } from '../cli/clineExec'
+import { findNode } from '../cli/findNode'
 
 // Codex's PreToolUse hook for every Starwright run (codexHookMain.ts): Starwright's data folders
 // are refused before a command, patch or tool call runs. Codex only runs hooks it trusts; one given

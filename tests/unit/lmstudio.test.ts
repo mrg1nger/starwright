@@ -51,8 +51,8 @@ before(async () => {
 after(() => server.close())
 
 const use = (patch: Parameters<typeof updateSettings>[0] = {}): void => {
-  // Cline off so a failed job can't wander onto it; tests that fall back check the error instead.
-  updateSettings({ lmStudioHelpers: true, lmStudioUrl: url, lmStudioModel: null, clineHelpers: false, ...patch })
+  // API model off so a failed job can't wander onto it; tests that fall back check the error instead.
+  updateSettings({ lmStudioHelpers: true, lmStudioUrl: url, lmStudioModel: null, apiHelpers: false, ...patch })
   forgetLmStudioStatus()
   received.length = 0
 }
@@ -162,7 +162,7 @@ test('failures say why (refused, ran out of room, wrong format)', async () => {
   await assert.rejects(runLmStudio({ system: 's', prompt: 'p' }), /LM Studio refused the job: Model unloaded/)
   reply = () => ({ json: { choices: [{ message: { content: '' }, finish_reason: 'length' }] } })
   await assert.rejects(runLmStudio({ system: 's', prompt: 'p' }), /ran out of room/)
-  // An answer that doesn't fit the format is a failure (so runHelperJob moves on to Cline or Haiku).
+  // An answer that doesn't fit the format is a failure (so runHelperJob moves on to the API model or Haiku).
   reply = () => ({ json: { choices: [{ message: { content: '{"wrong":true}' } }] } })
   await assert.rejects(
     onLmStudio({ kind: 'summary', prompt: 'p', schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } }),

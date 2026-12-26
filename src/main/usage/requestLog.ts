@@ -13,8 +13,8 @@ export type StepKind =
   | 'server' // commands on another machine (ssh, scp, rsync): usually deploying by hand
   | 'browser' // Playwright: checking the app in a browser
   | 'handoff' // giving work to Codex
-  | 'cline' // giving work to Cline
-  | 'local' // giving work to the local model (LM Studio)
+  | 'api' // giving work to the API model (Cline's slot up to 0.51)
+  | 'local' // giving work to the local model
   | 'deploy' // the saved Deploy (no AI)
   | 'progress' // ticking off plan steps
   | 'memory' // memory, history, to-dos
@@ -26,7 +26,7 @@ const SERVER_COMMAND = /\b(ssh|scp|rsync|sftp)\b/
 export function stepKind(name: string, input?: unknown): StepKind {
   // A routed hand-off counts as a hand-off here; who carried it out is filled in from the hand-off records.
   if (/run_codex_subtask$|run_subtask$/.test(name)) return 'handoff'
-  if (/run_cline_subtask$/.test(name)) return 'cline'
+  if (/run_api_subtask$/.test(name)) return 'api'
   if (/run_local_subtask$/.test(name)) return 'local'
   if (/run_deploy$/.test(name)) return 'deploy'
   if (/plan_progress$/.test(name)) return 'progress'
@@ -110,7 +110,7 @@ export class RequestRecorder {
 
   finish(
     codex: RequestLogRow['codex'] = { fresh: 0, cached: 0, output: 0 },
-    cline: RequestLogRow['cline'] = { fresh: 0, cached: 0, output: 0 }
+    api: RequestLogRow['api'] = { fresh: 0, cached: 0, output: 0 }
   ): RequestLogRow {
     return {
       at: this.startedAt.toISOString(),
@@ -129,7 +129,7 @@ export class RequestRecorder {
       handoffs: this.handoffs,
       claude: { ...this.claude },
       codex,
-      cline
+      api
     }
   }
 }

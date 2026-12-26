@@ -6,7 +6,7 @@ import { promisify } from 'util'
 import { changeStats, restoreSnapshot, takeSnapshot } from '../git/snapshots'
 import type { BackgroundAgent, BackgroundChoice, BackgroundJob, VibeEvent } from '@shared/types'
 
-// Background to-dos: a to-do handed to Codex or Cline to do in a copy of the project (a git worktree at
+// Background to-dos: a to-do handed to Codex or the API model to do in a copy of the project (a git worktree at
 // a snapshot of the project as it was), while the user carries on with Claude in the real one. When the
 // helper is done and the project is free, its work is merged with whatever changed in the meantime
 // (git's three-way merge-tree, on snapshots, so nothing is committed to the user's branches) and comes
@@ -41,7 +41,7 @@ export interface HelperRun {
 export interface BackgroundDeps {
   /** A request (or a deploy) is running in the project: its files mustn't change under it. */
   busy: (projectId: string) => boolean
-  /** Who takes it (the equalizer's pick of Codex and Cline), or why nobody can. */
+  /** Who takes it (the equalizer's pick of Codex and the API model), or why nobody can. */
   chooseAgent: (projectId: string) => Promise<BackgroundAgent | string>
   /** Runs the helper in the copy. */
   run: (job: HelperRun) => Promise<{ ok: boolean; report: string }>
@@ -115,7 +115,7 @@ export async function startBackground(projectId: string, projectPath: string, in
     throw new Error('Background to-dos need the project to have at least one git commit (Publish or Backup makes one).')
   })
   const agent = await deps.chooseAgent(projectId)
-  if (agent !== 'codex' && agent !== 'cline') throw new Error(agent)
+  if (agent !== 'codex' && agent !== 'api') throw new Error(agent)
 
   const id = randomUUID()
   const folder = join(deps.root, `${projectId.replace(/[^\w-]/g, '_').slice(0, 40)}-${id.slice(0, 8)}`)
@@ -202,7 +202,7 @@ async function reviewFirst(job: Job): Promise<'stopped' | void> {
   if (jobs.get(job.projectId) !== job || job.abort.signal.aborted) return 'stopped'
   job.review = verdict.note
   if (!verdict.fix) return
-  const who = job.agent === 'cline' ? 'Cline' : 'Codex'
+  const who = job.agent === 'api' ? 'The API model' : 'Codex'
   job.status = 'fixing'
   changed(job)
   let again: { ok: boolean; report: string }

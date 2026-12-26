@@ -38,16 +38,16 @@ test('after a second go that also failed, the undo goes back to before the first
   const undone: string[] = []
   const calls: string[] = []
   await tryInOrder(
-    ['cline', 'codex'],
+    ['api', 'codex'],
     async (route, _l, carryOn) => {
       calls.push(`${route}${carryOn ? ' carry on' : ''}`)
       if (route === 'codex') return result(true, 1, 'Done.')
-      return carryOn ? result(false, 5, 'Cline timed out after 10 minutes', 'snap-after-first-go') : result(false, 4, 'Cline timed out after 10 minutes', 'snap-original')
+      return carryOn ? result(false, 5, 'API model timed out after 10 minutes', 'snap-after-first-go') : result(false, 4, 'API model timed out after 10 minutes', 'snap-original')
     },
     'moderate feature',
     { undo: async (snapshot) => (undone.push(snapshot), true) }
   )
-  assert.deepEqual(calls, ['cline', 'cline carry on', 'codex'])
+  assert.deepEqual(calls, ['api', 'api carry on', 'codex'])
   assert.deepEqual(undone, ['snap-original'])
 
   // The last agent's half-done change stays for Claude to look at.
@@ -64,10 +64,10 @@ test('after a second go that also failed, the undo goes back to before the first
 
 test('the header says when the local model was skipped for a task too big for it', async () => {
   const { tryInOrder } = await import('../../src/main/delegation/codexTool')
-  const done = await tryInOrder(['cline'], async () => result(true, 1, 'Wrote SUMMARY.md.'), 'simple docs', {
+  const done = await tryInOrder(['api'], async () => result(true, 1, 'Wrote SUMMARY.md.'), 'simple docs', {
     skipped: ['skipping the local model (the files named come to about 70k tokens, more than half its 96,000 tokens of context)']
   })
-  assert.match(done.content[0].text, /to Cline after skipping the local model \(the files named come to about 70k tokens/)
+  assert.match(done.content[0].text, /to the API model after skipping the local model \(the files named come to about 70k tokens/)
 })
 
 test("a task's size comes from the files and folders it names, inside the project only", () => {

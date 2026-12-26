@@ -110,13 +110,13 @@ test('the Chat tab replays the latest messages within its budget, labelled by ag
   assert.ok(historyText(c, undefined, 30).includes('What is it?'), 'always keeps the newest message')
   // From the answering agent's side: its own replies are "you", the others' are not.
   assert.match(historyText(c, 'claude'), /Reply from Claude \(you\): OK/)
-  assert.match(historyText(c, 'cline'), /Reply from Claude \(another agent, not you\): OK/)
+  assert.match(historyText(c, 'api'), /Reply from Claude \(another agent, not you\): OK/)
 })
 
-test("each Chat-tab agent is told who it is and that the chat is shared (Cline once said it was Claude)", async () => {
+test("each Chat-tab agent is told who it is and that the chat is shared (API model once said it was Claude)", async () => {
   const { talkIdentity, talkPrompt } = await import('../../src/main/chat/talk')
-  const cline = talkIdentity('cline', 'cline-pass/deepseek-v4-pro')
-  assert.match(cline, /You are Cline[^.]*cline-pass\/deepseek-v4-pro/)
+  const cline = talkIdentity('api', 'cline-pass/deepseek-v4-pro')
+  assert.match(cline, /You are the API model[^.]*cline-pass\/deepseek-v4-pro/)
   assert.match(cline, /not Claude or Codex/)
   assert.match(cline, /shared between four different AI agents/)
   assert.match(talkIdentity('local', 'recursivesi/flint'), /You are the local model: recursivesi\/flint/)
@@ -125,9 +125,9 @@ test("each Chat-tab agent is told who it is and that the chat is shared (Cline o
   const id = 'aaaaaaaa-1111-2222-3333-555555555555'
   addTalkMessage(id, { role: 'assistant', text: "I'm Claude (Sonnet 5).", agent: 'claude' })
   const c = addTalkMessage(id, { role: 'user', text: 'what model are you?' })
-  const prompt = talkPrompt(c, 'cline')
+  const prompt = talkPrompt(c, 'api')
   assert.match(prompt, /Reply from Claude \(another agent, not you\): I'm Claude/)
-  assert.match(prompt, /Reply to the last User message, as Cline\.$/)
+  assert.match(prompt, /Reply to the last User message, as the API model\.$/)
 })
 
 test('an extension that needs keys stays off until they are supplied', () => {

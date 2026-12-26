@@ -81,6 +81,8 @@ function requests(projectId: string, options: unknown): unknown[] {
     handoffs: Number(r.handoffs),
     claude: { fresh: Number(r.claude_fresh), cached: Number(r.claude_cached), output: Number(r.claude_output) },
     codex: { fresh: Number(r.codex_fresh), cached: Number(r.codex_cached), output: Number(r.codex_output) },
+    api: { fresh: Number(r.cline_fresh), cached: Number(r.cline_cached), output: Number(r.cline_output) },
+    // The same numbers under their name up to 0.51 (Cline's), for plugins written then.
     cline: { fresh: Number(r.cline_fresh), cached: Number(r.cline_cached), output: Number(r.cline_output) }
   }))
 }

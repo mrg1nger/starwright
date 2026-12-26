@@ -104,11 +104,11 @@ export async function resolveCodexLaunch(): Promise<CodexLaunch> {
 // stop them: otherwise a hand-off or review in progress kept running, and
 // changing files, after VibeApp closed.
 const running = new Set<ChildProcess>()
-/** Which of them are Codex or Cline, so an update of one can wait until none is running. */
-const runningTool = new Map<ChildProcess, 'codex' | 'cline'>()
+/** Which of them are Codex, so an update can wait until none is running. */
+const runningTool = new Map<ChildProcess, 'codex'>()
 
 /** Keeps track of a child process until it exits, so stopAllChildren can end it. */
-export function trackChild<T extends ChildProcess>(child: T, tool?: 'codex' | 'cline'): T {
+export function trackChild<T extends ChildProcess>(child: T, tool?: 'codex'): T {
   running.add(child)
   if (tool) runningTool.set(child, tool)
   const gone = (): void => {
@@ -120,8 +120,8 @@ export function trackChild<T extends ChildProcess>(child: T, tool?: 'codex' | 'c
   return child
 }
 
-/** How many Codex (or Cline) processes Starwright has running now. */
-export function toolProcessCount(tool: 'codex' | 'cline'): number {
+/** How many Codex processes Starwright has running now. */
+export function toolProcessCount(tool: 'codex'): number {
   let n = 0
   for (const [child, t] of runningTool) if (t === tool && child.exitCode === null && child.signalCode === null) n++
   return n

@@ -253,7 +253,7 @@ test('the health check finds what went wrong, suggests a fix, and applies only w
   assert.throws(() => applyHealthFix(p, pair.id, 'merge'), /changed since the check/)
 
   // The report counts what's waiting, and what was applied and dismissed.
-  const lines = healthLines({ ...healthSummary(), handoffs: { codex: 23, cline: 0 } }, { claude: 27 })
+  const lines = healthLines({ ...healthSummary(), handoffs: { codex: 23, api: 0 } }, { claude: 27 })
   assert.ok(lines[0].startsWith('## Memory health'))
   assert.ok(lines.some((l) => l.startsWith('- Memory look-ups by the helpers: Codex 0 in 23 hand-offs')), lines.join('\n'))
   assert.ok(lines.some((l) => /Suggestions so far: 4 applied, 1 dismissed/.test(l)), lines.join('\n'))

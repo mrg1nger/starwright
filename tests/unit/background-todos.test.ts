@@ -223,10 +223,10 @@ test('a project with no commit yet, or nobody to take it, is refused with why', 
     ...quietDeps(mkdtempSync(join(tmpdir(), 'vibeapp-bg-root-'))),
     chooseAgent: async (projectId) => {
       askedFor.push(projectId)
-      return 'Neither Codex nor Cline can take work right now.'
+      return 'Neither Codex nor API model can take work right now.'
     }
   })
-  await assert.rejects(startBackground(P, proj, { text: 'x' }), /Neither Codex nor Cline/)
+  await assert.rejects(startBackground(P, proj, { text: 'x' }), /Neither Codex nor API model/)
   assert.deepEqual(askedFor, [P], "the pick is made for this project (its own equalizer settings, when it has them)")
   assert.equal(getBackground(P), null)
 })

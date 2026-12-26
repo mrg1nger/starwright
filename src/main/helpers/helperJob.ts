@@ -1,25 +1,24 @@
 import { query } from '@anthropic-ai/claude-agent-sdk'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
-import { clineUnavailable, resolveClineLaunch, runCline } from '../cli/clineExec'
-import { clineModelFor } from '../cli/clineAcp'
+import { apiChat, apiLowNow, apiStatus } from '../api/apiService'
 import { lmStudioReady, runLmStudio } from '../cli/lmStudio'
 import { localOnly } from '@shared/balance'
 import { workSettingsFor } from '../projects/work'
 import { getSettings } from '../settings/store'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
-import { claudeHelpersAllowed, clineLowNow } from '../usage/usage'
+import { claudeHelpersAllowed } from '../usage/usage'
 import type { UsageKind } from '../memory/store'
 
 // VibeApp's background jobs (saving memory, the tidy-up, the project brief,
 // file summaries, a conversation summary for a fresh session): short,
 // repetitive text jobs with no tools. They ran on Haiku, about 12% of
 // Claude's plan on a real install. They run on the first of these that's set up
-// and manages the job: LM Studio (a model on this computer, free), Cline (the
-// user's ClinePass plan), then Haiku.
+// and manages the job: the local model (free), the API model (when the user
+// switched it on for background jobs: it costs money), then Haiku.
 
 export interface HelperJob {
   kind: Extract<UsageKind, 'scribe' | 'tidy' | 'brief' | 'codemap' | 'summary'>
@@ -31,14 +30,14 @@ export interface HelperJob {
   maxTurns?: number
   /** Let Haiku think first (the tidy-up does). */
   thinking?: boolean
-  /** Needs judgement the local model is weakest at: Cline or Haiku takes it when one can, LM Studio otherwise. */
+  /** Needs judgement the local model is weakest at: the API model or Haiku takes it when one can, the local model otherwise. */
   strong?: boolean
 }
 
 export interface HelperResult {
   text: string
   structured?: unknown
-  by: 'lmstudio' | 'cline' | 'haiku'
+  by: 'lmstudio' | 'api' | 'haiku'
 }
 
 export interface JsonSchema {
@@ -51,18 +50,18 @@ export interface JsonSchema {
   description?: string
 }
 
-const CLINE_SYSTEM =
-  'You are a careful assistant inside a coding app, doing one background job. You have no tools and need none: everything you need is in the message. Answer with exactly what the job asks for and nothing else. If you finish with submit_and_exit, its summary must be exactly that answer (for a JSON answer, the JSON object itself), not a description of it.'
+const API_SYSTEM =
+  'You are a careful assistant inside a coding app, doing one background job. You have no tools and need none: everything you need is in the message. Answer with exactly what the job asks for and nothing else.'
 
-/** Whether a background job can run at all right now (LM Studio or Cline is set up, or Claude has room). */
+/** Whether a background job can run at all right now (the local or API model is set up, or Claude has room). */
 export async function helpersAllowed(): Promise<boolean> {
   if (answerForTests) return true
-  return (await lmStudioReady()) || (await clineReady()) || claudeHelpersAllowed()
+  return (await lmStudioReady()) || apiHelpersReady() || claudeHelpersAllowed()
 }
 
-async function clineReady(): Promise<boolean> {
-  // ClinePass nearly used up: background jobs leave it for hand-offs (Haiku does them instead).
-  return getSettings().clineHelpers && !clineUnavailable() && !clineLowNow().low && !!(await resolveClineLaunch())
+function apiHelpersReady(): boolean {
+  // Spending nearly at the month's limit: background jobs leave it for hand-offs (Haiku does them instead).
+  return getSettings().apiHelpers && apiStatus().ready && !apiLowNow().low
 }
 
 /** Unit tests answer background jobs themselves (no model, no usage). */
@@ -72,66 +71,51 @@ export function setHelperJobForTests(answer: ((job: HelperJob) => Promise<Helper
   answerForTests = answer
 }
 
-/** Runs one background job: on LM Studio, then Cline, then Haiku, moving on when one isn't set up or fails. */
+/** Runs one background job: on the local model, then the API model, then Haiku, moving on when one isn't set up or fails. */
 export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
   if (answerForTests) return answerForTests(job)
-  // Local only: the local model or nothing (no Cline, no Haiku), even for small jobs.
+  // Local only: the local model or nothing (no API model, no Haiku), even for small jobs.
   if (localOnly(workSettingsFor(job.projectId))) {
     if (!(await lmStudioReady())) throw new Error(`Local only is on and the local model isn't available for background jobs, so this ${job.kind} job was skipped.`)
     return onLmStudio(job)
   }
-  const skipLocal = !!job.strong && ((await clineReady()) || claudeHelpersAllowed(job.projectId))
+  const skipLocal = !!job.strong && (apiHelpersReady() || claudeHelpersAllowed(job.projectId))
   if (!skipLocal && (await lmStudioReady())) {
     try {
       return await onLmStudio(job)
     } catch (err) {
-      const next = (await clineReady()) ? 'Cline' : 'Haiku'
+      const next = apiHelpersReady() ? 'the API model' : 'Haiku'
       console.warn(`Background job (${job.kind}) on the local model failed, using ${next} instead:`, (err as Error).message)
       if (next === 'Haiku' && !claudeHelpersAllowed(job.projectId)) throw err
     }
   }
-  if (await clineReady()) {
+  if (apiHelpersReady()) {
     try {
-      return await onCline(job)
+      return await onApi(job)
     } catch (err) {
-      console.warn(`Background job (${job.kind}) on Cline failed, using Haiku instead:`, (err as Error).message)
+      console.warn(`Background job (${job.kind}) on the API model failed, using Haiku instead:`, (err as Error).message)
       if (!claudeHelpersAllowed(job.projectId)) throw err
     }
   }
   return onHaiku(job)
 }
 
-async function onCline(job: HelperJob): Promise<HelperResult> {
-  const cwd = mkdtempSync(join(tmpdir(), `vibeapp-${job.kind}-`))
-  try {
-    // Cline 3.0.75 ends runs with submit_and_exit: the JSON must be what it hands in, not a description of it.
-    const prompt = job.schema
-      ? `${job.prompt}\n\nAnswer with ONLY a JSON object (no code fence, no other text) that follows this JSON Schema exactly, with every required field:\n${JSON.stringify(job.schema)}\n\nIf you finish with submit_and_exit, its summary must be that JSON object itself, character for character, and nothing else.`
-      : job.prompt
-    const result = await runCline({
-      prompt,
-      mode: 'helper',
-      cwd,
-      model: await clineModelFor('helper'),
-      thinking: 'none',
-      system: CLINE_SYSTEM,
-      timeoutMs: 4 * 60_000
-    })
-    recordUsage(job.projectId, job.kind, 'cline', result.usage)
-    if (!result.ok) throw new Error(result.error ?? 'Cline failed.')
-    if (!job.schema) {
-      if (!result.text.trim()) throw new Error('Cline returned nothing.')
-      return { text: result.text.trim(), by: 'cline' }
-    }
-    const raw = extractJson(result.text)
-    const structured = raw === undefined ? undefined : fillEmptyLists(raw, job.schema)
-    const said = result.text.replace(/\s+/g, ' ').trim()
-    const problem = structured === undefined ? `the answer had no JSON in it: "${said.slice(0, 160) || '(nothing)'}"` : schemaProblem(structured, job.schema)
-    if (problem) throw new Error(`Cline's answer didn't follow the format (${problem}).`)
-    return { text: result.text, structured, by: 'cline' }
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
+async function onApi(job: HelperJob): Promise<HelperResult> {
+  const prompt = job.schema
+    ? `${job.prompt}\n\nAnswer with ONLY a JSON object (no code fence, no other text) that follows this JSON Schema exactly, with every required field:\n${JSON.stringify(job.schema)}`
+    : job.prompt
+  const result = await apiChat({ system: API_SYSTEM, prompt, timeoutMs: 4 * 60_000 })
+  recordUsage(job.projectId, job.kind, 'api', result.usage)
+  if (!job.schema) {
+    if (!result.text) throw new Error('The API model returned nothing.')
+    return { text: result.text, by: 'api' }
   }
+  const raw = extractJson(result.text)
+  const structured = raw === undefined ? undefined : fillEmptyLists(raw, job.schema)
+  const said = result.text.replace(/\s+/g, ' ').trim()
+  const problem = structured === undefined ? `the answer had no JSON in it: "${said.slice(0, 160) || '(nothing)'}"` : schemaProblem(structured, job.schema)
+  if (problem) throw new Error(`The API model's answer didn't follow the format (${problem}).`)
+  return { text: result.text, structured, by: 'api' }
 }
 
 const LM_STUDIO_SYSTEM =

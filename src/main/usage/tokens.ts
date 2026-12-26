@@ -70,7 +70,7 @@ export function countsFromCodexEvents(events: CodexEventLike[]): TokenCounts {
 export function recordUsage(
   projectId: string | undefined,
   kind: UsageKind,
-  agent: 'claude' | 'codex' | 'cline' | 'lmstudio',
+  agent: 'claude' | 'codex' | 'api' | 'lmstudio',
   counts: TokenCounts
 ): void {
   try {

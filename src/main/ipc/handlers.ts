@@ -173,10 +173,10 @@ import { listThemes, deleteTheme, themesDir, themeImage } from '../themes/store'
 import { generateTheme } from '../themes/generate'
 import { deployRefusal, recordDeployResult, resetDeployTries } from '../deploy/deployTries'
 import { claudeBlockedUntil, claudeStandsDown, clearClaudeLimit, forgetUsage, getUsage, noteClaudeLimit } from '../usage/usage'
-import { clineUsageKeyStatus, fetchClineUsage, setClineUsageKey } from '../cline/clineUsage'
+import { apiKeyStatus, setApiKey, apiKey } from '../api/apiKey'
+import { apiChat, apiModels, apiStatus } from '../api/apiService'
+import { API_PROVIDERS, apiProviderOf, type ApiProviderId } from '@shared/apiProviders'
 import { helpersAllowed } from '../helpers/helperJob'
-import { checkCline, clineStatus, runCline } from '../cli/clineExec'
-import { clineModelFor, listClineModels } from '../cli/clineAcp'
 import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
 import type { CalibrateOptions } from '@shared/calibrate'
 import { checkLmStudio, forgetLmStudioStatus, lmStudioStatus } from '../cli/lmStudio'
@@ -242,6 +242,12 @@ import {
   parseVercelLoginUrl,
   parseVercelUrl
 } from '../publish/publish'
+
+/** A provider id from the screen, checked against the list. */
+function providerId(raw: unknown): ApiProviderId {
+  const found = API_PROVIDERS.find((p) => p.id === raw)
+  return found ? found.id : apiProviderOf(getSettings()).id
+}
 
 export function registerIpcHandlers(getSender: () => WebContents | undefined): void {
   ipc.handle('vibe:ping', () => 'pong')
@@ -475,7 +481,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       // Claude's fader at Off: Codex plans and builds every request, without asking.
       const standDown = claudeStandsDown(projectId)
       if (planning && (blockedUntil !== null || standDown)) {
-        // Claude is out: whoever leads (Codex, Cline or the local model) makes the plan instead, read-only.
+        // Claude is out: whoever leads (Codex, the API model or the local model) makes the plan instead, read-only.
         // Nothing is built until it's approved.
         const choice = await chooseLeader(projectId)
         appendUserMessage(projectId, text)
@@ -1029,9 +1035,9 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     setExtensionEnabled(id, enabled)
     refreshExtensionsForAllSessions()
   })
-  // Cline and the local model read the list at each hand-off, so nothing else needs refreshing; the
+  // The API model and the local model read the list at each hand-off, so nothing else needs refreshing; the
   // sessions are, so Claude's hand-off tool says who has which tools.
-  ipc.handle('vibe:extensions:setHelpers', (_event, id: string, helpers: { forCline?: boolean; forLocal?: boolean }) => {
+  ipc.handle('vibe:extensions:setHelpers', (_event, id: string, helpers: { forApi?: boolean; forLocal?: boolean }) => {
     setExtensionHelpers(id, helpers)
     refreshExtensionsForAllSessions()
   })
@@ -1145,7 +1151,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       // Claude's conversation didn't see it happen: told with the next request, like an Undo.
       const projectId = args[0] as string
       const files = (event.files ?? []).map((f) => f.path).slice(0, 15).join(', ') || 'some files'
-      const what = `While you were working, ${event.agent === 'cline' ? 'Cline' : 'Codex'} did the user's to-do "${event.text.slice(0, 160)}" in the background, and its changes to ${files} were merged into the project.`
+      const what = `While you were working, ${event.agent === 'api' ? 'the API model' : 'Codex'} did the user's to-do "${event.text.slice(0, 160)}" in the background, and its changes to ${files} were merged into the project.`
       recordUserMessage(projectId, `[${what}]`, 'background')
       undoNotes.set(projectId, [...(undoNotes.get(projectId) ?? []), what])
     }
@@ -1201,7 +1207,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   ipc.handle('vibe:queue:resume', (_event, projectId: string) => resumeQueue(String(projectId)))
   ipc.handle('vibe:queue:sendNow', (_event, projectId: string, id: string) => sendQueuedNow(String(projectId), String(id)))
 
-  // A to-do done by Codex or Cline in a copy of the project while the user carries on; merged in when it's done.
+  // A to-do done by Codex or the API model in a copy of the project while the user carries on; merged in when it's done.
   initBackground({
     busy: requestRunning,
     chooseAgent: chooseBackgroundAgent,
@@ -1517,12 +1523,12 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   ipc.handle('vibe:update:state', () => updateState())
   ipc.handle('vibe:update:check', () => checkForUpdate())
   ipc.handle('vibe:update:install', (_event, anyway?: boolean) => installUpdate(workingProjects(), !!anyway))
-  // Newer Codex, Cline or Claude Agent SDK than the one in use; Codex and Cline updated (and
+  // Newer Codex or Claude Agent SDK than the one in use; Codex updated (and
   // checked afterwards) when the user asks. Progress comes on vibe:tools:changed.
   ipc.handle('vibe:tools:versions', () => toolVersions())
   ipc.handle('vibe:tools:check', () => checkToolVersions())
   const updatable = (tool: unknown): UpdatableTool => {
-    if (tool !== 'codex' && tool !== 'cline') throw new Error('Only Codex and Cline can be updated from Starwright.')
+    if (tool !== 'codex') throw new Error('Only Codex can be updated from Starwright.')
     return tool
   }
   ipc.handle('vibe:tools:update', (_event, tool: unknown, version: unknown) => startToolUpdate(String(tool), String(version)))
@@ -1535,24 +1541,41 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   })
   ipc.handle('vibe:tools:dismiss', (_event, tool: unknown) => dismissToolUpdate(updatable(tool)))
 
-  // Cline (a third agent on the user's ClinePass plan): installed? and a quick live check.
-  ipc.handle('vibe:cline:status', () => clineStatus())
-  // The ClinePass models Cline offers now, for the Settings menus (opens a session, sends nothing).
-  ipc.handle('vibe:cline:models', (_event, refresh?: boolean) => listClineModels(!!refresh))
-  ipc.handle('vibe:cline:check', async () => checkCline(await clineModelFor('helper')))
-  // ClinePass usage: the API key the meter reads it with (checked with Cline before it's kept).
-  ipc.handle('vibe:cline:usageKey', () => clineUsageKeyStatus())
-  ipc.handle('vibe:cline:setUsageKey', async (_event, key: string | null) => {
+  // The API model: Starwright's own agent on an AI service the user gave a key for.
+  ipc.handle('vibe:api:status', () => apiStatus())
+  ipc.handle('vibe:api:keyStatus', (_event, provider?: string) => apiKeyStatus(providerId(provider)))
+  // Saved only once the service accepts it (its model list answers); null removes it. Desktop only.
+  ipc.handle('vibe:api:setKey', async (_event, provider: string, key: string | null) => {
+    const id = providerId(provider)
     const value = typeof key === 'string' ? key.trim() : ''
+    const before = apiKey(id)
+    setApiKey(id, value || null)
     if (value) {
-      const snapshot = await fetchClineUsage(value) // throws with Cline's reason when it's turned down
-      setClineUsageKey(value)
-      forgetUsage('cline')
-      return { ...clineUsageKeyStatus(), snapshot }
+      try {
+        const settings = { ...getSettings(), apiProvider: id }
+        const models = await apiModels(settings, true)
+        forgetUsage('api')
+        return { ...apiKeyStatus(id), models: models.length }
+      } catch (err) {
+        setApiKey(id, before)
+        throw err
+      }
     }
-    setClineUsageKey(null)
-    forgetUsage('cline')
-    return clineUsageKeyStatus()
+    forgetUsage('api')
+    return apiKeyStatus(id)
+  })
+  ipc.handle('vibe:api:models', (_event, refresh?: boolean) => apiModels(getSettings(), !!refresh))
+  // One tiny request (a fraction of a cent): the key, the model and the address all work.
+  ipc.handle('vibe:api:check', async () => {
+    const started = Date.now()
+    try {
+      const result = await apiChat({ system: 'You are a connection check. Reply with exactly the word asked for.', prompt: 'Reply with the single word READY.', timeoutMs: 60_000 })
+      forgetUsage('api')
+      const ok = /\bREADY\b/i.test(result.text)
+      return { ok, message: ok ? 'answered' : `answered "${result.text.slice(0, 80)}"`, model: getSettings().apiModel ?? undefined, seconds: (Date.now() - started) / 1000, costUsd: result.costUsd }
+    } catch (err) {
+      return { ok: false, message: (err as Error).message, seconds: (Date.now() - started) / 1000 }
+    }
   })
   // LM Studio (a model on this computer, for background jobs): only ever the saved address,
   // so a remote screen can't make VibeApp reach other places.
@@ -1568,9 +1591,9 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     if (projectId && !only) throw new Error(`No project called "${projectId}".`)
     const usage = usageByProject(memoryDb(), since).filter((u) => !only || u.projectId === only.id)
     const plans: string[] = []
-    for (const cli of ['claude', 'codex', 'cline'] as const) {
+    for (const cli of ['claude', 'codex', 'api'] as const) {
       const u = await getUsage(cli).catch(() => null)
-      const name = cli === 'claude' ? 'Claude' : cli === 'codex' ? 'Codex' : 'ClinePass'
+      const name = cli === 'claude' ? 'Claude' : cli === 'codex' ? 'Codex' : 'API model spending'
       for (const w of u?.windows ?? []) plans.push(`${name} ${w.label} ${w.usedPercent}% used`)
     }
     return buildReport({
@@ -1954,48 +1977,39 @@ function planPrompt(projectId: string, text: string): string {
 }
 
 /**
- * Cline or the local model answers looking only (it can read the project, not change it): a plan or a
- * question when Claude's fader is at Off and the faders put it first. Throws when it can't answer.
+ * The API model or the local model answers looking only (it can read the project, not change it): a
+ * plan or a question when Claude's fader is at Off and the faders put it first. Throws when it can't answer.
  */
-async function lookOnly(agent: 'cline' | 'local', projectId: string, projectPath: string, prompt: string, signal: AbortSignal, emit: (event: VibeEvent) => void): Promise<string> {
-  const memory = { scriptPath: memoryServerScriptPath(), dbPath: memoryDbPath(), projectId, projectPath }
-  if (agent === 'cline') {
-    const result = await runCline(
-      { prompt, mode: 'review', cwd: projectPath, model: await clineModelFor('handoff'), timeoutMs: 10 * 60_000, signal, memory },
-      (activity) => emit({ type: 'delegation_activity', activity })
-    )
-    recordUsage(projectId, 'takeover', 'cline', result.usage)
-    if (!result.text.trim()) throw new Error(result.error || 'Cline returned nothing.')
-    return result.text.trim()
-  }
+async function lookOnly(agent: 'api' | 'local', projectId: string, projectPath: string, prompt: string, signal: AbortSignal, emit: (event: VibeEvent) => void): Promise<string> {
   const result = await runLocalAgent({
     task: prompt,
+    via: agent,
     readOnly: true,
     cwd: projectPath,
     signal,
     timeoutMs: 10 * 60_000,
-    scaleToSpeed: true,
+    scaleToSpeed: agent === 'local',
     recall: (query) => localRecall(projectId, query),
     onActivity: (activity) => emit({ type: 'delegation_activity', activity })
   })
-  recordUsage(projectId, 'takeover', 'lmstudio', result.usage)
-  if (!result.ok || !result.text.trim()) throw new Error(result.error || 'The local model returned nothing.')
+  recordUsage(projectId, 'takeover', agent === 'api' ? 'api' : 'lmstudio', result.usage)
+  if (!result.ok || !result.text.trim()) throw new Error(result.error || `The ${agent === 'api' ? 'API' : 'local'} model returned nothing.`)
   return result.text.trim()
 }
 
-/** Cline or the local model makes the plan (read-only) when Claude's fader is at Off and the faders put it first. */
-async function runHelperPlan(agent: 'cline' | 'local', session: ReturnType<typeof getOrCreateSession>, projectId: string, projectPath: string, text: string): Promise<void> {
+/** The API model or the local model makes the plan (read-only) when Claude's fader is at Off and the faders put it first. */
+async function runHelperPlan(agent: 'api' | 'local', session: ReturnType<typeof getOrCreateSession>, projectId: string, projectPath: string, text: string): Promise<void> {
   const emit = (event: VibeEvent): void => void session.emit('event', event)
   const abort = new AbortController()
   takeovers.set(projectId, abort)
   const name = LEADER_NAMES[agent]
   const toolUseId = `${agent}-plan-${Date.now()}`
   try {
-    emit({ type: 'route', label: `Planned by ${name === 'The local model' ? 'the local model' : name}`, reason: "Claude's fader is at Off; nothing changes until you approve" })
+    emit({ type: 'route', label: `Planned by ${name.replace(/^The /, 'the ')}`, reason: "Claude's fader is at Off; nothing changes until you approve" })
     emit({
       type: 'tool_call',
       toolUseId,
-      name: agent === 'cline' ? 'mcp__vibe_tools__run_cline_subtask' : 'mcp__vibe_tools__run_local_subtask',
+      name: agent === 'api' ? 'mcp__vibe_tools__run_api_subtask' : 'mcp__vibe_tools__run_local_subtask',
       input: { prompt: text },
       friendlyLabel: `${name} is planning (looking only, changing nothing)`
     })
@@ -2233,14 +2247,14 @@ function runAsk(
           noteClaudeLimit(null)
         }
       }
-      // Claude is out: whoever leads answers instead, read-only (Codex unless the faders put Cline or the local model first).
+      // Claude is out: whoever leads answers instead, read-only (Codex unless the faders put the API model or the local model first).
       const choice = answer ? null : await chooseLeader(projectId)
       if (choice && 'problem' in choice) throw new Error(choice.problem)
       const helper: HelperRoute | undefined = choice && 'leader' in choice ? choice.leader : undefined
-      if (!answer && (helper === 'cline' || helper === 'local')) {
+      if (!answer && (helper === 'api' || helper === 'local')) {
         const text2 = await lookOnly(helper, projectId, projectPath, `${system}\n\n${prompt}`, abort.signal, emit)
         answer = { text: text2 } as typeof answer
-        emit({ type: 'route', label: `Answered by ${helper === 'cline' ? 'Cline' : 'the local model'}`, reason: "Claude's fader is at Off" })
+        emit({ type: 'route', label: `Answered by ${helper === 'api' ? 'the API model' : 'the local model'}`, reason: "Claude's fader is at Off" })
       }
       if (!answer) {
         // Claude is out: Codex answers instead, read-only.
@@ -2339,20 +2353,20 @@ function observeRequestLog(projectId: string, event: VibeEvent): void {
   try {
     const db = memoryDb()
     const since = recorder.startedAt.toISOString()
-    const row = recorder.finish(codexUsageSince(db, projectId, since), agentUsageSince(db, projectId, since, 'cline'))
+    const row = recorder.finish(codexUsageSince(db, projectId, since), agentUsageSince(db, projectId, since, 'api'))
     // Who carried out its hand-offs comes from their records: a routed hand-off's agent is only known there.
     const agents = handoffAgentsSince(db, projectId, since)
     if (row.mode !== 'takeover') {
       const tools = { ...row.tools }
       delete tools.handoff
-      delete tools.cline
+      delete tools.api
       delete tools.local
       if (agents.codex) tools.handoff = agents.codex
-      if (agents.cline) tools.cline = agents.cline
+      if (agents.api) tools.api = agents.api
       if (agents.local) tools.local = agents.local
       row.tools = tools
-      // Every agent's hand-offs (it counted only Codex's, so Cline and local-model work showed 0).
-      row.handoffs = (agents.codex ?? 0) + (agents.cline ?? 0) + (agents.local ?? 0)
+      // Every agent's hand-offs (it counted only Codex's, so other agents' work showed 0).
+      row.handoffs = (agents.codex ?? 0) + (agents.api ?? 0) + (agents.local ?? 0)
     }
     row.builtBy = [...(row.tools.edit ? ['claude'] : []), ...Object.keys(agents)]
     row.review = takeReviewNote(projectId)
@@ -2609,7 +2623,7 @@ function wireSessionEvents(
           noteChangedPlugins(projectId, files, getSender)
         })
         if (finished && getSettings().autoMemory) {
-          // On Cline when it's set up, otherwise Haiku if Claude has room.
+          // On the local or API model when one is set up, otherwise Haiku if Claude has room.
           Promise.all([helpersAllowed(), changed])
             .then(async ([allowed, files]) => {
               try {
