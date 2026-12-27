@@ -53,6 +53,7 @@ test('a new pairing code can be made at any time', () => {
 test('read-only connections can only read; remote settings stay on the computer', () => {
   assert.equal(checkRemoteCall('vibe:project:list', [], true).allowed, true)
   assert.equal(checkRemoteCall('vibe:chat:loadTranscript', ['p'], true).allowed, true)
+  assert.equal(checkRemoteCall('vibe:hostInfo', [], true).allowed, true)
   assert.equal(checkRemoteCall('vibe:chat:send', ['p', 'path', 'hi'], true).allowed, false)
   assert.equal(checkRemoteCall('vibe:secrets:set', ['p', 'K', 'v'], true).allowed, false)
   assert.equal(checkRemoteCall('vibe:chat:send', ['p', 'path', 'hi'], false).allowed, true)

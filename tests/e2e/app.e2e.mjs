@@ -17,7 +17,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, hostname, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { pruneCodexTrust, removeTempRoot, useTempRoot } from '../../scripts/test-cleanup.mjs'
@@ -2049,7 +2049,8 @@ try {
       await waitFor(`/Ready: e2e\\/coder on Custom/.test(document.querySelector('${box}').innerText)`, 'ready', 10_000)
       await click('Test the API model', `${box} button`)
       await waitFor(`/It answered \\(cost \\$0\\.0001\\)/.test(document.querySelector('${box}').innerText)`, 'the test answer', 15_000)
-      await waitFor(`[...document.querySelectorAll('.usage-meter-name')].some((n) => n.textContent === 'API')`, 'the API spending meter', 15_000)
+      await waitFor(`[...document.querySelectorAll('.usage-meter-name')].some((n) => n.textContent === 'Custom')`, 'the API spending meter, named after its service', 15_000)
+      await waitFor(`document.querySelector('.usage-meter-model')?.textContent === 'coder'`, 'the model on the meter', 5000)
       await shot('api-settings')
     } finally {
       await evaluate(`window.vibe.api.setKey('custom', null)`).catch(() => undefined)
@@ -2198,12 +2199,23 @@ try {
   })
 
   let previewUrl = ''
+  await step('the footer names the computer Starwright runs on, with its address', async () => {
+    await click('Projects', '.app-nav-tabs button')
+    await waitFor(`!!document.querySelector('.app-footer-host')`, 'the computer in the footer', 15_000)
+    const text = await evaluate(`document.querySelector('.app-footer-host').innerText`)
+    if (!text.includes(hostname())) throw new Error(`no computer name: ${text}`)
+    const ips = Object.values(networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address)
+    if (ips.length && !ips.some((ip) => text.includes(ip))) throw new Error(`no address: ${text}`)
+    console.log(`  (${text.replace(/\s+/g, ' ')})`)
+    await shot('footer')
+  })
+
   await step('on a phone-sized screen: nothing runs off the side, and each screen is captured', async () => {
     await evaluate(`window.vibe.settings.update({ lmStudioHelpers: true })`)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await sleep(800)
     // A third meter, as with the API model: five things in the top row must still fit.
-    await evaluate(`(() => { const m = document.querySelector('.usage-meter:not(.local-model)'); if (!m) return; const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').textContent = 'API'; m.after(c) })()`)
+    await evaluate(`(() => { const m = document.querySelector('.usage-meter:not(.local-model)'); if (!m) return; const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').outerHTML = '<span class="usage-meter-api"><span class="usage-meter-name">OpenCode Go</span><span class="usage-meter-model">deepseek-v4.1-flash</span></span>'; m.after(c) })()`)
     // Anything wider than the screen (the page would scroll sideways), by its class.
     const overflow = `[...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && getComputedStyle(e).position !== 'fixed' && !e.closest('.app-nav-tabs, .chat-header-actions, pre, .md table, .file-code') }).slice(0, 8).map((e) => (e.className || e.tagName) + ' ' + Math.round(e.getBoundingClientRect().right)).join(', ')`
     const problems = []
@@ -2274,7 +2286,7 @@ try {
       // An API meter and the Remote badge, as on a computer reached through Remote access.
       await evaluate(`(() => {
         const m = document.querySelector('.usage-meter:not(.local-model)')
-        if (m) { const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').textContent = 'API'; m.after(c) }
+        if (m) { const c = m.cloneNode(true); c.classList.add('e2e-fake-meter'); c.querySelector('.usage-meter-name').outerHTML = '<span class="usage-meter-api"><span class="usage-meter-name">OpenCode Go</span><span class="usage-meter-model">deepseek-v4.1-flash</span></span>'; m.after(c) }
         const tabs = document.querySelector('.app-nav-tabs')
         const badge = document.createElement('span'); badge.className = 'remote-indicator e2e-fake-meter'; badge.textContent = '📡 Remote'; tabs.after(badge)
       })()`)

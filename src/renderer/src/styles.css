@@ -160,6 +160,16 @@ button.active,
   margin-right: auto;
 }
 
+.app-footer-host {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .app-nav-tabs {
   display: flex;
   gap: 0.5rem;
@@ -1241,7 +1251,8 @@ textarea {
   box-shadow: 0 0 6px rgba(229, 72, 77, 0.6);
 }
 
-.local-model-text {
+.local-model-text,
+.usage-meter-api {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1249,7 +1260,8 @@ textarea {
   min-width: 0;
 }
 
-.local-model-name {
+.local-model-name,
+.usage-meter-model {
   max-width: 9rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3440,6 +3452,13 @@ textarea {
 
 .app-nav.compact .usage-meter .usage-bar-row {
   gap: 0;
+}
+
+/* The API model's service and model, each cut short to fit its tile. */
+.app-nav.compact .usage-meter-api .usage-meter-name,
+.app-nav.compact .usage-meter-model {
+  max-width: 100%;
+  white-space: nowrap;
 }
 
 /* The equalizer as its bars alone, and the local model as its light and name. */

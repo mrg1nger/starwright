@@ -191,6 +191,8 @@ export function apiUsageSnapshot(settings: AppSettings = getSettings()): UsageSn
     cli: 'api',
     status: 'ok',
     plan: `${status.providerName} · ${settings.apiModel}`,
+    service: status.providerName,
+    model: settings.apiModel,
     windows: [{ label: 'Month', usedPercent: limit > 0 ? Math.min(100, Math.round((status.spent / limit) * 1000) / 10) : 0, resetsAt: nextMonth }],
     message: `${dollars(status.spent)} spent this month${limit > 0 ? ` of ${dollars(limit)}` : ' (no limit set)'}`,
     fetchedAt: Date.now()

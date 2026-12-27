@@ -1,4 +1,5 @@
-import { useId } from 'react'
+import { useEffect, useId, useState } from 'react'
+import type { HostInfo } from '@shared/types'
 
 export const ORG_NAME = 'RedAstra Labs'
 export const ORG_URL = 'https://redastralabs.com'
@@ -64,7 +65,35 @@ const LicenseIcon = () => (
   </svg>
 )
 
-/** Org, website, source and licence along the bottom of every screen. */
+const ComputerIcon = () => (
+  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="4" width="20" height="13" rx="2" />
+    <path d="M8 21h8M12 17v4" />
+  </svg>
+)
+
+/** Which computer this Starwright runs on, and where to reach it. */
+function HostLabel() {
+  const [host, setHost] = useState<HostInfo>()
+  useEffect(() => {
+    const load = (): void => void window.vibe.hostInfo().then(setHost).catch(() => undefined)
+    load()
+    // The address can change while the app is open.
+    const timer = setInterval(load, 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  if (!host) return null
+  return (
+    <span className="app-footer-host" title="The computer Starwright is running on">
+      <ComputerIcon />
+      <strong>{host.name}</strong>
+      {host.address && <span>{host.address}</span>}
+      {host.dnsName && <span className="app-footer-dns">{host.dnsName}</span>}
+    </span>
+  )
+}
+
+/** Org, host computer, website, source and licence along the bottom of every screen. */
 export function AppFooter() {
   return (
     <footer className="app-footer">
@@ -72,6 +101,7 @@ export function AppFooter() {
         <LogoMark size={12} />
         Starwright {__APP_VERSION__} by {ORG_NAME}
       </span>
+      <HostLabel />
       <a href={ORG_URL} target="_blank" rel="noreferrer">
         <GlobeIcon />
         redastralabs.com

@@ -2,6 +2,11 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.54.0 (2026-12-27)
+
+- **The footer says which computer this is.** It shows the name of the computer Starwright runs on, its network address and, when Tailscale is connected, its Tailscale name. From a phone or another computer it still shows the computer running Starwright, not the one you're holding.
+- **The API meter says what it's for.** At the top, the API model's usage shows the service and the model in use (for example OpenCode Go, deepseek-v4.1-flash) instead of just "API", and follows when you change them.
+
 ## 0.53.1 (2026-12-26)
 
 - **Every model shows in the API model's list.** The Model box only suggested models matching what was already in it, so with OpenCode Go (which starts on Kimi K3) only the Kimi models showed. It's now a dropdown of every model the service lists, with each one's price and context; **Other model…** lets you type an id the service doesn't list.

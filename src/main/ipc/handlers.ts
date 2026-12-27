@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { applyRemoteSettings } from '../remote/server'
+import { hostInfo } from '../hostInfo'
 import { backgroundBringingIn, getBackground, initBackground, resolveBackground, startBackground, stopBackground } from '../background/backgroundJobs'
 import { chooseBackgroundAgent, reviewBackground, runBackgroundHelper } from '../background/runHelper'
 import type { BackgroundChoice, RunRecipe, RunResult } from '@shared/types'
@@ -251,6 +252,7 @@ function providerId(raw: unknown): ApiProviderId {
 
 export function registerIpcHandlers(getSender: () => WebContents | undefined): void {
   ipc.handle('vibe:ping', () => 'pong')
+  ipc.handle('vibe:hostInfo', () => hostInfo())
 
   ipc.handle('vibe:auth:check', async (_event, cli: CliName) => {
     return cli === 'claude' ? checkClaudeStatus() : checkCodexStatus()

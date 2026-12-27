@@ -243,6 +243,7 @@ export function ensureApiToken(url: string, ca?: string): void {
 /** Actions that only read. A read-only device (or a read-only server) may call only these. */
 const READ_CHANNELS = new Set([
   'vibe:ping',
+  'vibe:hostInfo',
   'vibe:auth:check',
   'vibe:auth:checkNode',
   'vibe:project:list',

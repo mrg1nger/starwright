@@ -36,6 +36,22 @@ function run(args: string[], timeoutMs: number): Promise<string> {
   })
 }
 
+let lastName: { name?: string; at: number } | undefined
+
+/** This computer's name on the tailnet, if Tailscale is connected. Asked at most every 10 minutes. */
+export async function tailscaleName(): Promise<string | undefined> {
+  if (lastName && Date.now() - lastName.at < 10 * 60_000) return lastName.name
+  let name: string | undefined
+  try {
+    const status = JSON.parse(await run(['status', '--json'], 5_000)) as { BackendState?: string; Self?: { DNSName?: string } }
+    if (status.BackendState === 'Running') name = status.Self?.DNSName?.replace(/\.$/, '') || undefined
+  } catch {
+    // Not installed, or not answering: no name.
+  }
+  lastName = { name, at: Date.now() }
+  return name
+}
+
 async function fetchCert(): Promise<void> {
   let name: string | undefined
   try {

@@ -40,6 +40,7 @@ import type {
   PreviewState,
   ProjectRecord,
   RemoteStatus,
+  HostInfo,
   PublishStatus,
   QuestionAnswers,
   SecretSummary,
@@ -86,6 +87,8 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       host,
 
     ping: (): Promise<string> => ipcRenderer.invoke('vibe:ping'),
+    /** The computer Starwright runs on (not the device showing the screen). */
+    hostInfo: (): Promise<HostInfo> => ipcRenderer.invoke('vibe:hostInfo'),
 
     auth: {
       check: (cli: CliName): Promise<CliStatus> => ipcRenderer.invoke('vibe:auth:check', cli),

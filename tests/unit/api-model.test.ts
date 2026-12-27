@@ -190,6 +190,7 @@ test("this month's limit: once reached, the API model isn't ready and the meter 
   assert.equal(status.ready, false)
   assert.match(status.reason ?? '', /spending limit/)
   const meter = apiUsageSnapshot()
+  assert.deepEqual([meter.service, meter.model], ['Custom', 'moonshotai/kimi-k2'], 'shown as its name')
   assert.equal(meter.cli, 'api')
   assert.equal(meter.windows[0].usedPercent, 100)
   await assert.rejects(apiChat({ system: 's', prompt: 'p' }), /can't be used: this month's spending limit/)

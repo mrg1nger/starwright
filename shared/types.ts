@@ -52,6 +52,9 @@ export interface UsageSnapshot {
   cli: UsageSource
   status: 'ok' | 'unavailable' | 'error'
   plan?: string
+  /** The API model's meter: the service and the model in use, shown as its name. */
+  service?: string
+  model?: string
   windows: UsageWindow[]
   /** Why usage isn't shown (status 'unavailable' or 'error'), or why shown numbers are old. */
   message?: string
@@ -158,6 +161,15 @@ export interface RemoteDevice {
   lastSeen: string | null
   /** Connected right now. */
   online: boolean
+}
+
+/** The computer Starwright runs on. */
+export interface HostInfo {
+  name: string
+  /** Its address on the network; missing when it's offline. */
+  address?: string
+  /** Its Tailscale name, when Tailscale is connected. */
+  dnsName?: string
 }
 
 export interface RemoteStatus {

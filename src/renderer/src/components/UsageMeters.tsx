@@ -147,6 +147,18 @@ function UsageMeters({ statuses, children }: UsageMetersProps) {
     }
   }, [refresh])
 
+  // The API meter names its service and model: it follows a change made anywhere (a phone, another window).
+  useEffect(
+    () =>
+      window.vibe.settings.onChanged(() => {
+        window.vibe.usage
+          .get('api', true)
+          .then((snapshot) => setUsage((prev) => ({ ...prev, api: snapshot })))
+          .catch(() => undefined)
+      }),
+    []
+  )
+
   // Usage moves when a turn finishes (Claude's own work and any Codex
   // delegation inside it), so check again then.
   useEffect(
@@ -185,7 +197,14 @@ function UsageMeters({ statuses, children }: UsageMetersProps) {
             title={tooltip}
             onClick={() => refresh(true)}
           >
-            <span className="usage-meter-name">{name}</span>
+            {cli === 'api' && snapshot?.service ? (
+              <span className="usage-meter-api">
+                <span className="usage-meter-name">{snapshot.service}</span>
+                {snapshot.model && <span className="usage-meter-model">{shortModel(snapshot.model)}</span>}
+              </span>
+            ) : (
+              <span className="usage-meter-name">{name}</span>
+            )}
             {/* On a phone: the least left of its windows, next to the name (the bars lose their numbers). */}
             {snapshot?.status === 'ok' && snapshot.windows.length > 0 && (
               <span className={`usage-meter-least ${levelClass(Math.max(...snapshot.windows.map((w) => w.usedPercent)))}`}>
