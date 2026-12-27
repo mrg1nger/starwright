@@ -11,6 +11,8 @@ interface ApiSettingsProps {
 const perMillion = (n: number): string => (n === 0 ? 'free' : n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`)
 
 /** What a model costs and holds, in a few words: "$0.60 / $2.50 per million tokens · 131k context". */
+const OTHER_MODEL = '__other__'
+
 export function modelFacts(m: ApiModel | undefined): string {
   if (!m) return ''
   const parts = [
@@ -36,6 +38,8 @@ function ApiSettings({ settings, onSettingsChange }: ApiSettingsProps) {
   const [models, setModels] = useState<ApiModel[] | null>(null)
   const [modelsError, setModelsError] = useState<string | null>(null)
   const [modelText, setModelText] = useState(settings.apiModel ?? '')
+  // Type a model id by hand instead of picking from the service's list.
+  const [typingModel, setTypingModel] = useState(false)
   const [url, setUrl] = useState(settings.apiUrl ?? '')
   const [monthText, setMonthText] = useState(String(settings.apiMonthlyLimit))
   const [taskText, setTaskText] = useState(String(settings.apiTaskLimit))
@@ -76,6 +80,7 @@ function ApiSettings({ settings, onSettingsChange }: ApiSettingsProps) {
     setKeyMessage(null)
     setCheck(null)
     setModels(null)
+    setTypingModel(false)
     Promise.all([window.vibe.api.keyStatus(provider.id), window.vibe.api.status()])
       .then(([key, st]) => {
         if (!live) return
@@ -166,6 +171,10 @@ function ApiSettings({ settings, onSettingsChange }: ApiSettingsProps) {
   }
 
   const chosen = models?.find((m) => m.id === settings.apiModel)
+  // A dropdown of what the service lists. (A suggestion list on a text box
+  // only shows ids matching what's already typed, which hid most models.)
+  const sortedModels = [...(models ?? [])].sort((a, b) => a.id.localeCompare(b.id))
+  const pickFromList = !!models && models.length > 0 && !typingModel && (!settings.apiModel || !!chosen)
   const listedPrices = !!chosen?.prices
   const custom = provider.id === 'custom'
 
@@ -240,29 +249,52 @@ function ApiSettings({ settings, onSettingsChange }: ApiSettingsProps) {
 
       <label className="settings-field">
         <span>Model</span>
-        <input
-          className="api-model"
-          list="api-model-list"
-          value={modelText}
-          placeholder={provider.suggested ?? 'model id'}
-          onChange={(e) => setModelText(e.target.value)}
-          onBlur={saveModel}
-          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-        />
-        <datalist id="api-model-list">
-          {(models ?? []).map((m) => (
-            <option key={m.id} value={m.id}>
-              {[m.name, modelFacts(m)].filter(Boolean).join(' · ')}
-            </option>
-          ))}
-        </datalist>
+        {pickFromList ? (
+          <select
+            className="api-model"
+            value={settings.apiModel ?? ''}
+            onChange={(e) => {
+              if (e.target.value === OTHER_MODEL) {
+                setModelText(settings.apiModel ?? '')
+                setTypingModel(true)
+              } else if (e.target.value !== settings.apiModel) {
+                onSettingsChange({ apiModel: e.target.value || null }).then(changed).catch(() => undefined)
+              }
+            }}
+          >
+            {!settings.apiModel && <option value="">Pick a model</option>}
+            {sortedModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id}
+                {[modelFacts(m), m.tools === false ? "can't call tools" : ''].filter(Boolean).map((t) => ` · ${t}`).join('')}
+              </option>
+            ))}
+            <option value={OTHER_MODEL}>Other model…</option>
+          </select>
+        ) : (
+          <span className="api-model-row">
+            <input
+              className="api-model"
+              value={modelText}
+              placeholder={provider.suggested ?? 'model id'}
+              onChange={(e) => setModelText(e.target.value)}
+              onBlur={saveModel}
+              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+            />
+            {models && models.length > 0 && (
+              <button type="button" className="link-button" onClick={() => setTypingModel(false)}>
+                Pick from the list
+              </button>
+            )}
+          </span>
+        )}
         {chosen && <small className="settings-hint">{[chosen.name, modelFacts(chosen)].filter(Boolean).join(' · ')}</small>}
         {chosen?.tools === false && <small className="settings-warn">{provider.name} says this model can't call tools, which the agent needs. Pick another.</small>}
         {models && settings.apiModel && !chosen && <small className="settings-warn">{provider.name} doesn't list {settings.apiModel}; check the name.</small>}
         {modelsError && keyState?.saved && <small className="settings-warn">Couldn't read the model list: {modelsError}</small>}
         {models && (
           <small className="settings-hint">
-            {models.length} model{models.length === 1 ? '' : 's'} offered; type to search.{' '}
+            {models.length} model{models.length === 1 ? '' : 's'} offered.{' '}
             <button type="button" className="link-button" onClick={() => loadModels(true)}>
               Refresh
             </button>

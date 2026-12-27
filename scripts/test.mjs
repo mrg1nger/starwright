@@ -1,6 +1,8 @@
 // Runs VibeApp's tests outside Electron.
 //
 //   npm test                 fast unit tests (no network, no usage)
+//   VIBEAPP_TEST_SHARD=1/4   with npm test: only the first of four groups of test files. The groups
+//                            share nothing, so all four can run at the same time
 //   npm run smoke            smoke tests against the real Claude Code and Codex CLIs
 //                            (needs both logged in; uses a little plan usage, mostly Haiku)
 //   npm run smoke -- takeover   only the smoke files whose name contains "takeover"
@@ -25,19 +27,26 @@ import { pruneCodexTrust, removeTempRoot, useTempRoot } from './test-cleanup.mjs
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const kind = ['smoke', 'eval'].includes(process.argv[2]) ? process.argv[2] : 'unit'
 const filter = process.argv[3]
+const [shardN, shardOf] = (process.env.VIBEAPP_TEST_SHARD ?? '').split('/').map(Number)
+if (process.env.VIBEAPP_TEST_SHARD && !(shardN >= 1 && shardN <= shardOf)) {
+  console.error('VIBEAPP_TEST_SHARD should look like 1/4.')
+  process.exit(1)
+}
+const shard = kind === 'unit' && shardOf ? { n: shardN, of: shardOf } : null
 const testDir = join(root, 'tests', kind)
 const outDir = join(root, 'out', 'main')
 
 const files = readdirSync(testDir)
   .filter((f) => f.endsWith('.test.ts') && (!filter || f.includes(filter)))
   .sort()
+  .filter((_, i) => !shard || i % shard.of === shard.n - 1)
 if (!files.length) {
   console.error(`No ${kind} tests${filter ? ` matching "${filter}"` : ''}.`)
   process.exit(1)
 }
 
 // Smoke tests start the memory server, which is built with the app.
-if (kind !== 'unit' && !['memory/memoryServer.cjs', 'cline/clineHook.cjs'].every((f) => existsSync(join(outDir, f)))) {
+if (kind !== 'unit' && !['memory/memoryServer.cjs'].every((f) => existsSync(join(outDir, f)))) {
   console.log('Building the app first (the memory server is part of the build)...')
   const built = spawnSync('npx', ['electron-vite', 'build'], { cwd: root, stdio: 'inherit', shell: true })
   if (built.status !== 0) process.exit(built.status ?? 1)
@@ -92,7 +101,8 @@ try {
     { cwd: root, stdio: 'inherit', env: { ...process.env, ...meaning, VIBEAPP_TEST_DATA: data } }
   )
   if (!(await removeTempRoot(temp))) console.warn(`Couldn't remove all of ${temp} (something still has a file open).`)
-  pruneCodexTrust()
+  // Groups running side by side don't all rewrite Codex's config (unit tests add nothing to it).
+  if (!shard) pruneCodexTrust()
   process.exitCode = run.status ?? 1
 } finally {
   for (const b of bundles) rmSync(b, { force: true })

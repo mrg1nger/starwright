@@ -91,6 +91,15 @@ export interface ApiPrices {
   cached?: number
 }
 
+/**
+ * What the service says a reply cost. OpenCode Go says 0 for everything inside the plan's allowance and
+ * gives the price in `opencode.list_cost`, which is what the spending figure and limits go by.
+ */
+export function reportedCost(usage: { cost?: number; opencode?: { list_cost?: number } } | null | undefined): number | undefined {
+  const listed = usage?.opencode?.list_cost
+  return typeof listed === 'number' && Number.isFinite(listed) ? listed : usage?.cost
+}
+
 /** What a step cost: the service's own figure when it gives one, else tokens × prices (0 when neither is known). */
 export function stepCost(usage: { fresh: number; cached: number; output: number; cost?: number }, prices?: ApiPrices | null): number {
   if (typeof usage.cost === 'number' && Number.isFinite(usage.cost)) return usage.cost

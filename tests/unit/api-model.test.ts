@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apiBase, dollars, stepCost } from '@shared/apiProviders'
+import { apiBase, dollars, reportedCost, stepCost } from '@shared/apiProviders'
 import { fadersOf, leadersInOrder, projectWorkOf } from '@shared/balance'
 import { apiKey, apiKeyStatus, setApiKey } from '../../src/main/api/apiKey'
 import { apiChat, apiModels, apiStatus, apiUsageSnapshot, monthSpend, parseApiModel } from '../../src/main/api/apiService'
@@ -21,7 +21,7 @@ import type { AppSettings } from '@shared/types'
 
 // A stand-in for an OpenAI-style AI service: lists models (OpenRouter's shape, with prices), and
 // answers chat requests from a script, saying what each step cost.
-type Turn = { calls?: [string, Record<string, unknown>][]; say?: string; cost?: number; status?: number; retryAfter?: number }
+type Turn = { calls?: [string, Record<string, unknown>][]; say?: string; cost?: number; listCost?: number; status?: number; retryAfter?: number }
 let script: Turn[] = []
 const seen: { url: string; headers: IncomingHttpHeaders; body: Record<string, unknown> }[] = []
 
@@ -54,7 +54,7 @@ const server = createServer((req, res) => {
       ? { content: '', tool_calls: turn.calls.map(([name, args], i) => ({ id: `c${seen.length}-${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } })) }
       : { content: turn.say }
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ model: 'moonshotai/kimi-k2', choices: [{ message }], usage: { prompt_tokens: 1000, completion_tokens: 100, ...(turn.cost !== undefined ? { cost: turn.cost } : {}) } }))
+    res.end(JSON.stringify({ model: 'moonshotai/kimi-k2', choices: [{ message }], usage: { prompt_tokens: 1000, completion_tokens: 100, ...(turn.cost !== undefined ? { cost: turn.cost } : {}), ...(turn.listCost !== undefined ? { opencode: { list_cost: turn.listCost } } : {}) } }))
   })
 })
 
@@ -87,6 +87,17 @@ test("a step's cost: the service's own figure first, else tokens × prices", () 
   assert.equal(stepCost({ fresh: 1_000_000, cached: 0, output: 0 }, null), 0, 'no prices: not counted')
   assert.equal(dollars(0.0042), '$0.0042')
   assert.equal(dollars(12.5), '$12.50')
+})
+
+test("OpenCode Go says a step cost 0 inside the plan's allowance: its list price is counted", async () => {
+  assert.equal(reportedCost({ cost: 0, opencode: { list_cost: 0.004 } }), 0.004)
+  assert.equal(reportedCost({ cost: 0.02 }), 0.02)
+  assert.equal(reportedCost({}), undefined, 'nothing said: tokens × prices')
+  const before = monthSpend()
+  script = [{ say: 'Done.', cost: 0, listCost: 0.004 }]
+  const result = await runLocalAgent({ task: 'Say done.', via: 'api', cwd: mkdtempSync(join(tmpdir(), 'vibeapp-api-agent-')), fixRounds: 0 })
+  assert.equal(result.costUsd, 0.004)
+  assert.ok(Math.abs(monthSpend() - before - 0.004) < 1e-9)
 })
 
 test("OpenRouter's model list: context, prices per million and whether it calls tools", () => {

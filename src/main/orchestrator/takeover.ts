@@ -13,6 +13,7 @@ import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { apiReady } from './routing'
 import { claudeAtZero, fadersOf, localOnly } from '@shared/balance'
 import { agentSecretEnv, helperSecretsNote } from '../secrets/vault'
+import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent } from '../local/localAgent'
 import { localRecall } from '../delegation/codexTool'
 import { helperTempEnv } from '../delegation/helperTemp'
@@ -341,6 +342,7 @@ async function runOwnAgentTakeover(req: TakeoverRequest, via: 'local' | 'api', a
         .join('\n\n'),
       via,
       lead: true,
+      commandJob: isCommandJob(prompt),
       extensions,
       ask: req.ask ? (command) => req.ask!(Who, command) : undefined,
       cwd: projectPath,

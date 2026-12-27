@@ -93,7 +93,7 @@ test('hand-off records keep the version, the model and the moves; the track reco
   const db = memoryDb()
   const P = 'track-record-project'
   const since = new Date(Date.now() - 60_000).toISOString()
-  const add = (agent: string, kind: string, status: 'done' | 'error', model: string | null, version = '0.21.0', extra: { order?: string; movedDown?: string } = {}) => {
+  const add = (agent: string, kind: string, status: 'done' | 'error', model: string | null, version = '0.53.1', extra: { order?: string; movedDown?: string } = {}) => {
     const id = startHandoff(db, P, agent, 'brief', 'req', { kind, difficulty: 'simple', version, ...extra })
     finishHandoff(db, id, { status, report: 'r', files: [], checksOk: null, model, effort: agent === 'codex' ? 'high' : null })
     return id
@@ -133,7 +133,7 @@ test('hand-off records keep the version, the model and the moves; the track reco
   assert.ok(summary.moved.some((m) => m.route === 'api' && m.kind === 'trk-feature' && m.model === 'model-x'))
   assert.ok(summary.watching.some((m) => m.route === 'local' && m.kind === 'trk-tests' && m.bad === 2))
   const lines = trackLines(summary).join('\n')
-  assert.match(lines, /^## Track record \(last 30 days; 3 bad of an agent's last 5 hand-offs of a kind moves it down; counting since its last fix: Local model from 0\.20\.1\)/)
+  assert.match(lines, /^## Track record \(last 30 days; 3 bad of an agent's last 5 hand-offs of a kind moves it down; counting since its last fix: Local model from 0\.20\.1, API model from 0\.53\.1\)/)
   assert.match(lines, /- Moved down now: .*API model \(model-x\) for trk-feature \(3 of 4\)/)
   assert.match(lines, /- Some bad lately: .*The local model \(qwen\) trk-tests 2 of 3/)
   assert.match(lines, /- Changed who got the task: 1 time; those went to Codex 1 done, 0 failed/)

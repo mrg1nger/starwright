@@ -18,8 +18,10 @@ export const TRACK_DAYS = 30
  * this Starwright version on (older records, with no version, don't count at all).
  * - Local model, 0.20.1: its failures were running out of time, which 0.20.0 (only what fits,
  *   undoing before the next agent) and 0.20.1 (only slow reading hands over) dealt with.
+ * - API model, 0.53.1: all its failures so far were server jobs stopped for changing no project files,
+ *   and a run that used all its steps without being asked for a report.
  */
-export const FIXED_SINCE: Partial<Record<HelperRoute, string>> = { local: '0.20.1' }
+export const FIXED_SINCE: Partial<Record<HelperRoute, string>> = { local: '0.20.1', api: '0.53.1' }
 
 export interface TrackRow {
   status: string

@@ -5,6 +5,7 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import * as z from 'zod/v4'
 import { codexReport, runCodexExec, type CodexExecArgs, type CodexExecResult } from '../cli/codexExec'
+import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent } from '../local/localAgent'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
@@ -372,6 +373,8 @@ export function createCodexDelegationServer(
       extensions,
       cwd: projectPath,
       goNutz: isGoNutzMode(),
+      // Inspecting a server or running checks: no project files to change, so it isn't stopped for that.
+      commandJob: isCommandJob(prompt),
       signal,
       timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
       // A local model writing slowly gets longer (up to 2½ times), instead of running out of time on work it's getting right.

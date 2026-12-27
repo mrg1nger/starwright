@@ -220,6 +220,7 @@ test('stops: a model repeating itself, running out of steps; thinking when asked
   result = await runLocalAgent({ task: 'Search forever.', cwd, maxSteps: 3, thinking: true })
   assert.equal(result.ok, false)
   assert.match(result.error ?? '', /all 3 steps/)
+  assert.match(requests[1].messages.at(-1)!.content, /used nearly all the steps/, 'asked for its report first')
   assert.equal(requests[0].reasoning_effort, undefined, 'thinking when asked for')
 })
 

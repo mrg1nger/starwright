@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.53.1 (2026-12-26)
+
+- **Every model shows in the API model's list.** The Model box only suggested models matching what was already in it, so with OpenCode Go (which starts on Kimi K3) only the Kimi models showed. It's now a dropdown of every model the service lists, with each one's price and context; **Other model…** lets you type an id the service doesn't list.
+- **OpenCode Go's use is counted.** Go reports a cost of 0 for everything inside your plan's allowance, so the spending meter stayed at $0.00 and the spending limits did nothing. Starwright now counts the list price Go gives with each reply. It's an estimate of what the plan covers, not a charge.
+- **Server jobs aren't cut off.** The API model and the local model are asked to stop after 16 commands without changing the project, which catches debugging in circles. It also stopped jobs that are all commands, such as inspecting a server over SSH or running a benchmark. Those now run on, and commands on another machine don't count for any task.
+- **A report before the steps run out.** An agent close to its 60 steps is told so, then asked for its report. Before, it could use them all and leave nothing for the next agent; now work that passes the checks is kept.
+- The API model's track record starts afresh from this version, as those stops had counted against it.
+
 ## 0.53.0 (2026-12-26)
 
 - **OpenCode Go in the API model's list.** Pick **OpenCode Go** in Settings → API model and paste a key from opencode.ai/console to use your Go subscription's open models (Kimi, GLM, DeepSeek, MiniMax, MiMo and others). Only the models Go serves in the format Starwright's agent speaks (Chat Completions) are listed; its Anthropic-format models (Qwen, MiniMax M3) aren't. Each model shows its context and Go's price per million tokens, which Starwright counts against your spending limits as an estimate (Go itself is a monthly plan with its own usage caps). Go asks for a session id on every request, and Starwright sends one per task.

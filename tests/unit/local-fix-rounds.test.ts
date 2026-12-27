@@ -212,6 +212,29 @@ test('asked for its report after making a change that passes the checks: kept, w
   assert.match(ignored.error ?? '', /didn't stop when asked for its report/)
 })
 
+test('a job that is commands (a server to inspect) is not stopped for changing no files, nor are commands on another machine', async () => {
+  const many = Array.from({ length: PROBES_TO_WRAP_UP + 4 }, (_, i) => probe(i))
+  script = [...many, { say: 'The server runs Ubuntu 26.04; everything is healthy.' }]
+  const job = await run(project(1, 1), { commandJob: true })
+  assert.equal(job.ok, true, job.error)
+  assert.equal(job.text, 'The server runs Ubuntu 26.04; everything is healthy.')
+  assert.ok(!requests.some((r) => /commands in a row/.test(r.messages.at(-1)!.content)), 'no note either')
+})
+
+test('nearly out of steps: told so, then asked for its report; work that passes the checks is kept', async () => {
+  const looks = (n: number): Turn[] => Array.from({ length: n }, (_, i) => ({ calls: [['search', { query: `q${i}` }]] }))
+  script = [set(1), ...looks(28), { say: 'Set the value to 1. The docs are left.' }]
+  const result = await run(project(2, 1), { maxSteps: 31 })
+  assert.equal(result.ok, true, result.error)
+  assert.match(result.text, /^Set the value to 1\. The docs are left\.\n\[Starwright asked the local model for this report because it had used nearly all of its 31 steps/)
+  assert.equal(requests.filter((r) => /about 10 steps are left/.test(r.messages.at(-1)!.content)).length, 1)
+
+  script = [...looks(30), { say: 'never reached' }]
+  const ignored = await run(project(1, 1), { maxSteps: 30, fixRounds: 0 })
+  assert.equal(ignored.ok, false)
+  assert.match(ignored.error ?? '', /used all 30 steps without finishing/)
+})
+
 test('with a fifth of its time left, it is asked to finish and report', async () => {
   const cwd = project(1, 1)
   script = [{ calls: [['run_command', { command: 'sleep 4.3' }]] }, { say: 'Found the cause in value.js but ran out of time to change it.' }]

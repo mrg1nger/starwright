@@ -2041,8 +2041,9 @@ try {
       await waitFor(`/accepted it and offers 1 model\./.test(document.querySelector('${box} .api-key').innerText)`, 'the key accepted', 15_000)
       if (readFileSync(join(data, 'api-keys.bin'), 'latin1').includes('sk-e2e-good-key')) throw new Error('the key is readable on disk')
 
-      await fill(`${box} input.api-model`, 'e2e/coder')
-      await evaluate(`document.querySelector('${box} input.api-model').blur()`)
+      // A dropdown of every listed model (a text box's suggestions hid the ones not matching what was typed).
+      await waitFor(`!!document.querySelector('${box} select.api-model option[value="e2e/coder"]')`, 'the model dropdown', 10_000)
+      await evaluate(`(() => { const s = document.querySelector('${box} select.api-model'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'e2e/coder'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
       await waitFor(`/E2E Coder · \\$1\\.00 in \\/ \\$2\\.00 out per million tokens · 66k context/.test(document.querySelector('${box}').innerText)`, "the model's price and context", 10_000)
       if (settingsNow().apiModel !== 'e2e/coder') throw new Error('the model was not saved')
       await waitFor(`/Ready: e2e\\/coder on Custom/.test(document.querySelector('${box}').innerText)`, 'ready', 10_000)

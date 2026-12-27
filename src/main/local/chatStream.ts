@@ -19,6 +19,8 @@ export interface ChatReply {
     prompt_tokens_details?: { cached_tokens?: number }
     /** What the step cost in US dollars, when the service says (OpenRouter does). */
     cost?: number
+    /** OpenCode's own figures: list_cost is the price even when the plan covers it (cost is 0 then). */
+    opencode?: { list_cost?: number }
   }
   error?: { message?: string } | string
 }

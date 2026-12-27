@@ -8,7 +8,8 @@ import { killTree, trackChild } from '../cli/codexExec'
 import { bashPath } from '../deploy/deploy'
 import { countsFromChatUsage, ensureModelLoaded, holdModel, localBase, lmStudioStatus, pickModel, serverName, type ModelReady } from '../cli/lmStudio'
 import { localServerModel, localServerOf, modelLabel } from '@shared/localServer'
-import { apiBase, apiProviderOf, dollars, stepCost, type ApiPrices } from '@shared/apiProviders'
+import { apiBase, apiProviderOf, dollars, reportedCost, stepCost, type ApiPrices } from '@shared/apiProviders'
+import { runsElsewhere } from './commandJob'
 import { addSpend, apiHeaders, apiModelInfo, apiStatus } from '../api/apiService'
 import { apiKey } from '../api/apiKey'
 import { getSettings } from '../settings/store'
@@ -51,6 +52,8 @@ export interface LocalAgentRun {
   scaleToSpeed?: boolean
   /** Searches Starwright's memory (this project and the global facts): offered as the recall tool when given. Read-only. */
   recall?: (query: string) => Promise<string>
+  /** The task is commands rather than edits (isCommandJob): running many without changing the project is the work, not a loop. */
+  commandJob?: boolean
   /** Most model turns before it's stopped. */
   maxSteps?: number
   /** Let the model think before each step. Off by default: on the eval (2026-11-14) it scored the same at about half the speed. */
@@ -729,14 +732,24 @@ export const MAX_FIX_ROUNDS = 3
  */
 export const PROBES_NOTED = 10
 export const PROBES_TO_WRAP_UP = 16
+/**
+ * Steps left when it's told they're running out, so it can finish what matters (runs with enough
+ * steps for that). With one step to spare it's asked for its report: on Lazarus (2026-12-26) a run
+ * used all 60 and ended with none.
+ */
+export const STEPS_LEFT_NOTED = 10
 /** With this share of its time left, it's asked to finish and report. */
 export const WRAP_UP_TIME_SHARE = 0.2
 
-export function wrapUpPrompt(why: 'probing' | 'time', minutesLeft?: number): string {
+type WrapUp = 'probing' | 'time' | 'steps'
+
+export function wrapUpPrompt(why: WrapUp, minutesLeft?: number): string {
   const reason =
-    why === 'time'
-      ? `Your time for this task is nearly up (about ${minutesLeft ?? 1} minute${minutesLeft === 1 ? '' : 's'} left).`
-      : `You have run ${PROBES_TO_WRAP_UP} commands in a row without changing the project.`
+    why === 'steps'
+      ? 'You have used nearly all the steps this task gets.'
+      : why === 'time'
+        ? `Your time for this task is nearly up (about ${minutesLeft ?? 1} minute${minutesLeft === 1 ? '' : 's'} left).`
+        : `You have run ${PROBES_TO_WRAP_UP} commands in a row without changing the project.`
   return `${reason} Stop here, without calling any more tools. Reply with your final report: what you changed, file by file, what still fails, and what you found out (the cause, or your best explanation and what you ruled out), so the next agent can carry on from there.`
 }
 /** How much of a failing test run it is shown: enough for the failures themselves. */
@@ -924,9 +937,10 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   let fixes = 0
   /** It has changed or run something since its work was last sent back. */
   let acted = false
-  /** Asked to stop and report: it ran command after command without changing the project, or its time is nearly up. */
-  let wrapUp: 'probing' | 'time' | undefined
-  /** run_command calls since it last changed a project file (scratch files don't count). */
+  /** Asked to stop and report: it ran command after command without changing the project, or its time or steps are nearly up. */
+  let wrapUp: WrapUp | undefined
+  let stepsNoted = false
+  /** run_command calls since it last changed a project file (scratch files don't count; nor do commands on another machine). */
   let probes = 0
   /**
    * The model says it's done: the checks on what it changed. Either its report is accepted (with a
@@ -958,7 +972,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const wrappedUp = async (said: string, step: number): Promise<LocalAgentResult> => {
     // Only looking: what it found is the answer, however it got there.
     if (run.readOnly) return { ok: true, text: said, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes, ...(api ? { costUsd } : {}) }
-    const why = wrapUp === 'time' ? 'its time was nearly up' : `it ran ${PROBES_TO_WRAP_UP} commands in a row without changing the project`
+    const why = wrapUp === 'time' ? 'its time was nearly up' : wrapUp === 'steps' ? `it had used nearly all of its ${maxSteps} steps` : `it ran ${PROBES_TO_WRAP_UP} commands in a row without changing the project`
     const kept = [...changed].filter((f) => !looksLeftOver(f))
     if (!kept.length) return fail(`The local model didn't finish: Starwright asked for its report because ${why}.`, step, model, said)
     const verdict = [...changed].some((f) => CODE_FILE.test(f))
@@ -1011,6 +1025,15 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       wrapUp = 'time'
       emit({ step: 'tool', text: 'Time is nearly up: asked the local model for its report', ok: false })
       messages.push({ role: 'user', content: wrapUpPrompt('time', Math.max(1, Math.round(left / 60_000))) })
+    }
+    // Nearly out of steps: first a word, then its report, with one step to spare for an empty reply.
+    if (!wrapUp && !stuckOn && step > 1 && step >= maxSteps - 1) {
+      wrapUp = 'steps'
+      emit({ step: 'tool', text: 'Its steps are nearly used up: asked the local model for its report', ok: false })
+      messages.push({ role: 'user', content: wrapUpPrompt('steps') })
+    } else if (!wrapUp && !stuckOn && !stepsNoted && maxSteps >= STEPS_LEFT_NOTED * 3 && step > maxSteps - STEPS_LEFT_NOTED) {
+      stepsNoted = true
+      messages.push({ role: 'user', content: `(Starwright: about ${STEPS_LEFT_NOTED} steps are left for this task. Finish what matters most, check it, and write your report.)` })
     }
     // Only a later step with the context more than half full, and nothing trimmed since, is held to the limit.
     const watched = step > 1 && lastFull > 0.5 && !trimmedBefore
@@ -1083,7 +1106,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     usage.output += counts.output
     usage.steps = step
     if (api) {
-      const cost = stepCost({ ...counts, cost: reply.usage?.cost }, endpoint.prices)
+      const cost = stepCost({ ...counts, cost: reportedCost(reply.usage) }, endpoint.prices)
       costUsd += cost
       addSpend(cost)
       if (taskLimit > 0 && costUsd >= taskLimit) {
@@ -1159,7 +1182,11 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     // Asked for its report and still working: its time or its leeway has gone.
     if (wrapUp) {
       return fail(
-        wrapUp === 'time' ? `The local model ran out of time (it kept working when asked for its report).` : `The local model kept running commands without changing the project, and didn't stop when asked for its report.`,
+        wrapUp === 'time'
+          ? `The local model ran out of time (it kept working when asked for its report).`
+          : wrapUp === 'steps'
+            ? `The local model used all ${maxSteps} steps without finishing (it kept working when asked for its report).`
+            : `The local model kept running commands without changing the project, and didn't stop when asked for its report.`,
         step,
         model,
         said
@@ -1209,6 +1236,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
       }
       const outcome = await runTool(call.function.name, args, run)
+      /** A command that counts towards being asked to wrap up. */
+      let counted = false
       if (outcome.activity.ok && edits) {
         const full = projectPath(run.cwd, args.path)
         const rel = full ? relative(run.cwd, full).replace(/\\/g, '/') : ''
@@ -1217,12 +1246,13 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         acted = true
       } else if (call.function.name === 'run_command') {
         acted = true
-        probes++
+        counted = !run.commandJob && !runsElsewhere(String(args.command ?? ''))
+        if (counted) probes++
       }
       if (outcome.blocked) blocked.push(outcome.blocked)
       emit(outcome.activity)
       let note = repeats === 2 ? '\n(You have made this exact call three times. Try something different.)' : ''
-      if (call.function.name === 'run_command' && probes === PROBES_NOTED && !wrapUp) {
+      if (counted && probes === PROBES_NOTED && !wrapUp) {
         note += `\n(Starwright: that's ${PROBES_NOTED} commands in a row without a change to the project. If you know the fix, make it now. If you don't, stop and write your report: what you found and your best explanation, so the next agent can carry on.)`
       }
       const name = call.function.name

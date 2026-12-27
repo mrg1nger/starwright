@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { randomUUID } from 'crypto'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { apiBase, apiProviderOf, dollars, stepCost, type ApiPrices } from '@shared/apiProviders'
+import { apiBase, apiProviderOf, dollars, reportedCost, stepCost, type ApiPrices } from '@shared/apiProviders'
 import type { ApiModel, ApiStatus, AppSettings, UsageSnapshot } from '@shared/types'
 import { getSettings } from '../settings/store'
 import { apiKey } from './apiKey'
@@ -230,11 +230,11 @@ export async function apiChat(input: { system: string; prompt: string; timeoutMs
   })
   const body = (await res.json().catch(() => null)) as {
     choices?: { message?: { content?: string | null } }[]
-    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number }
+    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number; opencode?: { list_cost?: number } }
     error?: { message?: string } | string
   } | null
   const counts = countsFromChatUsage(body?.usage)
-  const costUsd = stepCost({ ...counts, cost: body?.usage?.cost }, (await apiModelInfo(settings)).prices)
+  const costUsd = stepCost({ ...counts, cost: reportedCost(body?.usage) }, (await apiModelInfo(settings)).prices)
   addSpend(costUsd)
   if (!res.ok || body?.error) {
     const said = typeof body?.error === 'string' ? body.error : (body?.error?.message ?? `HTTP ${res.status}`)
