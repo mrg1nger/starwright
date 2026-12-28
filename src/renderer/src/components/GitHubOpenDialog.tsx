@@ -168,7 +168,7 @@ function GitHubOpenDialog({ onOpen, onClose, relink }: GitHubOpenDialogProps) {
           <p className="modal-muted">
             {relink
               ? `Pick the repository “${relink.name}” is in. It's downloaded here and linked, so its memory, chats, notes and to-dos carry on.`
-              : `Your repositories${account.login ? ` on ${account.login}` : ''}. Pick one to download it here and open it as a project. It keeps itself backed up to GitHub after each request (you can turn that off in Publish).`}
+              : `Your repositories${account.login ? ` on ${account.login}` : ''}. Pick one to download it here and open it as a project. It keeps itself backed up to GitHub after each request (you can turn that off with the project's GitHub button).`}
           </p>
           <input
             className="github-filter"

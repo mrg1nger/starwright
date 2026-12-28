@@ -112,7 +112,7 @@ export async function startBackground(projectId: string, projectPath: string, in
   if (jobs.has(projectId)) throw new Error('A background to-do is already running in this project. One at a time for now.')
   if (!existsSync(projectPath)) throw new Error("This project's folder isn't on this computer.")
   await git(projectPath, ['rev-parse', '--verify', '-q', 'HEAD']).catch(() => {
-    throw new Error('Background to-dos need the project to have at least one git commit (Publish or Backup makes one).')
+    throw new Error('Background to-dos need the project to have at least one git commit (Checkpoint or a GitHub backup makes one).')
   })
   const agent = await deps.chooseAgent(projectId)
   if (agent !== 'codex' && agent !== 'api') throw new Error(agent)

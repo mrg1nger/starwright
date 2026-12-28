@@ -56,7 +56,6 @@ import {
   setSdkSessionId,
   getProject,
   setGoNutzMode,
-  setDeployUrl,
   setGitHubAutoBackup,
   removeProject,
   relocateProject,
@@ -237,11 +236,7 @@ import { refreshPath } from '../env/freshPath'
 import {
   publishStatus,
   publishToGitHub,
-  ghLoginSessionOptions,
-  vercelDeploySessionOptions,
-  vercelLoginSessionOptions,
-  parseVercelLoginUrl,
-  parseVercelUrl
+  ghLoginSessionOptions
 } from '../publish/publish'
 
 /** A provider id from the screen, checked against the list. */
@@ -1311,7 +1306,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     postChatEvent(projectId, event, getSender)
   }
   async function backupToGitHub(projectId: string, projectPath: string): Promise<string> {
-    if (!(await githubUrl(projectPath))) throw new Error('This project has no GitHub copy yet: make one in Publish.')
+    if (!(await githubUrl(projectPath))) throw new Error('This project has no GitHub copy yet: make one with the GitHub button.')
     const message = `Backup: ${await suggestCheckpointMessage(projectPath).catch(() => 'latest work')}`
     try {
       const pushed = await uploadToGitHub(projectId, projectPath, message)
@@ -1673,47 +1668,6 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   )
   ipc.handle('vibe:publish:ghInstall', () => wireInstallSession(startGhInstallSession()))
   ipc.handle('vibe:publish:ghLogin', () => wireInstallSession(startTerminalSession(ghLoginSessionOptions())))
-
-  ipc.handle('vibe:publish:vercelLogin', async () => {
-    const session = startTerminalSession(await vercelLoginSessionOptions())
-    // Open the sign-in page for the user instead of making them copy the
-    // link out of the terminal.
-    let output = ''
-    let opened = false
-    session.on('data', (data: string) => {
-      if (opened) return
-      output += data
-      const url = parseVercelLoginUrl(output)
-      if (url) {
-        opened = true
-        shell.openExternal(url)
-      }
-    })
-    return wireInstallSession(session)
-  })
-
-  const deployResults = new Map<string, string | null>()
-  ipc.handle(
-    'vibe:publish:vercel',
-    async (_event, projectId: string, projectPath: string, includeSecrets: boolean) => {
-      const session = startTerminalSession(await vercelDeploySessionOptions(projectId, projectPath, includeSecrets))
-      let output = ''
-      session.on('data', (data: string) => {
-        output = (output + data).slice(-200_000)
-      })
-      session.once('exit', (exitCode: number) => {
-        const url = exitCode === 0 ? parseVercelUrl(output) : null
-        if (url) setDeployUrl(projectId, url)
-        deployResults.set(session.id, url)
-      })
-      return wireInstallSession(session)
-    }
-  )
-  ipc.handle('vibe:publish:vercelResult', (_event, sessionId: string) => {
-    const url = deployResults.get(sessionId) ?? null
-    deployResults.delete(sessionId)
-    return url
-  })
 }
 
 function describePicked(picked: PickedElement): string {

@@ -657,12 +657,7 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
         options: { name: string; visibility: 'private' | 'public' }
       ): Promise<string> => ipcRenderer.invoke('vibe:publish:github', projectId, projectPath, options),
       ghInstall: (): Promise<string> => ipcRenderer.invoke('vibe:publish:ghInstall'),
-      ghLogin: (): Promise<string> => ipcRenderer.invoke('vibe:publish:ghLogin'),
-      vercelLogin: (): Promise<string> => ipcRenderer.invoke('vibe:publish:vercelLogin'),
-      vercel: (projectId: string, projectPath: string, includeSecrets: boolean): Promise<string> =>
-        ipcRenderer.invoke('vibe:publish:vercel', projectId, projectPath, includeSecrets),
-      vercelResult: (sessionId: string): Promise<string | null> =>
-        ipcRenderer.invoke('vibe:publish:vercelResult', sessionId)
+      ghLogin: (): Promise<string> => ipcRenderer.invoke('vibe:publish:ghLogin')
     },
 
     update: {

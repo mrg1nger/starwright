@@ -125,10 +125,9 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
 
 - **One-click Deploy.** Claude writes the deploy recipe once, from how you've deployed before, and you check it. After that, Starwright runs it without AI, with a site check and optional rollback.
 - **Schedules** run a request, a deploy or a site check on a timetable: at a time of day, every few hours, or after each deploy. Each one has a daily cap and a usage guard.
-- **GitHub and Vercel.**
+- **GitHub.**
   - Back up to GitHub, automatically after each request if you like.
   - Pick up newer work from another computer.
-  - Publish to Vercel.
 - **Notifications:** Windows notifications, phone alerts through the free [ntfy](https://ntfy.sh) app, and a system tray mode.
 
 ---

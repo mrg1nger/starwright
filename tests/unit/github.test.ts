@@ -104,7 +104,7 @@ test('back up to GitHub, and the other computer sees the newer work and gets it'
   assert.deepEqual(await getLatest('pb', b), { status: 'up_to_date' })
 })
 
-test('the last backup time is kept with the project, so Publish still shows it after a restart', async () => {
+test('the last backup time is kept with the project, so the GitHub window still shows it after a restart', async () => {
   const { recordProjectOpened, getProject } = await import('../../src/main/projects/store')
   const project = recordProjectOpened(a)
   writeFileSync(join(a, 'a.txt'), 'one\ntwo\nthree\n')

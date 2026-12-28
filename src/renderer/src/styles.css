@@ -2060,12 +2060,6 @@ textarea {
   font-family: Consolas, monospace;
 }
 
-.publish-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.9rem;
-}
-
 .publish-card {
   display: flex;
   flex-direction: column;
@@ -2097,11 +2091,6 @@ textarea {
 
 .publish-link a {
   color: var(--accent);
-}
-
-.publish-link button {
-  padding: 0.15rem 0.5rem;
-  font-size: 0.75rem;
 }
 
 .github-sync-line {
@@ -2276,13 +2265,6 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-
-.publish-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
 }
 
 .chat-header-actions button:disabled {

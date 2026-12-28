@@ -1513,8 +1513,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           <button onClick={() => setDialog('secrets')} title="API keys and passwords for this project">
             🔑 Secrets
           </button>
-          <button onClick={() => setDialog('publish')} disabled={busy}>
-            Publish
+          <button onClick={() => setDialog('publish')} disabled={busy} title="Back this project up to GitHub">
+            GitHub
           </button>
           <button onClick={() => setDialog('deploy')} title="Put this project live with its own deploy steps, with no AI">
             🚀 Deploy

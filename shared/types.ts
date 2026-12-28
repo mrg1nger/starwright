@@ -426,11 +426,9 @@ export interface ProjectRecord {
   lastOpened: string
   sdkSessionId?: string
   goNutzMode?: boolean
-  /** Where the app was last published on Vercel. */
-  deployUrl?: string
   /** Upload to GitHub by itself after each request (once the project has a GitHub copy). Turned on when the copy is made or downloaded in VibeApp. */
   githubAutoBackup?: boolean
-  /** When the last GitHub backup went up (kept across restarts, for Publish). */
+  /** When the last GitHub backup went up (kept across restarts, for the GitHub window). */
   githubLastBackupAt?: string
   /** Its GitHub address (https://github.com/owner/name), noted while its folder is here, for downloading it again elsewhere. */
   githubUrl?: string
@@ -480,14 +478,10 @@ export interface GitHubRepoInfo {
 export interface PublishStatus {
   ghInstalled: boolean
   ghLoggedIn: boolean
-  vercelLoggedIn: boolean
   /** The GitHub repo this project pushes to, if any. */
   githubUrl: string | null
-  deployUrl: string | null
-  secretNames: string[]
   /** Secrets sitting in files that would be uploaded; publishing is blocked until they're gone. */
   leaks: SecretLeak[]
-  nodeInstalled: boolean
 }
 
 export interface CheckpointRecord {

@@ -193,7 +193,7 @@ function ScheduleDialog({ project, onClose, onError, focusId }: ScheduleDialogPr
         </label>
         {form.actionKind === 'github_backup' && (
           <p className="modal-muted">
-            Uploads the project to its GitHub copy (make one in Publish first). Nothing is uploaded when there&apos;s
+            Uploads the project to its GitHub copy (make one with the GitHub button first). Nothing is uploaded when there&apos;s
             nothing new.
           </p>
         )}

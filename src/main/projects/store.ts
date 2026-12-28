@@ -216,11 +216,3 @@ export function setGitHubLastBackup(projectId: string, at: string): void {
   project.githubLastBackupAt = at
   writeStore(data)
 }
-
-export function setDeployUrl(projectId: string, url: string): void {
-  const data = readStore()
-  const project = data.projects.find((p) => p.id === projectId)
-  if (!project) return
-  project.deployUrl = url
-  writeStore(data)
-}

@@ -2210,6 +2210,22 @@ try {
     await shot('footer')
   })
 
+  await step('the GitHub button offers the backup, and no Vercel', async () => {
+    await click('Projects', '.app-nav-tabs button')
+    await click('e2e-game', 'button.project-row')
+    await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+    await click('GitHub', '.chat-header-actions button')
+    try {
+      await waitFor(`!!document.querySelector('.publish-card')`, 'the backup card', 30_000)
+      const text = await evaluate(`document.querySelector('.modal').innerText`)
+      if (!/Back up to GitHub/.test(text) || /vercel|live link/i.test(text)) throw new Error(`GitHub window says: ${text}`)
+      if ((await evaluate(`document.querySelectorAll('.publish-card').length`)) !== 1) throw new Error('more than one card')
+      await shot('github-window')
+    } finally {
+      await pressEscape()
+    }
+  })
+
   await step('on a phone-sized screen: nothing runs off the side, and each screen is captured', async () => {
     await evaluate(`window.vibe.settings.update({ lmStudioHelpers: true })`)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
@@ -2398,7 +2414,7 @@ try {
     await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
   }
 
-  await step('GitHub: with "Back up automatically" on (in Publish), a finished request is uploaded by itself', async () => {
+  await step('GitHub: with "Back up automatically" on (in the GitHub window), a finished request is uploaded by itself', async () => {
     const branch = g(project, 'rev-parse', '--abbrev-ref', 'HEAD')
     // The secrets step leaves a key in a file on purpose, and a backup would (rightly) refuse to upload it.
     rmSync(join(project, 'notes.txt'), { force: true })
@@ -2407,7 +2423,7 @@ try {
     g(project, 'config', `url.${pathToFileURL(hub).href}.insteadOf`, GH)
     g(project, 'remote', 'add', 'origin', GH)
     await reopenProject()
-    await click('Publish', '.chat-header-actions button')
+    await click('GitHub', '.chat-header-actions button')
     await waitFor(`/Back up automatically after each request/.test(document.querySelector('.modal')?.innerText ?? '')`, 'the auto-backup switch', 150_000)
     await click('Back up automatically after each request', '.modal label')
     await waitFor(`window.vibe.github.status(${JSON.stringify(PROJECT_ID)}, ${JSON.stringify(project)}, false).then((s) => s.autoBackup)`, 'auto-backup to be on', 10_000)
@@ -2426,12 +2442,12 @@ try {
     g(other, 'add', '-A')
     otherCommit('Other computer adds a file')
     await reopenProject()
-    await waitFor(`/GitHub has 1 newer checkpoint/.test(document.querySelector('.github-banner')?.innerText ?? '')`, 'the banner', 60_000)
-    if (!/Other computer adds a file/.test(await evaluate(`document.querySelector('.github-banner').innerText`))) throw new Error('the banner should say what the newer work is')
-    await click('Get it', '.github-banner button')
+    await waitFor(`/GitHub has 1 newer checkpoint/.test(document.querySelector('.chat-view .github-banner')?.innerText ?? '')`, 'the banner', 60_000)
+    if (!/Other computer adds a file/.test(await evaluate(`document.querySelector('.chat-view .github-banner').innerText`))) throw new Error('the banner should say what the newer work is')
+    await click('Get it', '.chat-view .github-banner button')
     await waitFor(`/Brought in 1 newer checkpoint from GitHub/.test(document.querySelector('.chat-log').innerText)`, 'the chat line', 60_000)
     if (!existsSync(join(project, 'from-other.txt'))) throw new Error("the other computer's file isn't here")
-    await waitFor(`!document.querySelector('.github-banner')`, 'the banner to go', 10_000)
+    await waitFor(`!document.querySelector('.chat-view .github-banner')`, 'the banner to go', 10_000)
   })
 
   await step("GitHub: both computers changed the same line: it asks, and \"Use GitHub's version\" keeps this computer's on a branch", async () => {
@@ -2441,11 +2457,11 @@ try {
     otherCommit('Other computer: shields')
     writeFileSync(join(project, 'index.html'), readFileSync(join(project, 'index.html'), 'utf-8').replace(shopLine, '<p>Now with bows (this computer).</p>'))
     await reopenProject()
-    await waitFor(`!!document.querySelector('.github-banner')`, 'the banner', 60_000)
-    await click('Get it', '.github-banner button')
-    await waitFor(`/Both computers changed the same parts/.test(document.querySelector('.github-banner')?.innerText ?? '')`, 'the choice', 60_000)
+    await waitFor(`!!document.querySelector('.chat-view .github-banner')`, 'the banner', 60_000)
+    await click('Get it', '.chat-view .github-banner button')
+    await waitFor(`/Both computers changed the same parts/.test(document.querySelector('.chat-view .github-banner')?.innerText ?? '')`, 'the choice', 60_000)
     if (!/bows/.test(readFileSync(join(project, 'index.html'), 'utf-8'))) throw new Error('nothing should change before choosing')
-    await click("Use GitHub's version", '.github-banner button')
+    await click("Use GitHub's version", '.chat-view .github-banner button')
     await waitFor(`/Switched to GitHub's version/.test(document.querySelector('.chat-log').innerText)`, 'the chat line', 60_000)
     if (!/shields/.test(readFileSync(join(project, 'index.html'), 'utf-8'))) throw new Error("index.html isn't GitHub's version")
     const kept = g(project, 'branch', '--list', 'kept-from-this-computer-*').replace(/^[*\s]+/, '')

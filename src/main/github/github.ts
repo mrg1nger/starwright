@@ -73,7 +73,7 @@ function locked<T>(projectPath: string, job: () => Promise<T>): Promise<T> {
 const last = new Map<string, { problem?: string; lastBackupAt?: string }>()
 function note(projectId: string, patch: { problem?: string; lastBackupAt?: string }): void {
   last.set(projectId, { ...last.get(projectId), ...patch })
-  // Kept with the project, so Publish still says when the last backup went up after a restart (an update restarts VibeApp).
+  // Kept with the project, so the GitHub window still says when the last backup went up after a restart (an update restarts VibeApp).
   if (patch.lastBackupAt) setGitHubLastBackup(projectId, patch.lastBackupAt)
 }
 
@@ -82,7 +82,7 @@ export function plainGitError(err: unknown): string {
   const text = String((err as { raw?: string }).raw || (err as Error).message || err)
   if (/could not resolve host|unable to access|timed out|failed to connect|network/i.test(text)) return "Couldn't reach GitHub (is this computer online?)."
   if (/authentication failed|could not read username|permission denied|403|terminal prompts disabled/i.test(text)) {
-    return 'GitHub turned this computer away: sign in to GitHub again from Publish.'
+    return 'GitHub turned this computer away: sign in again with this project’s GitHub button.'
   }
   if (/repository not found/i.test(text)) return "GitHub doesn't have that repository any more (or this account can't see it)."
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^hint:/i.test(l))

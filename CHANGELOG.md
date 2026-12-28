@@ -2,6 +2,10 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.55.0 (2026-12-27)
+
+- **Publishing to Vercel is gone, and Publish is now called GitHub.** The button backs the project up to GitHub, and its window opens faster because it no longer checks for a Vercel sign-in. Apps already on Vercel stay online, and nothing in your projects is changed; manage them at vercel.com. To put a project online from Starwright, use **Deploy**, which works with any host.
+
 ## 0.54.0 (2026-12-27)
 
 - **The footer says which computer this is.** It shows the name of the computer Starwright runs on, its network address and, when Tailscale is connected, its Tailscale name. From a phone or another computer it still shows the computer running Starwright, not the one you're holding.

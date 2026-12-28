@@ -87,7 +87,7 @@ startScheduler({
   },
   backup: async (projectId) => {
     backups.push(projectId)
-    if (projectId === 'nogh') throw new Error('This project has no GitHub copy yet: make one in Publish.')
+    if (projectId === 'nogh') throw new Error('This project has no GitHub copy yet: make one with the GitHub button.')
     return 'Uploaded to GitHub.'
   },
   chatEvent: (_projectId, event: VibeEvent) => {

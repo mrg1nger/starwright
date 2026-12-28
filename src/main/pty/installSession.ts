@@ -43,7 +43,7 @@ export function startGhInstallSession(): PtySession {
   return startWingetInstall('GitHub.cli')
 }
 
-/** Any other terminal task shown in the app (GitHub sign-in, Vercel deploys). */
+/** Any other terminal task shown in the app (GitHub sign-in). */
 export function startTerminalSession(options: PtySessionOptions): PtySession {
   const id = randomUUID()
   const session = new PtySession(id, options)
