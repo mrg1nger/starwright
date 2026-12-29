@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.59.0 (2026-12-29)
+
+- **Claude's service being down no longer stops your work.** If Anthropic's servers fail or can't be reached, another agent takes the request, as already happened when Claude's plan ran out. Claude Code first keeps retrying by itself, which can take about three minutes. After that, requests go straight to the other agent for ten minutes before Claude is tried again.
+- **The local model is now the last fallback.** With Claude out, Codex takes a request first, then the API model, and now the local model if neither can. It also steps in when the internet is down and neither service answers. It stays out if its fader is at Off or its hand-offs are switched off.
+- The setting in **Settings → Models** for what happens when Claude runs out covers both cases, and the chat says which one it was.
+
 ## 0.58.0 (2026-12-29)
 
 - **Starwright works without Claude.** If Claude Code isn't installed or signed in, projects now open as long as another agent is set up: Codex, the API model or the local model. That agent plans, builds and answers each request, following the equalizer's faders, with Claude counted as Off. Sign in to Claude later and it leads again from your next request.

@@ -487,6 +487,15 @@ export function codexFailure(result: Pick<CodexExecResult, 'events'>): string | 
   return message ? `Codex stopped with an error: ${message.slice(0, 400)}` : undefined
 }
 
+/** A failed run in which Codex did nothing at all: its service can't be reached (its wording varies), or it was refused. */
+export function codexNeverStarted(result: Pick<CodexExecResult, 'events' | 'finalMessage' | 'exitCode'>): boolean {
+  if (result.exitCode === 0 || result.finalMessage) return false
+  return !result.events.some((e) => {
+    const item = (e as { item?: { type?: string } }).item
+    return !!item && item.type !== 'error'
+  })
+}
+
 /** A Codex run's report: its final message, or why it had none. */
 export function codexReport(result: Pick<CodexExecResult, 'events' | 'finalMessage'>): string {
   return result.finalMessage || codexFailure(result) || '(Codex finished with no final message.)'

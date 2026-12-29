@@ -36,7 +36,7 @@ import type {
   LiveUsageUpdate
 } from '@shared/types'
 import { checkClaudeStatus } from '../cli/claude'
-import { claudeMissing, claudeOffReason } from '../cli/signedIn'
+import { claudeMissing } from '../cli/signedIn'
 import { checkCodexStatus } from '../cli/codex'
 import { findCli, isCliOnPath } from '../cli/execCli'
 import { startLoginSession, getLoginSession, disposeLoginSession } from '../pty/loginSession'
@@ -176,7 +176,7 @@ import { listCodexModels } from '../cli/codexModels'
 import { listThemes, deleteTheme, themesDir, themeImage } from '../themes/store'
 import { generateTheme } from '../themes/generate'
 import { deployRefusal, recordDeployResult, resetDeployTries } from '../deploy/deployTries'
-import { claudeBlockedUntil, claudeStandsDown, clearClaudeLimit, forgetUsage, getUsage, noteClaudeLimit } from '../usage/usage'
+import { claudeAwayReason, claudeBlockedUntil, claudeOutage, claudeStandsDown, clearClaudeLimit, forgetUsage, getUsage, noteClaudeLimit, noteClaudeOutage } from '../usage/usage'
 import { apiKeyStatus, setApiKey, apiKey } from '../api/apiKey'
 import { apiChat, apiModels, apiStatus } from '../api/apiService'
 import { settingsForAgent, teamOf } from '@shared/team'
@@ -231,7 +231,7 @@ import { chooseLeader, LEADER_NAMES } from '../orchestrator/leader'
 import { runLocalAgent } from '../local/localAgent'
 import { localRecall } from '../delegation/codexTool'
 import { ownWorkMark, workSettingsFor } from '../projects/work'
-import { runTakeover, takeCatchUpNote } from '../orchestrator/takeover'
+import { runTakeover, takeCatchUpNote, type TakeoverRequest } from '../orchestrator/takeover'
 import { getPreview, findPreview, previewEvents } from '../preview/preview'
 import { beginTurn, handleSessionEvent, skipReview, takeReviewNote } from '../review/reviewFlow'
 import { isPlanFile } from '../orchestrator/planGuard'
@@ -498,8 +498,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         }
         // A question answered just before goes along, as it does for Claude.
         const planText = [takeAskNote(projectId), text].filter(Boolean).join('\n\n')
-        const byFaders = standDown && blockedUntil === null
-        if (choice.leader === 'codex') void runCodexPlan(session, projectId, projectPath, planText, byFaders)
+        if (choice.leader === 'codex') void runCodexPlan(session, projectId, projectPath, planText)
         else void runHelperPlan(choice.leader, session, projectId, projectPath, planText)
         return { snapshot: undefined, thumbnails: [] as string[] }
       }
@@ -535,7 +534,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         } else if (takeoverMode === 'ask') {
           session.emit('event', { type: 'takeover_offer', text, resetsAt: blockedUntil } satisfies VibeEvent)
         } else {
-          startTakeover(session, projectId, projectPath, request, blockedUntil)
+          startTakeover(session, projectId, projectPath, request, blockedUntil, claudeOutage() ? 'outage' : 'limit')
         }
         return { snapshot, thumbnails }
       }
@@ -911,14 +910,14 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   ipc.handle('vibe:talk:stop',(_event, id: string) => stopTalk(id))
   ipc.handle('vibe:talk:delete', (_event, id: string) => deleteTalk(id))
 
-  // The user chose "Let Codex do it" after being offered a takeover.
+  // The user chose "Let another agent do it" after being offered a takeover.
   ipc.handle('vibe:chat:takeover', (_event, projectId: string, projectPath: string) => {
     const request = lastRequests.get(projectId)
     if (!request) return
     const project = getProject(projectId)
     const session = getOrCreateSession(projectId, projectPath, project?.sdkSessionId, project?.goNutzMode ?? false)
     wireSessionEvents(session, projectId, getSender)
-    startTakeover(session, projectId, projectPath, request, claudeBlockedUntil())
+    startTakeover(session, projectId, projectPath, request, claudeBlockedUntil(), claudeOutage() ? 'outage' : 'limit')
   })
 
   ipc.handle('vibe:chat:setGoNutzMode', async (_event, projectId: string, enabled: boolean) => {
@@ -1898,9 +1897,7 @@ async function runCodexPlan(
   session: ReturnType<typeof getOrCreateSession>,
   projectId: string,
   projectPath: string,
-  text: string,
-  /** Claude's fader is at Off (rather than its plan used up). */
-  byFaders = false
+  text: string
 ): Promise<void> {
   const emit = (event: VibeEvent): void => void session.emit('event', event)
   const abort = new AbortController()
@@ -1910,7 +1907,7 @@ async function runCodexPlan(
     emit({
       type: 'route',
       label: 'Planned by Codex',
-      reason: `${byFaders ? claudeOffReason() : 'Claude is out right now'}; nothing changes until you approve`
+      reason: `${claudeAwayReason(projectId)}; nothing changes until you approve`
     })
     emit({
       type: 'tool_call',
@@ -2017,7 +2014,7 @@ async function runHelperPlan(agent: 'api' | 'local', session: ReturnType<typeof 
   const name = LEADER_NAMES[agent]
   const toolUseId = `${agent}-plan-${Date.now()}`
   try {
-    emit({ type: 'route', label: `Planned by ${name.replace(/^The /, 'the ')}`, reason: `${claudeOffReason()}; nothing changes until you approve` })
+    emit({ type: 'route', label: `Planned by ${name.replace(/^The /, 'the ')}`, reason: `${claudeAwayReason(projectId)}; nothing changes until you approve` })
     emit({
       type: 'tool_call',
       toolUseId,
@@ -2256,7 +2253,8 @@ function runAsk(
           recordUsage(projectId, 'chat', 'claude', answer.counts)
         } catch (err) {
           if (!(err instanceof ClaudeLimitError)) throw err
-          noteClaudeLimit(null)
+          if (err.outage) noteClaudeOutage()
+          else noteClaudeLimit(null)
         }
       }
       // Claude is out: whoever leads answers instead, read-only (Codex unless the faders put the API model or the local model first).
@@ -2266,7 +2264,7 @@ function runAsk(
       if (!answer && (helper === 'api' || helper === 'local')) {
         const text2 = await lookOnly(helper, projectId, projectPath, `${system}\n\n${prompt}`, abort.signal, emit)
         answer = { text: text2 } as typeof answer
-        emit({ type: 'route', label: `Answered by ${helper === 'api' ? 'the API model' : 'the local model'}`, reason: claudeOffReason() })
+        emit({ type: 'route', label: `Answered by ${helper === 'api' ? 'the API model' : 'the local model'}`, reason: claudeAwayReason(projectId) })
       }
       if (!answer) {
         // Claude is out: Codex answers instead, read-only.
@@ -2282,7 +2280,7 @@ ${prompt}`,
           web
         })
         recordUsage(projectId, 'chat', 'codex', answer.counts)
-        emit({ type: 'route', label: 'Answered by Codex', reason: claudeStandsDown(projectId) ? claudeOffReason() : 'Claude is out right now' })
+        emit({ type: 'route', label: 'Answered by Codex', reason: claudeAwayReason(projectId) })
       }
       if (auto && needsBuild(answer.text)) {
         // It needs a command run (a server's state, say): it goes on as a build request below.
@@ -2317,7 +2315,7 @@ function startTakeover(
   projectPath: string,
   request: LastRequest,
   resetsAt: number | null,
-  why: 'limit' | 'faders' | 'signed-out' = 'limit'
+  why: TakeoverRequest['why'] = 'limit'
 ): void {
   if (takeovers.has(projectId)) return
   const abort = new AbortController()
@@ -2516,7 +2514,8 @@ function wireSessionEvents(
       if (todo) todo.carried = true
       // Remember it so later requests go straight to Codex, and keep the
       // failed turn from being reviewed. What follows happens at its turn_complete.
-      noteClaudeLimit(event.resetsAt)
+      if (event.why === 'outage') noteClaudeOutage()
+      else noteClaudeLimit(event.resetsAt)
       const last = lastRequests.get(projectId)
       const path = getProject(projectId)?.path
       if (last && path && !takeovers.has(projectId) && getSettings().limitTakeover !== 'off') {
@@ -2669,7 +2668,7 @@ function wireSessionEvents(
             if (getSettings().limitTakeover === 'ask') {
               session.emit('event', { type: 'takeover_offer', text: last.text, resetsAt } satisfies VibeEvent)
             } else {
-              startTakeover(session, projectId, path, last, resetsAt)
+              startTakeover(session, projectId, path, last, resetsAt, claudeOutage() ? 'outage' : 'limit')
             }
           }
         }

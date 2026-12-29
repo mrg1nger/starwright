@@ -9,6 +9,10 @@ import { FADER_PRESETS, faderProblem, fadersOf, ownAgentSetUp, workModeOf, leade
 import { forgetLmStudioStatus } from '../../src/main/cli/lmStudio'
 import { noteStatus } from '../../src/main/cli/signedIn'
 import { workSettingsFor } from '../../src/main/projects/work'
+import { claudeTrouble } from '../../src/main/usage/claudeTrouble'
+import { claudeAwayReason, claudeBlockedUntil, clearClaudeLimit, noteClaudeLimit, noteClaudeOutage } from '../../src/main/usage/usage'
+import { codexNeverStarted } from '../../src/main/cli/codexExec'
+import { setApiKey } from '../../src/main/api/apiKey'
 import { runLocalAgent } from '../../src/main/local/localAgent'
 import { chooseLeader } from '../../src/main/orchestrator/leader'
 import { runTakeover, takeCatchUpNote } from '../../src/main/orchestrator/takeover'
@@ -89,7 +93,15 @@ test('who leads: the faders first, skipping one that can\'t take work; Local onl
   // Claude out by its plan, not the faders: Codex, or API model when Codex is out too.
   manual(3, 0, 3, 3)
   assert.deepEqual(await chooseLeader(undefined, up('codex', 'api')), { leader: 'codex' })
-  assert.deepEqual(await chooseLeader(undefined, up('api')), { leader: 'api' })
+  assert.deepEqual(await chooseLeader(undefined, up('api', 'local')), { leader: 'api' })
+  // Only the local model left: it steps in, unless its fader or its hand-offs are off.
+  assert.deepEqual(await chooseLeader(undefined, up('local')), { leader: 'local' })
+  assert.deepEqual(await chooseLeader(undefined, up()), { leader: 'codex' }, 'nobody: Codex says why itself')
+  manual(3, 3, 3, 0)
+  assert.deepEqual(await chooseLeader(undefined, up('local')), { leader: 'codex' })
+  manual(3, 3, 3, 3)
+  updateSettings({ localHandoffs: false })
+  assert.deepEqual(await chooseLeader(undefined, up('local')), { leader: 'codex' })
 })
 
 test('looking only: just list, read and search are offered, and a change is refused', async () => {
@@ -215,4 +227,63 @@ test('projects open without Claude when the API model or the local model is set 
   assert.equal(ownAgentSetUp({ apiHandoffs: true, apiModel: 'm', localHandoffs: false }), true)
   assert.equal(ownAgentSetUp({ apiHandoffs: false, apiModel: 'm', localHandoffs: false }), false)
   assert.equal(ownAgentSetUp({ apiHandoffs: false, apiModel: null, localHandoffs: true }), true)
+})
+
+test("Claude's service being down is told apart from its plan being used up", () => {
+  // As Claude Code really reports them (529, 500 and a refused connection, checked 2026-12-29).
+  assert.equal(claudeTrouble({ type: 'assistant', error: 'server_error' }), 'outage')
+  assert.equal(claudeTrouble({ type: 'assistant', error: 'overloaded' }), 'outage')
+  assert.equal(claudeTrouble({ type: 'result', subtype: 'success', is_error: true, api_error_status: 529 }), 'outage')
+  assert.equal(claudeTrouble({ type: 'assistant', error: 'rate_limit' }), 'limit')
+  assert.equal(claudeTrouble({ type: 'result', is_error: true, api_error_status: 429 }), 'limit')
+  assert.equal(claudeTrouble({ type: 'assistant', error: 'server_error', parent_tool_use_id: 't1' }), null, "a helper agent's failure isn't the request's")
+  assert.equal(claudeTrouble({ type: 'assistant', error: 'invalid_request' }), null)
+  assert.equal(claudeTrouble({ type: 'result', is_error: false, api_error_status: null }), null)
+
+  manual(3, 3, 3, 3)
+  try {
+    noteClaudeOutage()
+    const wait = (claudeBlockedUntil() ?? 0) - Date.now()
+    assert.ok(wait > 9 * 60_000 && wait <= 10 * 60_000, 'tried again after ten minutes')
+    assert.equal(claudeAwayReason(), "Claude's service isn't answering")
+    noteClaudeLimit(null)
+    assert.equal(claudeAwayReason(), 'Claude is out right now')
+  } finally {
+    clearClaudeLimit()
+  }
+  assert.equal(claudeBlockedUntil(), null)
+})
+
+test("the API model's service never answers: the local model takes the request", async () => {
+  // Claude at Off with the API model first; its address refuses connections.
+  manual(0, 0, 4, 3)
+  updateSettings({ apiHandoffs: true, apiProvider: 'custom', apiModel: 'gone', apiUrl: 'http://127.0.0.1:9/v1' })
+  setApiKey('custom', 'sk-test-key')
+  forgetLmStudioStatus()
+  fake.script.push({ say: 'Hello from the local model.' })
+  const events: VibeEvent[] = []
+  try {
+    await runTakeover({ projectId: 'leaders-pass', projectPath: makeProject(), text: 'Say hello.', images: [], resetsAt: null, why: 'faders', unsandboxed: false, emit: (e) => events.push(e), signal: new AbortController().signal })
+  } finally {
+    setApiKey('custom', null)
+    updateSettings({ apiModel: null, apiProvider: 'openrouter', apiUrl: '' })
+  }
+  const said = events.filter((e) => e.type === 'assistant_text').map((e) => (e as { text: string }).text)
+  assert.equal((events.find((e) => e.type === 'takeover_started') as { by?: string }).by, 'api', 'the API model had its turn first')
+  assert.deepEqual(said, ['Hello from the local model.'], JSON.stringify(events))
+  assert.equal(events.filter((e) => e.type === 'turn_complete').length, 1)
+})
+
+test('Codex offline (it did nothing at all) is told apart from Codex failing at the work', () => {
+  // As Codex reports it with no connection (checked 2026-12-29).
+  const offline = [
+    { type: 'thread.started', thread_id: 't' },
+    { type: 'turn.started' },
+    { type: 'error', message: 'Reconnecting... 5/5 (workspace routing discovery failed)' },
+    { type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'Falling back from WebSockets to HTTPS transport. workspace routing discovery failed' } }
+  ]
+  assert.equal(codexNeverStarted({ events: offline, finalMessage: '', exitCode: 1 } as never), true)
+  const worked = [...offline, { type: 'item.completed', item: { type: 'command_execution', command: 'npm test' } }]
+  assert.equal(codexNeverStarted({ events: worked, finalMessage: '', exitCode: 1 } as never), false)
+  assert.equal(codexNeverStarted({ events: offline, finalMessage: '', exitCode: 0 } as never), false)
 })

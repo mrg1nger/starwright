@@ -1,5 +1,6 @@
 import type { HelperRoute } from '@shared/balance'
-import { claudeAtZero, fadersOf, leadersInOrder, localOnly } from '@shared/balance'
+import type { AppSettings } from '@shared/types'
+import { claudeAtZero, fadersOf, leadersInOrder, localOnly, workModeOf } from '@shared/balance'
 import { LOCAL_SERVER_NAMES, localServerOf } from '@shared/localServer'
 import { lmStudioAvailable } from '../cli/lmStudio'
 import { claudeMissing, claudeOffReason, codexMissing } from '../cli/signedIn'
@@ -8,7 +9,7 @@ import { peekUsage, percentLeft } from '../usage/usage'
 import { apiReady } from './routing'
 
 // Who leads a request Claude isn't doing (it builds, plans and answers it itself).
-// Claude's plan used up: Codex, or the API model when Codex is out too (as Cline was before 0.52).
+// Claude's plan used up, or its service down: Codex, then the API model, then the local model.
 // Claude's fader at Off: whoever the faders put first (leadersInOrder) that can take work now.
 
 /** Below this share of Codex's plan left, Codex counts as out. */
@@ -28,6 +29,11 @@ export async function leaderAvailable(route: HelperRoute, projectId?: string): P
   return lmStudioAvailable()
 }
 
+/** The local model may take a request nobody above it could: hand-offs to it are on, and its fader isn't at Off. */
+export function localMayStepIn(settings: AppSettings): boolean {
+  return settings.localHandoffs && !(workModeOf(settings) === 'manual' && fadersOf(settings).local === 0)
+}
+
 /**
  * Who leads this project's request, or why nobody can. `available` stands in for the live checks in tests.
  */
@@ -37,8 +43,13 @@ export async function chooseLeader(
 ): Promise<{ leader: HelperRoute } | { problem: string }> {
   const settings = workSettingsFor(projectId)
   if (!claudeAtZero(settings)) {
-    // Claude's plan is used up: Codex, or the API model when Codex is out too and the API model is set up.
-    return { leader: (await available('codex')) || !(await available('api')) ? 'codex' : 'api' }
+    // Claude's plan is used up or its service is down: Codex, else the API model, else the local model.
+    if (await available('codex')) return { leader: 'codex' }
+    if (await available('api')) return { leader: 'api' }
+    if (localMayStepIn(settings) && (await available('local'))) return { leader: 'local' }
+    // Codex can still try (it says itself when its plan is used up).
+    if (!codexMissing()) return { leader: 'codex' }
+    return { problem: "Claude is out right now, Codex isn't signed in, and neither the API model nor the local model can take the request, so nothing ran. Set one of them up in Settings, or try again when Claude is back." }
   }
   const order = leadersInOrder(fadersOf(settings))
   for (const route of order) if (await available(route)) return { leader: route }

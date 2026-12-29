@@ -188,10 +188,10 @@ function ModelSettings({ settings, onSettingsChange }: ModelSettingsProps) {
 
         <label className="settings-toggle">
           <span>
-            When Claude's plan limit is reached
+            When Claude's plan runs out or its service is down
             <small>
-              Codex can take your request directly, so you keep working until Claude's window resets. Ask first
-              shows a button instead; Off just reports the limit.
+              Another agent takes your request, so you keep working until Claude is back: Codex, or the API model, or the
+              local model if it's all that's left. Ask first shows a button instead; Do nothing just reports it.
             </small>
           </span>
           <select
@@ -200,7 +200,7 @@ function ModelSettings({ settings, onSettingsChange }: ModelSettingsProps) {
               onSettingsChange({ limitTakeover: e.target.value as typeof settings.limitTakeover }).catch(() => undefined)
             }
           >
-            <option value="auto">Switch to Codex automatically</option>
+            <option value="auto">Switch automatically</option>
             <option value="ask">Ask me first</option>
             <option value="off">Do nothing</option>
           </select>

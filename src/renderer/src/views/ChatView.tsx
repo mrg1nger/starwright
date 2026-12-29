@@ -882,7 +882,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               ...prev,
               {
                 kind: 'notice',
-                text: `Claude's plan limit was reached${event.resetsAt ? ` (it resets at ${formatClock(event.resetsAt)})` : ''}.`
+                text: event.why === 'outage' ? "Claude's service isn't answering right now." : `Claude's plan limit was reached${event.resetsAt ? ` (it resets at ${formatClock(event.resetsAt)})` : ''}.`
               }
             ]
           case 'takeover_started':
@@ -894,6 +894,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 text: (() => {
                   const who = { codex: 'Codex', api: 'the API model', cline: 'Cline', local: 'the local model' }[event.by ?? 'codex']
                   if (event.why === 'signed-out') return `Claude isn't signed in, so ${who} is handling this directly (sign in under Settings → Accounts to have Claude lead).`
+                  if (event.why === 'outage') return `Claude's service isn't answering, so ${who} is handling this directly. Claude is tried again in a few minutes.`
                   return event.why === 'faders'
                     ? `Claude's fader is at Off, so ${who} is handling this directly (change it in the equalizer at the top).`
                     : `Claude is out${event.resetsAt ? ` until ${formatClock(event.resetsAt)}` : ''}. ${who[0].toUpperCase()}${who.slice(1)} is handling this directly.`
@@ -902,7 +903,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             ]
           case 'takeover_offer':
             if (isReplay) {
-              return [...prev, { kind: 'notice', text: 'Claude is out. This request was waiting for you to let Codex handle it.' }]
+              return [...prev, { kind: 'notice', text: 'Claude is out. This request was waiting for you to let another agent handle it.' }]
             }
             setBusy(false)
             return [...prev, { kind: 'offer', text: event.text, resetsAt: event.resetsAt }]
@@ -1830,7 +1831,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                   <div className="review-card review-card-running">
                     <div className="review-card-header">
                       <span>
-                        Claude is out{item.resetsAt ? ` until ${formatClock(item.resetsAt)}` : ''}. Let Codex handle this request?
+                        Claude is out{item.resetsAt ? ` until ${formatClock(item.resetsAt)}` : ''}. Let another agent handle this request? (Codex first)
                       </span>
                       <button
                         className="chat-inline-action"
@@ -1841,7 +1842,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                           window.vibe.chat.takeover(project.id, project.path).catch(() => setBusy(false))
                         }}
                       >
-                        {item.used ? 'Sent to Codex' : 'Let Codex do it'}
+                        {item.used ? 'Sent' : 'Let another agent do it'}
                       </button>
                     </div>
                   </div>

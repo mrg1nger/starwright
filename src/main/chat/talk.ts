@@ -10,7 +10,7 @@ import { checkClaudeStatus } from '../cli/claude'
 import { claudeMissing } from '../cli/signedIn'
 import { WEB_RULE } from '../memory/context'
 import { getSettings } from '../settings/store'
-import { claudeBlockedUntil, noteClaudeLimit } from '../usage/usage'
+import { claudeBlockedUntil, noteClaudeLimit, noteClaudeOutage } from '../usage/usage'
 import { recordUsage } from '../usage/tokens'
 import { askClaude, askCodex, ClaudeLimitError } from './ask'
 import { addTalkMessage, historyText, loadTalk, TALK_AGENT_NAMES } from './talkStore'
@@ -104,6 +104,10 @@ export async function runTalk(id: string, text: string, agent: TalkAgent): Promi
         })
       } catch (err) {
         if (err instanceof ClaudeLimitError) {
+          if (err.outage) {
+            noteClaudeOutage()
+            throw new Error("Claude's service isn't answering. Pick another agent to keep chatting.")
+          }
           noteClaudeLimit(null)
           throw new Error("Claude's plan limit was reached. Switch to Codex to keep chatting.")
         }

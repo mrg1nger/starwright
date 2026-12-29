@@ -6,6 +6,7 @@ import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { UsageSnapshot, UsageSource, UsageWindow } from '@shared/types'
 import { claudeAtZero } from '@shared/balance'
 import { workSettingsFor } from '../projects/work'
+import { claudeOffReason } from '../cli/signedIn'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { killTree, resolveCodexLaunch, trackChild } from '../cli/codexExec'
 import { apiUsageSnapshot } from '../api/apiService'
@@ -254,13 +255,36 @@ const HELPERS_STAND_DOWN_BELOW = 5
 /** A limit seen directly (from a rejected request), until its reset time. */
 let seenLimitUntil = 0
 
+/** The wait above is for Claude's service being down, not its plan. */
+let seenOutage = false
+
+/** How long after an outage Claude is tried again. */
+const OUTAGE_WAIT_MS = 10 * 60_000
+
+/** Remember that Claude's service didn't answer: other agents take requests for a while, then Claude is tried again. */
+export function noteClaudeOutage(): void {
+  seenLimitUntil = Date.now() + OUTAGE_WAIT_MS
+  seenOutage = true
+}
+
+/** Claude is out because its service isn't answering. */
+export const claudeOutage = (): boolean => seenOutage && seenLimitUntil > Date.now()
+
+/** Why another agent is doing Claude's work, for the chat. */
+export function claudeAwayReason(projectId?: string | null): string {
+  if (claudeStandsDown(projectId)) return claudeOffReason()
+  return claudeOutage() ? "Claude's service isn't answering" : 'Claude is out right now'
+}
+
 /** Remember that Claude rejected a request for its plan limit. resetsAt is epoch ms, if known. */
 export function noteClaudeLimit(resetsAt: number | null): void {
+  seenOutage = false
   // Without a reset time, assume a short wait; the next reading corrects it.
   seenLimitUntil = resetsAt && resetsAt > Date.now() ? resetsAt : Date.now() + 15 * 60_000
 }
 
 export function clearClaudeLimit(): void {
+  seenOutage = false
   seenLimitUntil = 0
 }
 

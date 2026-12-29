@@ -425,7 +425,7 @@ a{color:var(--ac2)}
 <p class="lede">Not every request goes through all nine steps. These paths skip some of them or replace them.</p>
 <div class="paths">
 <article><h3>Ask</h3><p>One read-only call to Claude or Codex, on a cheaper model. It takes no snapshot, makes no hand-off and has no review. It can look things up in memory and add to your to-do list and notes, but it can't change the project.</p><p class="src">Code: <code>chat/ask.ts</code></p></article>
-<article><h3>Takeover</h3><p>When Claude's plan is used up, Codex takes your requests directly, with the same chat, the same memory and the same checks. Its session restarts after a few requests, carrying over the key facts. When Claude is back, it's told what Codex did. If Codex is out too, the API model takes over, if it's set up.</p><p class="src">Code: <code>orchestrator/takeover.ts</code></p></article>
+<article><h3>Takeover</h3><p>When Claude's plan is used up or its service is down, Codex takes your requests directly, with the same chat, the same memory and the same checks. Its session restarts after a few requests, carrying over the key facts. When Claude is back, it's told what Codex did. If Codex is out too, the API model takes over, then the local model, if they're set up.</p><p class="src">Code: <code>orchestrator/takeover.ts</code></p></article>
 <article><h3>Deploy</h3><p>Claude writes a deploy recipe once, from how you've deployed before, and you check it in the Deploy window. After that, Deploy runs the recipe step by step without any AI, then runs a site check, with an optional rollback.</p><p class="src">Code: <code>deploy/deploy.ts</code></p></article>
 <article><h3>Plugins</h3><p>A plugin is a folder with a <code>plugin.json</code>. Nothing in it runs until you approve the exact files. If a file changes, you approve it again. Panels run in a locked-down frame with no internet. Commands run from buttons, hooks or schedules. A plugin that keeps failing is turned off.</p><p class="src">Code: <code>plugins/</code></p></article>
 </div>
@@ -450,7 +450,7 @@ a{color:var(--ac2)}
 </table>
 </div>
 <div class="facts">
-<div><b>Takeover</b><span>When Claude's plan runs out, Codex carries on with the same memory, and Claude is told what happened when it's back.</span></div>
+<div><b>Takeover</b><span>When Claude's plan runs out or its service is down, Codex carries on with the same memory, and Claude is told what happened when it's back.</span></div>
 <div><b>Undo for every message</b><span>Git runs underneath: each message is a checkpoint, with named checkpoints and a full history.</span></div>
 <div><b>Remote access is off by default</b><span>Each device pairs once with a 6-digit code and gets its own token. Use Tailscale, never port forwarding.</span></div>
 </div>

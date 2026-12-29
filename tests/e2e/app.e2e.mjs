@@ -1138,41 +1138,21 @@ try {
     await waitFor(`[...document.querySelectorAll('.todo-item')].some((r) => /sell button/i.test(r.textContent) && /from Claude/.test(r.textContent))`, 'the new to-do on screen', 20_000)
   })
 
-  await step('without Claude signed in, projects open and Codex takes the request', async () => {
-    const missing = join(data, 'test-claude-missing')
-    const reload = async () => {
-      await evaluate('location.reload()')
-      await sleep(1500)
-      await waitFor(`!!document.querySelector('.dash-card')`, 'the Dashboard', 30_000)
-    }
-    const before = await evaluate('window.vibe.settings.get()')
-    writeFileSync(missing, '')
-    try {
-      await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 4, codex: 3, api: 0, local: 0 } })`)
-      await reload()
-      await waitFor(`/Working without Claude/.test(document.querySelector('.dash-setup')?.innerText ?? '')`, 'the note on the Dashboard', 30_000)
-      await shot('without-claude-dashboard')
-      await click('Projects', '.app-nav-tabs button')
-      await click('e2e-game', 'button.project-row')
-      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
-      await evaluate(`document.querySelector('.eq-toggle').click()`)
-      await waitFor(`/counts as Off: Codex takes/.test(document.querySelector('.eq-no-claude')?.innerText ?? '')`, 'the equalizer saying so', 5000)
-      await shot('without-claude-equalizer')
-      await pressEscape()
+  // Needs Claude's address pointed at nothing for the whole run, so it's asked for: VIBEAPP_E2E_OUTAGE=1
+  // ANTHROPIC_BASE_URL=http://127.0.0.1:9 CLAUDE_CODE_MAX_RETRIES=0 VIBEAPP_E2E_ONLY='service down'.
+  if (process.env.VIBEAPP_E2E_OUTAGE === '1') {
+    await step("with Claude's service down, Codex takes the request", async () => {
       await send('Reply with the single word READY. Change no files and run nothing.')
+      await waitFor(`/service isn't answering, so Codex/.test(document.body.innerText)`, 'Codex taking over', 90_000)
       await idle(300_000)
-      const text = await chatText()
-      if (!/Claude isn't signed in/.test(text)) throw new Error(`the chat does not say why: ${text.slice(-400)}`)
-      if (!/READY/.test(text.slice(text.lastIndexOf('run nothing')))) throw new Error('no answer from Codex')
-    } finally {
-      rmSync(missing, { force: true })
-      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode, workFaders: before.workFaders })})`)
-      await reload()
-      await click('Projects', '.app-nav-tabs button')
-      await click('e2e-game', 'button.project-row')
-      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
-    }
-  })
+      const first = await chatText()
+      if (!/READY/.test(first.slice(first.lastIndexOf('so Codex is handling')))) throw new Error(`no answer from Codex: ${first.slice(-300)}`)
+      await send('Reply with the single word AGAIN. Change no files and run nothing.')
+      await idle(300_000)
+      const second = (await chatText()).slice(first.length - 50)
+      if (/isn't answering right now/.test(second)) throw new Error('it tried Claude again straight away')
+    })
+  }
 
   await step('Codex adds to the to-do list too', async () => {
     writeFileSync(takeoverSwitch, '')
@@ -1379,6 +1359,42 @@ try {
     await todoOnScreen('/sound effects/i', 'Codex')
     if (readFileSync(join(project, 'shop.js'), 'utf-8') !== originalShop) throw new Error('shop.js changed')
     await click('Preview', '.chat-header-actions button')
+  })
+
+  await step('without Claude signed in, projects open and Codex takes the request', async () => {
+    const missing = join(data, 'test-claude-missing')
+    const reload = async () => {
+      await evaluate('location.reload()')
+      await sleep(1500)
+      await waitFor(`!!document.querySelector('.dash-card')`, 'the Dashboard', 30_000)
+    }
+    const before = await evaluate('window.vibe.settings.get()')
+    writeFileSync(missing, '')
+    try {
+      await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 4, codex: 3, api: 0, local: 0 } })`)
+      await reload()
+      await waitFor(`/Working without Claude/.test(document.querySelector('.dash-setup')?.innerText ?? '')`, 'the note on the Dashboard', 30_000)
+      await shot('without-claude-dashboard')
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+      await evaluate(`document.querySelector('.eq-toggle').click()`)
+      await waitFor(`/counts as Off: Codex takes/.test(document.querySelector('.eq-no-claude')?.innerText ?? '')`, 'the equalizer saying so', 5000)
+      await shot('without-claude-equalizer')
+      await pressEscape()
+      await send('Reply with the single word READY. Change no files and run nothing.')
+      await idle(300_000)
+      const text = await chatText()
+      if (!/Claude isn't signed in/.test(text)) throw new Error(`the chat does not say why: ${text.slice(-400)}`)
+      if (!/READY/.test(text.slice(text.lastIndexOf('run nothing')))) throw new Error('no answer from Codex')
+    } finally {
+      rmSync(missing, { force: true })
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode, workFaders: before.workFaders })})`)
+      await reload()
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+    }
   })
 
   // -- one-click Deploy --
@@ -1742,13 +1758,13 @@ try {
     }
   })
 
-  await step('with "ask me first", Codex only runs after "Let Codex do it"', async () => {
+  await step('with "ask me first", Codex only runs after "Let another agent do it"', async () => {
     await evaluate(`window.vibe.settings.update({ limitTakeover: 'ask' })`)
     try {
       await type('Create a file second.txt containing ok.')
-      await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Let Codex do it'))`, 'the offer button', 30_000)
+      await waitFor(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Let another agent do it'))`, 'the offer button', 30_000)
       if (existsSync(join(project, 'second.txt'))) throw new Error('ran before being asked')
-      await click('Let Codex do it')
+      await click('Let another agent do it')
       await waitFor(`!!document.querySelector('.chat-stop')`, 'Codex to start', 15_000)
       await idle(600_000)
       if (!existsSync(join(project, 'second.txt'))) throw new Error('Codex did not create the file')
@@ -1784,7 +1800,7 @@ try {
       await pressEscape()
       await send('Create a file atzero.txt containing the word off.')
       await waitFor(`/fader is at Off, so Codex is handling this directly/.test(document.querySelector('.chat-log').innerText)`, 'the Claude-at-Off notice', 30_000)
-      if (await evaluate(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Let Codex do it'))`)) throw new Error('it asked first')
+      if (await evaluate(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Let another agent do it'))`)) throw new Error('it asked first')
       await idle(600_000)
       if (!existsSync(join(project, 'atzero.txt'))) throw new Error('Codex did not create the file')
     } finally {

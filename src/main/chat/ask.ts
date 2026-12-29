@@ -5,6 +5,7 @@ import { join } from 'path'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
 import { STARWRIGHT_CLAUDE_SETTINGS } from '../cli/claudeOptions'
 import { codexFailure, runCodexExec } from '../cli/codexExec'
+import { claudeTrouble } from '../usage/claudeTrouble'
 import { countsFromCodexEvents, countsFromSdkResult, type TokenCounts } from '../usage/tokens'
 
 // Answering a question without building anything: one read-only call to
@@ -19,6 +20,8 @@ export interface AskResult {
 
 /** Claude rejected the request because the plan limit is used up. */
 export class ClaudeLimitError extends Error {
+  /** Its service is down, rather than its plan used up. */
+  outage = false
   constructor(message: string) {
     super(message)
     this.name = 'ClaudeLimitError'
@@ -87,9 +90,9 @@ export async function askClaude(opts: AskClaudeOptions): Promise<AskResult> {
   try {
     for await (const message of q) {
       if ('session_id' in message && message.session_id) sessionId = message.session_id
-      if (message.type === 'assistant' && (message as { error?: string }).error === 'rate_limit') {
-        throw new ClaudeLimitError("Claude's plan limit was reached.")
-      }
+      const trouble = claudeTrouble(message)
+      if (trouble === 'outage') throw Object.assign(new ClaudeLimitError("Claude's service isn't answering."), { outage: true })
+      if (trouble && message.type === 'assistant') throw new ClaudeLimitError("Claude's plan limit was reached.")
       if (message.type !== 'result') continue
       const result = message as { is_error?: boolean; api_error_status?: number; result?: string; subtype?: string }
       if (result.is_error && result.api_error_status === 429) {

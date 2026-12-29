@@ -30,6 +30,7 @@ import { WEB_RULE } from '../memory/context'
 import { agentSecretEnv, listSecrets } from '../secrets/vault'
 import type { PreparedImage } from '../attachments/images'
 import type { CodexThread, RequestContext } from '../delegation/codexTool'
+import { claudeTrouble } from '../usage/claudeTrouble'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
 import { LiveUsage, throttle } from './liveUsage'
 
@@ -782,7 +783,9 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
           const info = (message as { rate_limit_info?: { status?: string; resetsAt?: number } }).rate_limit_info
           if (info?.resetsAt) this.limitResetsAt = info.resetsAt * 1000
         }
-        if (isLimitMessage(message)) {
+        // Its service being down is reported the same way. The result after it has no status when nothing answered.
+        const trouble = claudeTrouble(message) ?? (this.limitReported && message.type === 'result' && message.is_error ? 'limit' : null)
+        if (trouble) {
           if (!this.limitReported) {
             this.limitReported = true
             const raw = message as { type: string; result?: string; message?: { content?: { text?: string }[] } }
@@ -792,8 +795,9 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
                 : (raw.message?.content ?? []).map((b) => b.text ?? '').join('')
             this.emit('event', {
               type: 'claude_limit',
-              resetsAt: this.limitResetsAt ?? null,
-              message: text.trim() || "Claude's usage limit was reached."
+              resetsAt: trouble === 'limit' ? (this.limitResetsAt ?? null) : null,
+              message: text.trim() || (trouble === 'limit' ? "Claude's usage limit was reached." : "Claude's service isn't answering."),
+              why: trouble
             } satisfies VibeEvent)
           }
           if (message.type === 'result') {
@@ -1043,14 +1047,6 @@ export function isLikelyDestructive(toolName: string, input: unknown): boolean {
   if (!SHELL_TOOLS.has(toolName)) return false
   const command = (input as { command?: string })?.command ?? ''
   return DESTRUCTIVE_PATTERNS.some((pattern) => pattern.test(command))
-}
-
-/** An SDK message that says the plan limit was hit (an assistant error, or a 429 result). */
-function isLimitMessage(message: unknown): boolean {
-  const m = message as { type?: string; error?: string; is_error?: boolean; api_error_status?: number | null }
-  if (m.type === 'assistant') return m.error === 'rate_limit'
-  if (m.type === 'result') return m.is_error === true && m.api_error_status === 429
-  return false
 }
 
 const sessions = new Map<string, ClaudeSession>()

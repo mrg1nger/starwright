@@ -76,10 +76,10 @@ export type VibeEvent =
   | { type: 'error'; message: string }
   /** The user pressed Stop; the turn ended early on purpose. */
   | { type: 'stopped' }
-  /** Claude's plan limit was reached; it can't run until `resetsAt` (epoch ms, if known). */
-  | { type: 'claude_limit'; resetsAt: number | null; message: string }
+  /** Claude's plan limit was reached; it can't run until `resetsAt` (epoch ms, if known). 'outage': its service is down or can't be reached. */
+  | { type: 'claude_limit'; resetsAt: number | null; message: string; why?: 'limit' | 'outage' }
   /** Codex is handling the request directly because Claude is out. */
-  | { type: 'takeover_started'; resetsAt: number | null; /** 'faders': the user set Claude's fader to Off. 'signed-out': Claude Code isn't signed in here. */ why?: 'limit' | 'faders' | 'signed-out'; /** Who is doing it (Codex when not said). */ by?: 'codex' | 'api' | 'local' }
+  | { type: 'takeover_started'; resetsAt: number | null; /** 'faders': the user set Claude's fader to Off. 'signed-out': Claude Code isn't signed in here. 'outage': its service isn't answering. */ why?: 'limit' | 'outage' | 'faders' | 'signed-out'; /** Who is doing it (Codex when not said). */ by?: 'codex' | 'api' | 'local' }
   /** Claude is out; the user can choose to let Codex handle the request. */
   | { type: 'takeover_offer'; text: string; resetsAt: number | null }
   /** One step of what Codex is doing during a hand-off (shown as a live feed under its card). */
