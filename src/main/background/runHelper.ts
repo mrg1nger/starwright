@@ -10,6 +10,7 @@ import { helperTempEnv } from '../delegation/helperTemp'
 import { localRecall } from '../delegation/codexTool'
 import { runLocalAgent } from '../local/localAgent'
 import { agentSecretEnv, helperSecretsNote, maskProjectSecrets } from '../secrets/vault'
+import { apiReadyForHandoffs } from '../api/apiService'
 import { chooseRoutes, helperAvailability, recentHandoffUse } from '../orchestrator/routing'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { fadersOf, workModeOf } from '@shared/balance'
@@ -44,7 +45,8 @@ export async function chooseBackgroundAgent(projectId?: string): Promise<Backgro
   const routes = chooseRoutes({
     difficulty: 'moderate',
     kind: 'feature',
-    available: { ...available, local: false },
+    // The API model from Settings does background to-dos, not the team's agents.
+    available: { ...available, api: available.api && apiReadyForHandoffs(settings), local: false },
     codexLow,
     apiLow,
     faders,

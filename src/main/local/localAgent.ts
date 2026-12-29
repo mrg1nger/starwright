@@ -15,7 +15,7 @@ import { apiKey } from '../api/apiKey'
 import { getSettings } from '../settings/store'
 import { maskText } from '../secrets/maskSecrets'
 import type { TokenCounts } from '../usage/tokens'
-import type { DelegationActivity, LiveTokens } from '@shared/types'
+import type { AppSettings, DelegationActivity, LiveTokens } from '@shared/types'
 import { fileTimeOf, listProcesses, startedBy, stopProcesses, type RecordedProcess } from '../preview/leftovers'
 import { StreamStopped, progressText, stepSummary, streamChat, type StreamedReply, type ToolCall } from './chatStream'
 import { startExtensionBridge, type BridgeTool, type ExtensionBridge } from './extensionBridge'
@@ -36,8 +36,11 @@ import { looksLeftOver } from '../delegation/leftovers'
 
 export interface LocalAgentRun {
   task: string
-  /** Whose model does the work: the local model (the default), or the API service's (Settings → API model). */
+  /** Whose model does the work: the local model (the default), or the API service's (Settings → Models). */
   via?: 'local' | 'api'
+  /** A team agent: its name in messages, and the settings as it sees them (its own service, model, server and limits). */
+  name?: string
+  settings?: AppSettings
   /** The project folder: every path and command stays inside it. */
   cwd: string
   /** Go Nutz: commands may reach outside the project (pushing and account changes still can't). */
@@ -778,12 +781,12 @@ export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResu
   const startedAt = Date.now()
   const api = task.via === 'api'
   // The messages are written for the local model; on an API service they name the API model.
-  const named = (text: string): string => (api ? apiWording(text) : text)
-  const onActivity = task.onActivity && api ? (a: DelegationActivity) => task.onActivity!({ ...a, text: named(a.text), ...(a.detail ? { detail: named(a.detail) } : {}) }) : task.onActivity
+  const named = (text: string): string => (task.name ? nameWording(text, task.name) : api ? apiWording(text) : text)
+  const onActivity = task.onActivity && (api || task.name) ? (a: DelegationActivity) => task.onActivity!({ ...a, text: named(a.text), ...(a.detail ? { detail: named(a.detail) } : {}) }) : task.onActivity
   const run: LocalAgentRun = { ...task, onActivity, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [], recalledFor: new Set() }
   try {
     const result = await runModel(run)
-    return api ? { ...result, text: named(result.text), ...(result.error ? { error: named(result.error) } : {}) } : result
+    return api || task.name ? { ...result, text: named(result.text), ...(result.error ? { error: named(result.error) } : {}) } : result
   } finally {
     run.bridge?.close()
     run.releaseModel?.()
@@ -796,6 +799,11 @@ export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResu
 /** "the local model" → "the API model", in what an API run shows. */
 export function apiWording(text: string): string {
   return text.replace(/\b([Tt])he local model\b/g, '$1he API model').replace(/\bLocal model\b/g, 'API model').replace(/\blocal model\b/g, 'API model')
+}
+
+/** The same for a team agent, by its name ("Builder ran out of time"). */
+export function nameWording(text: string, name: string): string {
+  return text.replace(/\bthe (?:local|API) model's\b/gi, () => `${name}'s`).replace(/\bthe (?:local|API) model\b/gi, () => name).replace(/\bLocal model\b/g, () => name)
 }
 
 /** Where the model is: the local server's chat address, or the API service's with its key. */
@@ -814,7 +822,7 @@ interface Endpoint {
 const RATE_LIMIT_TRIES = 3
 
 async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
-  const settings = getSettings()
+  const settings = run.settings ?? getSettings()
   const api = run.via === 'api'
   const base = api ? apiBase(settings) : localBase(settings)
   const name = api ? apiProviderOf(settings).name : serverName(settings)
@@ -877,13 +885,14 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     let ready: ModelReady
     try {
       ready = await ensureModelLoaded(model, (size) =>
-        emit({ step: 'tool', text: size ? `Loading ${shown} in ${name} (${size.toLocaleString()} tokens of context)…` : `Waiting for ${name} to load ${shown}…` }, false)
+        emit({ step: 'tool', text: size ? `Loading ${shown} in ${name} (${size.toLocaleString()} tokens of context)…` : `Waiting for ${name} to load ${shown}…` }, false),
+        settings
       )
     } catch (err) {
       return fail((err as Error).message, 0, model)
     }
     // Not unloaded for being idle while this task is using it.
-    run.releaseModel = holdModel(model)
+    run.releaseModel = holdModel(model, settings)
     if (ready.loadedNow) {
       emit({ step: 'tool', text: `Loaded ${shown} in ${name}${ready.seconds ? ` in ${Math.round(ready.seconds)} s` : ''} (${(ready.contextLength ?? 0).toLocaleString()} tokens of context)`, ok: true })
     }
@@ -1097,7 +1106,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       }
     }
     rateLimited = 0
-    if (streamed.status === 401 || streamed.status === 403) return fail(`${name} turned the API key down (HTTP ${streamed.status}). Check the key in Settings → API model.`, step - 1, model)
+    if (streamed.status === 401 || streamed.status === 403) return fail(`${name} turned the API key down (HTTP ${streamed.status}). Check the key in Settings → Models.`, step - 1, model)
     if (streamed.status === 402) return fail(`${name} says the account is out of credit (HTTP 402). Add credit there, or switch the API model off.`, step - 1, model)
     const { reply, firstTokenMs, totalMs } = streamed
     const counts = countsFromChatUsage(reply.usage)
@@ -1110,9 +1119,9 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       costUsd += cost
       addSpend(cost)
       if (taskLimit > 0 && costUsd >= taskLimit) {
-        return fail(`The API model reached the spending limit for one task (${dollars(costUsd)} of ${dollars(taskLimit)}; change it in Settings → API model).`, step, model)
+        return fail(`The API model reached the spending limit for one task (${dollars(costUsd)} of ${dollars(taskLimit)}; change it in Settings → Models).`, step, model)
       }
-      if (costUsd >= monthLeft) return fail(`The API model reached this month's spending limit (${dollars(settings.apiMonthlyLimit)}; change it in Settings → API model).`, step, model)
+      if (costUsd >= monthLeft) return fail(`The API model reached this month's spending limit (${dollars(settings.apiMonthlyLimit)}; change it in Settings → Models).`, step, model)
     }
     run.onTokens?.({ read: usage.fresh + usage.cached, written: usage.output, steps: step })
     if (live) run.onActivity?.({ id: liveId, step: 'tool', done: true, ok: true, text: stepSummary(firstTokenMs, totalMs, counts.output, toRead) })

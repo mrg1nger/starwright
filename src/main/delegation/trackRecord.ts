@@ -34,6 +34,8 @@ export interface TrackRow {
 
 export interface Track {
   route: HelperRoute
+  /** The team agent's name, when it's one. */
+  name?: string
   kind: string
   /** The model it's judged on (its latest one); undefined when none is recorded. */
   model?: string
@@ -84,12 +86,12 @@ export const movedDown = (t: Track | undefined): boolean => !!t && t.bad >= TRAC
  * The routes with the ones that keep failing at this kind of task moved behind the next agent
  * that doesn't. One asked for by name stays where it is; with nobody behind it, nothing changes.
  */
-export function applyTrackRecord(
-  routes: HelperRoute[],
-  tracks: Partial<Record<HelperRoute, Track>>,
-  asked?: HelperRoute
-): { routes: HelperRoute[]; moved: Track[] } {
-  const down = (r: HelperRoute): boolean => r !== asked && movedDown(tracks[r])
+export function applyTrackRecord<K extends string>(
+  routes: K[],
+  tracks: Partial<Record<K, Track>>,
+  asked?: K
+): { routes: K[]; moved: Track[] } {
+  const down = (r: K): boolean => r !== asked && movedDown(tracks[r])
   const moved: Track[] = []
   const score = routes.map((r, i) => {
     if (!down(r)) return i
@@ -105,8 +107,8 @@ export function applyTrackRecord(
 const NAMES: Record<HelperRoute, string> = { codex: 'Codex', api: 'the API model', local: 'the local model' }
 
 /** "The API model (model-x)". */
-export function whoOf(t: Pick<Track, 'route' | 'model'>, capital = true): string {
-  const name = NAMES[t.route]
+export function whoOf(t: Pick<Track, 'route' | 'model' | 'name'>, capital = true): string {
+  const name = t.name ?? NAMES[t.route]
   const shown = capital ? name[0].toUpperCase() + name.slice(1) : name
   return t.model ? `${shown} (${t.model})` : shown
 }
@@ -122,10 +124,10 @@ export function moveTag(t: Track): string {
 }
 
 /** The order the agents were offered the task in, with the moved ones marked: "codex, api↓ (feature 3/5), local". */
-export function orderNote(routes: HelperRoute[], moved: Track[]): string {
+export function orderNote(routes: string[], moved: Track[]): string {
   return routes
     .map((r) => {
-      const t = moved.find((m) => m.route === r)
+      const t = moved.find((m) => (m.name ?? m.route) === r)
       return t ? `${r}↓ (${t.kind} ${t.bad}/${t.of})` : r
     })
     .join(', ')

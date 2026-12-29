@@ -12,7 +12,7 @@ const POLL_INTERVAL_MS = 3 * 60_000
 const CLIS: { cli: UsageSource; name: string }[] = [
   { cli: 'claude', name: 'Claude' },
   { cli: 'codex', name: 'Codex' },
-  // The API model's spending this month: shown once it's set up (Settings → API model).
+  // The API model's spending this month: shown once it's set up (Settings → Models).
   { cli: 'api', name: 'API' }
 ]
 

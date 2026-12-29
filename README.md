@@ -238,9 +238,10 @@ Starwright opens on the **Dashboard**. **Settings → Accounts** sets up everyth
 
 The optional agents:
 
-- **API model:** in **Settings → API model**, pick the service (OpenRouter gives one key for hundreds of models), paste your key, choose a model and set your spending limits. Then press **Test the API model**.
+- **API model:** in **Settings → Models**, under **API model**, pick the service (OpenRouter gives one key for hundreds of models), paste your key, choose a model and set your spending limits. Then press **Test the API model**.
 - **Local model:** start LM Studio's server with a model loaded. Starwright finds it, and you can point it at LM Studio on another computer.
-  - **Or llama.cpp:** in Settings → Local model, choose llama.cpp and give the server's address (default `http://localhost:8080`). Start it with one model, e.g. `llama-server -m model.gguf -c 32768 --jinja`, or with `--models-dir` for several (router mode): Starwright then loads the chosen model when a job needs it and unloads it when idle. Add `--host 0.0.0.0` to reach it from another computer. The context comes from how it was started (`-c`).
+  - **Or llama.cpp:** in Settings → Models, under Local model, choose llama.cpp and give the server's address (default `http://localhost:8080`). Start it with one model, e.g. `llama-server -m model.gguf -c 32768 --jinja`, or with `--models-dir` for several (router mode): Starwright then loads the chosen model when a job needs it and unloads it when idle. Add `--host 0.0.0.0` to reach it from another computer. The context comes from how it was started (`-c`).
+- **Your own team:** in **Settings → Models**, under **Your team**, add named agents, each on a model of its own: several models on one OpenCode Go or OpenRouter key, different services, or local models on other computers. Say which kinds of task each one takes and how hard; Starwright gives each hand-off to one that takes it, or you can ask for one by name ("have Builder do this"). They work one at a time and share the monthly spending limit.
 
 Then go to **Projects**. Start a new project in an empty folder, open an existing one, or get one from GitHub. Give projects tags to filter the list by.
 

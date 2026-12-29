@@ -268,6 +268,7 @@ const READ_CHANNELS = new Set([
   'vibe:models:codex',
   'vibe:api:status',
   'vibe:api:keyStatus',
+  'vibe:team:status',
   'vibe:lmstudio:status',
   'vibe:update:state',
   'vibe:tools:versions',

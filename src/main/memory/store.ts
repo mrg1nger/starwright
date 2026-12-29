@@ -351,7 +351,9 @@ export function openMemory(dbPath: string, vectorExtension?: string): DatabaseSy
     ['model', 'TEXT'],
     ['effort', 'TEXT'],
     ['order_note', 'TEXT'],
-    ['moved_down', 'TEXT']
+    ['moved_down', 'TEXT'],
+    // The team agent's name, when one did it (null: the API model or the local model from Settings, or Codex).
+    ['member', 'TEXT']
   ]) {
     if (!handoffColumns.has(column)) ignoreDuplicateColumn(() => db.exec(`ALTER TABLE handoffs ADD COLUMN ${column} ${type}`))
   }
@@ -1558,11 +1560,11 @@ export function startHandoff(
   agent: string,
   brief: string,
   request: string | null,
-  task?: { kind?: string; difficulty?: string; version?: string; order?: string; movedDown?: string }
+  task?: { kind?: string; difficulty?: string; version?: string; order?: string; movedDown?: string; member?: string }
 ): number {
   const result = db
     .prepare(
-      'INSERT INTO handoffs (project_id, agent, brief, request, started_at, task_kind, difficulty, app_version, order_note, moved_down) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO handoffs (project_id, agent, brief, request, started_at, task_kind, difficulty, app_version, order_note, moved_down, member) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .run(
       projectId,
@@ -1574,7 +1576,8 @@ export function startHandoff(
       task?.difficulty ?? null,
       task?.version ?? null,
       task?.order ?? null,
-      task?.movedDown || null
+      task?.movedDown || null,
+      task?.member ?? null
     )
   return Number(result.lastInsertRowid)
 }
@@ -1584,6 +1587,8 @@ export interface HandoffLogRow {
   id: number
   projectId: string
   agent: string
+  /** The team agent's name, when one did it. */
+  member: string | null
   model: string | null
   kind: string | null
   difficulty: string | null
@@ -1613,7 +1618,7 @@ export function handoffLog(
   const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 30)))
   const rows = db
     .prepare(
-      `SELECT id, project_id, agent, model, task_kind, difficulty, status, checks_ok, reworked, started_at, finished_at, brief, report
+      `SELECT id, project_id, agent, member, model, task_kind, difficulty, status, checks_ok, reworked, started_at, finished_at, brief, report
        FROM handoffs WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ${limit}`
     )
     .all(...args) as Record<string, string | number | null>[]
@@ -1625,6 +1630,7 @@ export function handoffLog(
     id: Number(r.id),
     projectId: String(r.project_id),
     agent: String(r.agent),
+    member: r.member === null ? null : String(r.member),
     model: r.model === null ? null : String(r.model),
     kind: r.task_kind === null ? null : String(r.task_kind),
     difficulty: r.difficulty === null ? null : String(r.difficulty),
@@ -1673,6 +1679,23 @@ export function handoffAgentsSince(db: DatabaseSync, projectId: string, sinceIso
 export function handoffCountsSince(db: DatabaseSync, sinceIso: string): Record<string, number> {
   const rows = db.prepare('SELECT agent, COUNT(*) AS n FROM handoffs WHERE started_at >= ? GROUP BY agent').all(sinceIso) as { agent: string; n: number }[]
   return Object.fromEntries(rows.map((r) => [r.agent, r.n]))
+}
+
+/** The same per team agent and all-rounder: "api Builder" for a team agent, "api " for the one from Settings. */
+export function memberCountsSince(db: DatabaseSync, sinceIso: string): Record<string, number> {
+  const rows = db.prepare('SELECT agent, member, COUNT(*) AS n FROM handoffs WHERE started_at >= ? GROUP BY agent, member').all(sinceIso) as { agent: string; member: string | null; n: number }[]
+  return Object.fromEntries(rows.map((r) => [`${r.agent} ${r.member ?? ''}`, r.n]))
+}
+
+/** How the team's hand-offs went since then, by agent. */
+export function teamWorkSince(db: DatabaseSync, sinceIso: string, projectId?: string): { name: string; model: string | null; total: number; failed: number; checksFailed: number; reworked: number }[] {
+  const rows = db
+    .prepare(
+      `SELECT member AS name, model, COUNT(*) AS total, SUM(status = 'error') AS failed, SUM(COALESCE(checks_ok, 1) = 0) AS checksFailed, SUM(reworked = 1) AS reworked
+       FROM handoffs WHERE started_at >= ? AND member IS NOT NULL AND status != 'running'${projectId ? ' AND project_id = ?' : ''} GROUP BY member, model ORDER BY total DESC, name`
+    )
+    .all(...(projectId ? [sinceIso, projectId] : [sinceIso])) as { name: string; model: string | null; total: number; failed: number; checksFailed: number; reworked: number }[]
+  return rows.map((r) => ({ ...r }))
 }
 
 const handoffListeners: ((id: number) => void)[] = []
@@ -1725,19 +1748,21 @@ export function trackRows(
   db: DatabaseSync,
   agent: string,
   kind: string,
-  sinceIso: string
+  sinceIso: string,
+  /** Only this model's (an agent with several models in use, its own and the team's). */
+  model?: string
 ): { status: string; checksOk: number | null; reworked: number; report: string | null; version: string | null; model: string | null }[] {
   return db
     .prepare(
       `SELECT status, checks_ok AS checksOk, reworked, report, app_version AS version, model FROM handoffs
-       WHERE agent = ? AND task_kind = ? AND started_at >= ? AND status != 'running' ORDER BY id DESC LIMIT 50`
+       WHERE agent = ? AND task_kind = ? AND started_at >= ? AND status != 'running'${model ? ' AND model = ?' : ''} ORDER BY id DESC LIMIT 50`
     )
-    .all(agent, kind, sinceIso) as { status: string; checksOk: number | null; reworked: number; report: string | null; version: string | null; model: string | null }[]
+    .all(...(model ? [agent, kind, sinceIso, model] : [agent, kind, sinceIso])) as { status: string; checksOk: number | null; reworked: number; report: string | null; version: string | null; model: string | null }[]
 }
 
-/** The model an agent's latest hand-off used: what it runs now, as far as the records know. */
+/** The model an agent's latest hand-off used: what it runs now, as far as the records know (a team agent's has its own). */
 export function latestHandoffModel(db: DatabaseSync, agent: string): string | null {
-  const row = db.prepare('SELECT model FROM handoffs WHERE agent = ? AND model IS NOT NULL ORDER BY id DESC LIMIT 1').get(agent) as
+  const row = db.prepare('SELECT model FROM handoffs WHERE agent = ? AND model IS NOT NULL AND member IS NULL ORDER BY id DESC LIMIT 1').get(agent) as
     | { model: string }
     | undefined
   return row?.model ?? null

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlanStep } from '@shared/plan'
+import { teamOf } from '@shared/team'
 import { elapsedText, liveSummary } from '@shared/live'
 import { likelyHelper, withProjectWork } from '@shared/balance'
-import { SUBTASK_TOOL_NAME, agentOfRoutedNote } from '@shared/handoff'
+import { SUBTASK_TOOL_NAME, agentOfRoutedNote, memberOfRoutedNote } from '@shared/handoff'
 import type {
   QueueState,
   BackgroundChoice,
@@ -65,6 +66,8 @@ type ChatItem =
       isDelegation: boolean
       /** Which agent a hand-off went to. */
       agent?: 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper'
+      /** The team agent doing it, by name. */
+      member?: string
       progressNote?: string
       /** The hand-off's tokens so far (live; not in the saved history). */
       tokens?: LiveTokens
@@ -655,7 +658,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 : 0
             return prev.map((item, idx) =>
               idx === lastRunningIndex && item.kind === 'tool'
-                ? { ...item, progressNote: event.note, ...(routedTo ? { agent: routedTo } : {}) }
+                ? { ...item, progressNote: event.note, ...(routedTo ? { agent: routedTo, member: memberOfRoutedNote(event.note) } : {}) }
                 : idx === planAt && item.kind === 'plan' && doing && routedTo
                   ? { ...item, agents: { ...item.agents, [doing]: routedTo } }
                   : item
@@ -933,7 +936,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
     (difficulty: TaskDifficulty): string | null => {
       if (!settings) return null
       // The project's own equalizer settings, when it has them.
-      const route = likelyHelper(difficulty, withProjectWork(settings, project.work), { codex: true, api: settings.apiHandoffs && !!settings.apiModel, local: settings.localHandoffs })
+      const route = likelyHelper(difficulty, withProjectWork(settings, project.work), { codex: true, api: settings.apiHandoffs && (!!settings.apiModel || teamOf(settings).some((a) => a.on && a.via === 'api')), local: settings.localHandoffs })
       return route ? ({ codex: 'Codex', api: 'API model', local: 'Local model' } as const)[route] : null
     },
     [settings, project.work]
@@ -1666,7 +1669,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                     running={item.status === 'running'}
                     startedAt={item.startedAt}
                     projectPath={project.path}
-                    agent={item.agent}
+                    agent={item.member ? `${item.member} (${item.agent})` : item.agent}
                     tokens={item.tokens ? handoffTokensText(item.tokens) : undefined}
                   />
                 )}

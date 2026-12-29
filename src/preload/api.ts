@@ -5,6 +5,7 @@ import type { ProjectWork } from '@shared/balance'
 import type {
   ApiModel,
   ApiStatus,
+  TeamStatus,
   AppSettings,
   LmStudioStatus,
   CheckpointRecord,
@@ -706,9 +707,18 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       setKey: (provider: ApiProviderId, key: string | null): Promise<{ saved: boolean; hint?: string; models?: number }> =>
         ipcRenderer.invoke('vibe:api:setKey', provider, key),
       /** The service's models, with context and prices when it lists them. */
-      models: (refresh?: boolean): Promise<ApiModel[]> => ipcRenderer.invoke('vibe:api:models', refresh),
+      models: (refresh?: boolean, provider?: ApiProviderId): Promise<ApiModel[]> => ipcRenderer.invoke('vibe:api:models', refresh, provider),
       /** One tiny request (a fraction of a cent): the key, model and address all work? */
       check: (): Promise<{ ok: boolean; message: string; model?: string; seconds: number; costUsd?: number }> => ipcRenderer.invoke('vibe:api:check')
+    },
+
+    team: {
+      /** Whether each team agent can take work now, and why not. */
+      status: (): Promise<TeamStatus[]> => ipcRenderer.invoke('vibe:team:status'),
+      /** The models on a saved local agent's server. */
+      localModels: (id: string): Promise<LmStudioStatus> => ipcRenderer.invoke('vibe:team:localModels', id),
+      /** One tiny request on an agent's model. */
+      check: (id: string): Promise<{ ok: boolean; message: string; seconds: number; costUsd?: number }> => ipcRenderer.invoke('vibe:team:check', id)
     },
 
     lmStudio: {

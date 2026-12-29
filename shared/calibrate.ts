@@ -10,6 +10,8 @@ export type CalibrateSize = 'small' | 'real'
 
 export interface CalibrateRun {
   agent: CalibrateAgent
+  /** The team agent's name, when it was one's run (its route is `agent`). */
+  member?: string
   model?: string
   task: string
   size: CalibrateSize
@@ -28,6 +30,8 @@ export interface CalibrateRun {
 
 export interface CalibrateOptions {
   agents: CalibrateAgent[]
+  /** Team agents to run too, by id. */
+  team?: string[]
   /** Quick: the 5 small tasks once (minutes). Full: those plus the 5 real-size ones, twice (an hour or more). */
   full: boolean
 }
@@ -50,6 +54,7 @@ export interface CalibrateState {
 
 export interface CalibrateScore {
   agent: CalibrateAgent
+  member?: string
   model?: string
   size: CalibrateSize
   passed: number
@@ -74,14 +79,15 @@ const median = (xs: number[]): number => {
 /** Pass rate, time and usage per agent (and model) and task size. */
 export function scoreRuns(runs: CalibrateRun[]): CalibrateScore[] {
   const scores: CalibrateScore[] = []
-  const keys = [...new Set(runs.map((r) => `${r.agent}\u0000${r.model ?? ''}`))]
+  const keys = [...new Set(runs.map((r) => `${r.agent}\u0000${r.model ?? ''}\u0000${r.member ?? ''}`))]
   for (const key of keys) {
-    const [agent, model] = key.split('\u0000') as [CalibrateAgent, string]
+    const [agent, model, member] = key.split('\u0000') as [CalibrateAgent, string, string]
     for (const size of ['small', 'real'] as const) {
-      const rs = runs.filter((r) => r.agent === agent && (r.model ?? '') === model && r.size === size)
+      const rs = runs.filter((r) => r.agent === agent && (r.model ?? '') === model && (r.member ?? '') === member && r.size === size)
       if (!rs.length) continue
       scores.push({
         agent,
+        member: member || undefined,
         model: model || undefined,
         size,
         passed: rs.filter((r) => r.pass).length,
@@ -120,7 +126,8 @@ export function suggestFaders(runs: CalibrateRun[], current: WorkFaders): FaderS
     api: 'Not measured: left as it is.',
     local: 'Not measured: left as it is.'
   }
-  const measured = (agent: CalibrateAgent): CalibrateRun[] => runs.filter((r) => r.agent === agent)
+  // A fader is about the agent from Settings; the team's own runs are shown beside it.
+  const measured = (agent: CalibrateAgent): CalibrateRun[] => runs.filter((r) => r.agent === agent && !r.member)
 
   for (const agent of ['codex', 'api'] as const) {
     const rs = measured(agent)

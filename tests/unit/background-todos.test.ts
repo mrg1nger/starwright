@@ -92,6 +92,8 @@ test('a background to-do works in a copy, then comes in merged with what changed
   writeFileSync(join(dir, 'shop.js'), 'price = 15\n')
   h.setBusy(true)
   release()
+  // Ready once its work is saved and compared, which takes a varying moment; then it stays there.
+  for (let i = 0; i < 500 && getBackground(P)?.status === 'working'; i++) await wait(20)
   await wait(300)
   assert.equal(getBackground(P)?.status, 'ready', 'waits while a request runs')
   assert.equal(readFileSync(join(dir, 'about.txt'), 'utf-8'), 'about us\n')

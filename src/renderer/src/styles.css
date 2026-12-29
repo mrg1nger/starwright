@@ -5818,7 +5818,70 @@ textarea {
   flex: 1;
 }
 
-/* Settings' tabs: General and Accounts. */
+/* The team (TeamSettings.tsx): one row an agent, its form in place. */
+.team-list {
+  list-style: none;
+  margin: 0.8rem 0;
+  padding: 0;
+}
+.team-agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--border);
+}
+.team-agent.off .team-agent-main > span {
+  opacity: 0.6;
+}
+.team-agent-main {
+  display: flex;
+  gap: 0.6rem;
+  flex: 1 1 18rem;
+  min-width: 0;
+  align-items: flex-start;
+}
+.team-agent-main > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.team-agent-main small {
+  display: block;
+  margin-top: 0.2rem;
+}
+.team-agent-main small:not(.settings-warn, .settings-ok),
+.team-model {
+  color: var(--text-muted);
+}
+.team-agent-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.team-form {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.team-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: none;
+}
+.team-kinds legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+}
+.team-kinds label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* Settings' tabs: General, Models and Accounts. */
 .settings-tabs,
 .dash-period {
   display: flex;

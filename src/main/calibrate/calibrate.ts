@@ -10,8 +10,11 @@ import { runCodexExec } from '../cli/codexExec'
 import { codexRunModel } from '../cli/codexSessions'
 import { checkCodexStatus } from '../cli/codex'
 import { checkClaudeStatus } from '../cli/claude'
+import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
+import { localServerModel } from '@shared/localServer'
+import { getSettings } from '../settings/store'
 import { apiStatus } from '../api/apiService'
-import { lmStudioStatus, serverName } from '../cli/lmStudio'
+import { lmStudioAvailable, lmStudioStatus, serverName } from '../cli/lmStudio'
 import { runLocalAgent, type LocalAgentRun } from '../local/localAgent'
 import { HANDOFF_TIMEOUT_MS, carryOnPrompt } from '../delegation/codexTool'
 import { NO_BROWSER_RULE } from '../memory/context'
@@ -118,7 +121,8 @@ async function runClaude(prompt: string, dir: string, signal?: AbortSignal): Pro
 }
 
 /** One agent on one prompt in `dir`, as its hand-off runs it. */
-export async function runAgent(agent: CalibrateAgent, model: string | undefined, prompt: string, dir: string, signal?: AbortSignal, local?: LocalVariant): Promise<Attempt> {
+export async function runAgent(agent: CalibrateAgent, model: string | undefined, prompt: string, dir: string, signal?: AbortSignal, local?: LocalVariant, member?: TeamAgent): Promise<Attempt> {
+  const own = member ? { name: member.name, settings: settingsForAgent(getSettings(), member) } : {}
   if (agent === 'codex') {
     const result = await runCodexExec({ prompt, cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal })
     const counts = countsFromCodexEvents(result.events)
@@ -126,27 +130,27 @@ export async function runAgent(agent: CalibrateAgent, model: string | undefined,
     return { ok: result.exitCode === 0, tokens: counts.fresh + counts.cached + counts.output, model: used?.model, error: result.exitCode === 0 ? undefined : result.finalMessage.slice(0, 200) }
   }
   if (agent === 'api') {
-    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), via: 'api', model, cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal })
+    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), via: 'api', model, cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal, ...own })
     return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model ?? model, error: result.error, fixRounds: result.fixRounds }
   }
   if (agent === 'local') {
-    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal, ...local })
+    const result = await runLocalAgent({ task: [`Task from Claude:\n${prompt}`, NO_BROWSER_RULE].join('\n\n'), cwd: dir, timeoutMs: HANDOFF_TIMEOUT_MS, signal, ...local, ...own })
     return { ok: result.ok, tokens: result.usage.fresh + result.usage.cached + result.usage.output, model: result.model, error: result.error, fixRounds: result.fixRounds }
   }
   return runClaude(prompt, dir, signal)
 }
 
 /** One task on one agent in a fresh folder, scored, with the API model's and the local model's one more go. */
-export async function runTask(agent: CalibrateAgent, model: string | undefined, task: CalibrateTask, n: number, signal?: AbortSignal, local?: LocalVariant): Promise<CalibrateRun> {
+export async function runTask(agent: CalibrateAgent, model: string | undefined, task: CalibrateTask, n: number, signal?: AbortSignal, local?: LocalVariant, member?: TeamAgent): Promise<CalibrateRun> {
   const dir = makeTaskProject(task.files)
   const started = Date.now()
   let attempt: Attempt
   let carriedOn = false
   try {
-    attempt = await runAgent(agent, model, task.prompt, dir, signal, local)
+    attempt = await runAgent(agent, model, task.prompt, dir, signal, local, member)
     if (!attempt.ok && !signal?.aborted && (agent === 'api' || agent === 'local') && RAN_OUT.test(attempt.error ?? '') && changedFiles(dir)) {
       const first = attempt
-      attempt = await runAgent(agent, model, carryOnPrompt(task.prompt), dir, signal, local)
+      attempt = await runAgent(agent, model, carryOnPrompt(task.prompt), dir, signal, local, member)
       attempt.tokens += first.tokens
       carriedOn = true
     }
@@ -163,6 +167,7 @@ export async function runTask(agent: CalibrateAgent, model: string | undefined, 
   }
   return {
     agent,
+    ...(member ? { member: member.name } : {}),
     model: attempt.model ?? model,
     task: task.name,
     size: task.size,
@@ -179,7 +184,13 @@ export async function runTask(agent: CalibrateAgent, model: string | undefined, 
 }
 
 /** Whether an agent can be run now, and the model to use (the API model: the one chosen in Settings). */
-async function readiness(agent: CalibrateAgent): Promise<{ ok: true; model?: string } | { ok: false; why: string }> {
+async function readiness(agent: CalibrateAgent, member?: TeamAgent): Promise<{ ok: true; model?: string } | { ok: false; why: string }> {
+  if (member) {
+    const own = settingsForAgent(getSettings(), member)
+    if (member.via === 'local') return (await lmStudioAvailable(own)) ? { ok: true, model: localServerModel(own) ?? undefined } : { ok: false, why: `${serverName(own)} isn't answering at its address, or has no model` }
+    const status = apiStatus(own)
+    return status.ready ? { ok: true, model: status.model } : { ok: false, why: status.reason ?? 'not ready' }
+  }
   if (agent === 'claude') return (await checkClaudeStatus()).status === 'logged_in' ? { ok: true } : { ok: false, why: 'Claude is not signed in' }
   if (agent === 'codex') return (await checkCodexStatus()).status === 'logged_in' ? { ok: true } : { ok: false, why: 'Codex is not signed in' }
   if (agent === 'api') {
@@ -247,31 +258,36 @@ export function startCalibration(options: CalibrateOptions): CalibrateState {
   calibrateState()
   if (state.status === 'running' || state.status === 'stopping') return state
   const agents = [...new Set(options.agents)].filter((a): a is CalibrateAgent => a in AGENT_NAMES)
-  if (!agents.length) throw new Error('Pick at least one agent to calibrate.')
+  const members = teamOf(getSettings()).filter((a) => options.team?.includes(a.id))
+  const targets: { agent: CalibrateAgent; member?: TeamAgent; name: string }[] = [
+    ...agents.map((agent) => ({ agent, name: AGENT_NAMES[agent] })),
+    ...members.map((member) => ({ agent: member.via, member, name: member.name }))
+  ]
+  if (!targets.length) throw new Error('Pick at least one agent to calibrate.')
   const { tasks, times } = planOf(options)
   abort = new AbortController()
   const signal = abort.signal
-  state = { status: 'running', options: { agents, full: options.full }, startedAt: new Date().toISOString(), total: agents.length * tasks.length * times, done: 0, runs: [], skipped: [] }
+  state = { status: 'running', options: { agents, team: members.map((m) => m.id), full: options.full }, startedAt: new Date().toISOString(), total: targets.length * tasks.length * times, done: 0, runs: [], skipped: [] }
   changed(true)
 
   void (async () => {
     try {
-      for (const agent of agents) {
+      for (const { agent, member, name } of targets) {
         if (signal.aborted) break
-        state = { ...state, current: `${AGENT_NAMES[agent]} · checking it's ready` }
+        state = { ...state, current: `${name} · checking it's ready` }
         changed()
-        const ready = await readiness(agent).catch((err: Error) => ({ ok: false as const, why: err.message }))
+        const ready = await readiness(agent, member).catch((err: Error) => ({ ok: false as const, why: err.message }))
         if (!ready.ok) {
-          state = { ...state, skipped: [...state.skipped, `${AGENT_NAMES[agent]}: ${ready.why}`], total: state.total - tasks.length * times }
+          state = { ...state, skipped: [...state.skipped, `${name}: ${ready.why}`], total: state.total - tasks.length * times }
           changed(true)
           continue
         }
         for (let n = 1; n <= times && !signal.aborted; n++) {
           for (const task of tasks) {
             if (signal.aborted) break
-            state = { ...state, current: `${AGENT_NAMES[agent]} · ${task.name}${times > 1 ? ` (run ${n})` : ''}` }
+            state = { ...state, current: `${name} · ${task.name}${times > 1 ? ` (run ${n})` : ''}` }
             changed()
-            const run = await runTask(agent, ready.model, task, n, signal)
+            const run = await runTask(agent, ready.model, task, n, signal, undefined, member)
             if (signal.aborted) break
             state = { ...state, runs: [...state.runs, run], done: state.done + 1 }
             changed(true)

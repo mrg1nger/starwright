@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AGENT_NAMES, scoreRuns, suggestFaders, type CalibrateAgent, type CalibrateState } from '@shared/calibrate'
 import { FADER_LABELS, type WorkFaders } from '@shared/balance'
+import type { TeamAgent } from '@shared/team'
 import type { WorkRoute } from '@shared/types'
 
 const AGENTS: CalibrateAgent[] = ['claude', 'codex', 'api', 'local']
@@ -8,6 +9,8 @@ const ROUTES: WorkRoute[] = ['claude', 'codex', 'api', 'local']
 
 interface CalibrateProps {
   faders: WorkFaders
+  /** The user's own agents: each can be run too. */
+  team: TeamAgent[]
   /** Puts the suggested faders on (Manual). */
   onApply: (faders: WorkFaders) => void
 }
@@ -20,10 +23,11 @@ const when = (iso?: string): string => (iso ? new Date(iso).toLocaleString(undef
  * runs it), pass rate, time and usage, then suggested fader positions. Only on demand: it spends
  * real plan usage, and a small set of tasks is noisy.
  */
-function Calibrate({ faders, onApply }: CalibrateProps) {
+function Calibrate({ faders, team, onApply }: CalibrateProps) {
   const [state, setState] = useState<CalibrateState | null>(null)
   const [setup, setSetup] = useState(false)
   const [agents, setAgents] = useState<Set<CalibrateAgent>>(new Set(['codex', 'local']))
+  const [members, setMembers] = useState<Set<string>>(new Set())
   const [full, setFull] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -37,10 +41,11 @@ function Calibrate({ faders, onApply }: CalibrateProps) {
 
   const running = state?.status === 'running' || state?.status === 'stopping'
 
+  const picked = team.filter((a) => members.has(a.id))
   const start = (): void => {
     setError(null)
     window.vibe.calibrate
-      .start({ agents: AGENTS.filter((a) => agents.has(a)), full })
+      .start({ agents: AGENTS.filter((a) => agents.has(a)), team: picked.map((a) => a.id), full })
       .then((s) => {
         setState(s)
         setSetup(false)
@@ -95,6 +100,21 @@ function Calibrate({ faders, onApply }: CalibrateProps) {
               {AGENT_NAMES[a]}
             </label>
           ))}
+          {team.map((a) => (
+            <label key={a.id} title={a.model ?? undefined}>
+              <input
+                type="checkbox"
+                checked={members.has(a.id)}
+                onChange={(e) => {
+                  const next = new Set(members)
+                  if (e.target.checked) next.add(a.id)
+                  else next.delete(a.id)
+                  setMembers(next)
+                }}
+              />
+              {a.name}
+            </label>
+          ))}
         </div>
         <div className="eq-mode eq-cal-size" role="radiogroup" aria-label="How much">
           <button role="radio" aria-checked={!full} className={!full ? 'on' : ''} onClick={() => setFull(false)}>
@@ -108,7 +128,7 @@ function Calibrate({ faders, onApply }: CalibrateProps) {
           {full
             ? 'Full: 5 small and 5 real-size tasks (a 22-file project), twice each. About an hour or more, mostly the local model.'
             : 'Quick: the 5 small tasks once. A few minutes per agent.'}{' '}
-          {[...agents].some((a) => a !== 'local')
+          {[...agents].some((a) => a !== 'local') || picked.some((a) => a.via === 'api')
             ? `It uses real plan usage${agents.has('claude') ? ', Claude included (Claude is only the reference: its fader is about your plan, not quality)' : ''}.`
             : 'The local model is free.'}
         </p>
@@ -117,7 +137,7 @@ function Calibrate({ faders, onApply }: CalibrateProps) {
             {error}
           </p>
         )}
-        <button className="eq-cal-btn eq-cal-go" disabled={!agents.size} onClick={start}>
+        <button className="eq-cal-btn eq-cal-go" disabled={!agents.size && !picked.length} onClick={start}>
           Start
         </button>
       </div>
@@ -141,7 +161,12 @@ function Calibrate({ faders, onApply }: CalibrateProps) {
 
 function Results({ state, faders, onApply }: { state: CalibrateState; faders?: WorkFaders; onApply?: (faders: WorkFaders) => void }) {
   const scores = scoreRuns(state.runs)
-  const agents = AGENTS.filter((a) => scores.some((s) => s.agent === a))
+  // One row per agent: the ones from Settings, then the team's.
+  const names = [...new Set(scores.flatMap((s) => (s.member ? [s.member] : [])))]
+  const agents: { agent: CalibrateAgent; member?: string }[] = [
+    ...AGENTS.filter((a) => scores.some((s) => s.agent === a && !s.member)).map((agent) => ({ agent })),
+    ...names.map((member) => ({ agent: scores.find((s) => s.member === member)!.agent, member }))
+  ]
   const suggestion = faders && state.runs.length ? suggestFaders(state.runs, faders) : null
   const same = suggestion && ROUTES.every((r) => suggestion.faders[r] === faders?.[r])
   return (
@@ -163,15 +188,16 @@ function Results({ state, faders, onApply }: { state: CalibrateState; faders?: W
             </tr>
           </thead>
           <tbody>
-            {agents.map((a) => {
-              const small = scores.find((s) => s.agent === a && s.size === 'small')
-              const real = scores.find((s) => s.agent === a && s.size === 'real')
+            {agents.map(({ agent: a, member }) => {
+              const small = scores.find((s) => s.agent === a && s.member === member && s.size === 'small')
+              const real = scores.find((s) => s.agent === a && s.member === member && s.size === 'real')
+              const name = member ?? AGENT_NAMES[a]
               const model = (small ?? real)?.model
-              const all = state.runs.filter((r) => r.agent === a).map((r) => r.seconds).sort((x, y) => x - y)
+              const all = state.runs.filter((r) => r.agent === a && r.member === member).map((r) => r.seconds).sort((x, y) => x - y)
               const timedOut = (small?.timedOut ?? 0) + (real?.timedOut ?? 0)
               return (
-                <tr key={a} title={model ? `${AGENT_NAMES[a]} on ${model}` : undefined}>
-                  <th scope="row">{AGENT_NAMES[a]}</th>
+                <tr key={`${a} ${member ?? ''}`} title={model ? `${name} on ${model}` : undefined}>
+                  <th scope="row">{name}</th>
                   <td>{small ? `${small.passed}/${small.total}` : '-'}</td>
                   <td>{real ? `${real.passed}/${real.total}` : '-'}</td>
                   <td>

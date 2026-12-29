@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { apiBase, apiProviderOf, dollars, reportedCost, stepCost, type ApiPrices } from '@shared/apiProviders'
 import type { ApiModel, ApiStatus, AppSettings, UsageSnapshot } from '@shared/types'
+import { settingsForAgent, teamOf } from '@shared/team'
 import { getSettings } from '../settings/store'
 import { apiKey } from './apiKey'
 import { countsFromChatUsage } from '../cli/lmStudio'
@@ -170,9 +171,14 @@ export function apiStatus(settings: AppSettings = getSettings()): ApiStatus {
   return reason ? { ...base, ready: false, reason } : { ...base, ready: true }
 }
 
-/** Ready and switched on for hand-offs. */
+/** The API model from Settings: ready and switched on for hand-offs. */
 export function apiReadyForHandoffs(settings: AppSettings = getSettings()): boolean {
   return settings.apiHandoffs && apiStatus(settings).ready
+}
+
+/** Some API agent can take hand-offs: the API model from Settings, or one of the team's. */
+export function anyApiReadyForHandoffs(settings: AppSettings = getSettings()): boolean {
+  return apiReadyForHandoffs(settings) || teamOf(settings).some((a) => a.on && a.via === 'api' && apiReadyForHandoffs(settingsForAgent(settings, a)))
 }
 
 /** Below this share of the monthly limit left, the API model only gets work nobody else can take. */
@@ -183,16 +189,19 @@ export function apiUsageSnapshot(settings: AppSettings = getSettings()): UsageSn
   const status = apiStatus(settings)
   const now = new Date()
   const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
-  if (!apiBase(settings) || !apiKey(apiProviderOf(settings).id) || !settings.apiModel) {
-    return { cli: 'api', status: 'unavailable', windows: [], message: 'No API model set up (Settings → API model).', fetchedAt: Date.now() }
+  const main = !!apiBase(settings) && !!apiKey(apiProviderOf(settings).id) && !!settings.apiModel
+  // Only the team uses API models: the meter is theirs (every agent's spending is in the one figure).
+  const others = main ? [] : teamOf(settings).filter((a) => a.on && a.via === 'api' && a.model && apiKey(a.provider))
+  if (!main && !others.length) {
+    return { cli: 'api', status: 'unavailable', windows: [], message: 'No API model set up (Settings → Models).', fetchedAt: Date.now() }
   }
   const limit = settings.apiMonthlyLimit
   return {
     cli: 'api',
     status: 'ok',
-    plan: `${status.providerName} · ${settings.apiModel}`,
-    service: status.providerName,
-    model: settings.apiModel,
+    plan: main ? `${status.providerName} · ${settings.apiModel}` : `API team · ${others.map((a) => a.name).join(', ')}`,
+    service: main ? status.providerName : 'API team',
+    model: main ? settings.apiModel! : `${others.length} agent${others.length === 1 ? '' : 's'}`,
     windows: [{ label: 'Month', usedPercent: limit > 0 ? Math.min(100, Math.round((status.spent / limit) * 1000) / 10) : 0, resetsAt: nextMonth }],
     message: `${dollars(status.spent)} spent this month${limit > 0 ? ` of ${dollars(limit)}` : ' (no limit set)'}`,
     fetchedAt: Date.now()

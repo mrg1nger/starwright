@@ -3,8 +3,9 @@ import { claudeHelpersAllowed, peekUsage, percentLeft } from '../usage/usage'
 import { projectWork } from '../projects/store'
 import { requestClassifier, type Classification } from './classifier'
 import { BALANCE_LABELS, applyBalance, chooseRoutes, fadersOf, fadersText, leanFor, leanFromFaders, stepOfLean, withProjectWork, workModeOf, type HelperRoute, type WorkFaders } from '@shared/balance'
-import { apiLowNow, apiReadyForHandoffs } from '../api/apiService'
-import { localHandoffsReady } from '../cli/lmStudio'
+import { settingsForAgent, takesText, teamOf } from '@shared/team'
+import { anyApiReadyForHandoffs, apiLowNow, apiReadyForHandoffs } from '../api/apiService'
+import { lmStudioAvailable, localHandoffsReady } from '../cli/lmStudio'
 import { toolHeld } from '../updates/toolGate'
 import { memoryDb } from '../memory/paths'
 import { handoffCountsSince } from '../memory/store'
@@ -80,9 +81,25 @@ export const CODEX_CHECKS_NOTE =
 
 const CODEX_LED_NOTE = `The user has set Starwright to Codex-led: you plan and review, the helper agents build and test. Work out what's needed, then hand the building off with run_subtask (a clear spec and acceptance criteria each) and let them write the code; don't write it yourself except small fixes after you've reviewed the result. ${CODEX_CHECKS_NOTE}`
 
-/** Whether Claude may hand work to the API model right now: switched on, a key and model set, and within this month's spending limit. */
+/** Whether the API model from Settings can take work right now (and so lead): switched on, a key and model set, and within this month's spending limit. */
 export async function apiReady(settings: AppSettings): Promise<boolean> {
   return apiReadyForHandoffs(settings)
+}
+
+/** Whether any local model can take hand-offs right now: the one from Settings, or a team agent's. */
+export async function anyLocalReady(settings: AppSettings): Promise<boolean> {
+  if (!settings.localHandoffs) return false
+  if (await localHandoffsReady()) return true
+  const team = teamOf(settings).filter((a) => a.on && a.via === 'local')
+  return (await Promise.all(team.map((a) => lmStudioAvailable(settingsForAgent(settings, a)).catch(() => false)))).some(Boolean)
+}
+
+/** The user's team, said in the hand-off note: who there is and what each takes, so an agent the user names can be asked for. */
+export function teamNote(settings: AppSettings, on: { api: boolean; local: boolean }): string {
+  const team = teamOf(settings).filter((a) => a.on && on[a.via])
+  if (!team.length) return ''
+  const list = team.map((a) => `${a.name} (${a.via === 'api' ? 'API model' : 'local model'}${a.model ? ` ${a.model}` : ''}; ${takesText(a).toLowerCase()}${a.about ? `; "${a.about.slice(0, 120)}"` : ''})`)
+  return `The user has also set up named agents on those models: ${list.join(', ')}. Starwright picks between them from the kind and difficulty you give; set run_subtask's member only when the user names one.`
 }
 
 /**
@@ -138,8 +155,8 @@ export async function helperAvailability(
       // Not installed or not signed in shows as an error; unknown (not checked yet) counts as there.
       // Being updated (or its update failed Starwright's check): held back until that's settled.
       codex: codex?.status !== 'error' && !toolHeld('codex'),
-      api: await apiReady(settings).catch(() => false),
-      local: await localHandoffsReady().catch(() => false)
+      api: anyApiReadyForHandoffs(settings),
+      local: await anyLocalReady(settings).catch(() => false)
     },
     codexLow: codexLeft !== undefined && codexLeft < CODEX_LOW,
     apiLow: apiLowNow(settings).low
@@ -198,9 +215,9 @@ export async function routeMessage(
   const on = (route: HelperRoute): boolean => !manual || faders[route] > 0
 
   // The API model (Starwright's own agent on a paid AI service), when it's set up for hand-offs.
-  const api = request.size !== 'quick' && on('api') && (context.apiReady ?? (await apiReady(settings)))
+  const api = request.size !== 'quick' && on('api') && (context.apiReady ?? anyApiReadyForHandoffs(settings))
   // The local model (VibeApp's own agent on LM Studio), when it's switched on and LM Studio is up.
-  const local = request.size !== 'quick' && on('local') && (context.localReady ?? (await localHandoffsReady()))
+  const local = request.size !== 'quick' && on('local') && (context.localReady ?? (await anyLocalReady(settings)))
   const codexOn = on('codex') && !toolHeld('codex')
   // The month's spending limit nearly reached: the API model stays as a last resort, but doesn't count as a helper to lean on.
   const { low: apiLow, left: apiLeft } = apiLowNow(settings)
@@ -210,7 +227,7 @@ export async function routeMessage(
   let codex = applyBalance(request.codex, request.size, lean)
   if (codexLow || (manual && !codexOn && !apiFirst && !local)) codex = 'none'
   else if (claudeLow && codex === 'some') codex = 'most'
-  const helperNote = handoffNote({ codex: !codexLow && codexOn, api, local })
+  const helperNote = [handoffNote({ codex: !codexLow && codexOn, api, local }), teamNote(settings, { api, local })].filter(Boolean).join(' ')
 
   const notes: string[] = []
   if (codexLow) {

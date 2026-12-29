@@ -49,6 +49,7 @@ const DEFAULTS: AppSettings = {
   apiPrices: null,
   apiMonthlyLimit: 10,
   apiTaskLimit: 1,
+  team: [],
   lmStudioHelpers: false,
   localServer: 'lmstudio',
   lmStudioUrl: 'http://localhost:1234',

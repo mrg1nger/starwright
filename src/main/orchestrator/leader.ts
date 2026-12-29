@@ -43,7 +43,7 @@ export async function chooseLeader(
   for (const route of order) if (await available(route)) return { leader: route }
   if (localOnly(settings)) {
     const server = LOCAL_SERVER_NAMES[localServerOf(settings)]
-    return { problem: `Local only is on, and the local model can't be reached (start ${server}'s server with a model, or check Settings → Local model). Nothing else is used in Local only, so nothing ran.` }
+    return { problem: `Local only is on, and the local model can't be reached (start ${server}'s server with a model, or check Settings → Models). Nothing else is used in Local only, so nothing ran.` }
   }
   // Codex can still try (it says itself when its plan is used up).
   if (order.includes('codex')) return { leader: 'codex' }

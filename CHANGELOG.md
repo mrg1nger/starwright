@@ -2,6 +2,13 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.57.0 (2026-12-29)
+
+- **Your own team of agents.** In **Settings → Models**, under **Your team**, add up to eight named agents, each on its own model: several models on one OpenCode Go key, different AI services, or local models, each with its own server address if you like. Say which kinds of task each takes, the hardest work it gets, a spending limit per task and its role in your words. When Claude hands work off, Starwright picks an agent that takes that kind of task, preferring one you gave that kind to, and the chat shows who has it. Ask for one by name ("have Builder do this") and it goes first.
+- The API model and the local model in Settings stay as the all-rounders: they lead requests, answer questions and do background work. Agents work one at a time, the equalizer's API and local faders cover every agent of that kind, and the monthly spending limit covers them all together. If one fails, one more of the same kind is tried before the task moves on.
+- **Calibrate covers the team.** Tick any of your agents to run the standard coding tasks on them and compare. Each also has its own track record, and the usage report lists how each one's hand-offs went.
+- **A Models tab in Settings.** Claude's and Codex's models, the API model, your team and the local model moved there from General.
+
 ## 0.56.0 (2026-12-28)
 
 - **A Dashboard.** Starwright now opens on it. It shows the period at a glance (projects, requests, hand-offs, tokens and working time), your recent projects to open with one click, tokens used per day by Claude, Codex, the API model and the local model, and the versions of Starwright and its tools. Switch between the last 7 and 30 days at the top.

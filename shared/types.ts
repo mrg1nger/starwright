@@ -1,5 +1,6 @@
 import type { LocalServerKind } from './localServer'
 import type { ApiPrices, ApiProviderId } from './apiProviders'
+import type { TeamAgent } from './team'
 import type { AgentBalance, ProjectWork, WorkFaders, WorkMode } from './balance'
 import type { PlanStep } from './plan'
 
@@ -951,6 +952,8 @@ export interface AppSettings {
   apiMonthlyLimit: number
   /** Most one task (a hand-off, a question, a whole request) may spend, US dollars (0: no limit). */
   apiTaskLimit: number
+  /** More agents next to the API model and the local model, each with a model of its own (shared/team.ts). */
+  team: TeamAgent[]
   /** VibeApp's background jobs run on a model in LM Studio on this computer (first choice, before the API model and Haiku). */
   lmStudioHelpers: boolean
   /** Which server runs the local model: LM Studio, or llama.cpp's llama-server. */
@@ -1056,6 +1059,18 @@ export interface ApiStatus {
   spent: number
   monthlyLimit: number
   taskLimit: number
+}
+
+/** Whether a team agent can take work now, for Settings. */
+export interface TeamStatus {
+  id: string
+  ready: boolean
+  /** Why not, in a few words. */
+  reason?: string
+  /** Its service or server ("OpenCode Go", "LM Studio"). */
+  where: string
+  /** The model it would use. */
+  model?: string
 }
 
 /** What vibe:chat:live carries: Claude's turn, or the hand-off running now. */

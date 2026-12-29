@@ -13,12 +13,22 @@ export function agentName(agent: HandoffAgent): string {
 }
 
 /** The progress note when Starwright gives a routed hand-off to an agent. */
-export function routedNote(agent: HandoffAgent, difficulty: string, kind: string): string {
+export function routedNote(agent: HandoffAgent, difficulty: string, kind: string, member?: string): string {
+  if (member) return `Handed to ${member} (${agent}; ${difficulty} ${kind})`
   return `Handed to ${agentName(agent)} (${difficulty} ${kind})`
+}
+
+const TEAM_NOTE = /^Handed to ([^()]+) \((API model|Local model); /
+
+/** The team agent a routed hand-off's progress note names, if it's one's. */
+export function memberOfRoutedNote(note: string): string | undefined {
+  return TEAM_NOTE.exec(note)?.[1]
 }
 
 /** Which agent a routed hand-off's progress note names, if it's one. */
 export function agentOfRoutedNote(note: string): HandoffAgent | null {
+  const team = TEAM_NOTE.exec(note)
+  if (team) return team[2] as HandoffAgent
   const m = /^Handed to (Codex|Cline|the API model|the local model) \(/.exec(note)
   if (!m) return null
   return m[1] === 'the local model' ? 'Local model' : m[1] === 'the API model' ? 'API model' : (m[1] as HandoffAgent)

@@ -2051,6 +2051,7 @@ try {
   await step("the Codex model and effort menus list Codex's own choices and save", async () => {
     const selectFor = (label) =>
       `[...document.querySelectorAll('.settings-field')].find((f) => f.querySelector('span')?.textContent.startsWith(${JSON.stringify(label)}))?.querySelector('select')`
+    await click('Models', '.settings-tabs button')
     await waitFor(`(${selectFor('Codex (')})?.options.length > 1 && !(${selectFor('Codex (')}).disabled`, 'the Codex model list', 30_000)
     const models = await evaluate(`[...(${selectFor('Codex (')}).options].map((o) => o.value).filter(Boolean)`)
     console.log(`  (Codex models: ${models.join(', ')})`)
@@ -2098,6 +2099,7 @@ try {
       // A key an earlier step saved for Custom would make a refused one look kept.
       await evaluate(`window.vibe.api.setKey('custom', null)`)
       await click('Settings', '.app-nav-tabs button')
+    await click('Models', '.settings-tabs button')
       await waitFor(`!!document.querySelector('${box}')`, 'the API model section', 15_000)
       await evaluate(`document.querySelector('${box}').scrollIntoView()`)
       await evaluate(`(() => { const s = document.querySelector('${box} select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'custom'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
@@ -2127,9 +2129,42 @@ try {
       await waitFor(`[...document.querySelectorAll('.usage-meter-name')].some((n) => n.textContent === 'Custom')`, 'the API spending meter, named after its service', 15_000)
       await waitFor(`document.querySelector('.usage-meter-model')?.textContent === 'coder'`, 'the model on the meter', 5000)
       await shot('api-settings')
+
+      // The team: an agent on the same service, kept in settings, edited, tested, switched off and removed.
+      const teamBox = '.team-settings'
+      const pick = (sel, value) =>
+        evaluate(`(() => { const s = document.querySelector('${teamBox} ${sel}'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+      await click('Add an API agent', `${teamBox} button`)
+      await waitFor(`!!document.querySelector('${teamBox} select.team-model-pick option[value="e2e/coder"]')`, "the service's models in the agent's form", 10_000)
+      await fill(`${teamBox} input.team-name`, 'Codex')
+      await waitFor(`/already means another agent/.test(document.querySelector('${teamBox}').innerText)`, 'a name that is taken refused', 5000)
+      await fill(`${teamBox} input.team-name`, 'Quick fixes')
+      await pick('select.team-model-pick', 'e2e/coder')
+      await click('Tests', `${teamBox} .team-kinds label`)
+      await pick('select.team-hardest', 'simple')
+      await shot('team-form')
+      await click('Save agent', `${teamBox} button`)
+      await waitFor(`/Quick fixes[\\s\\S]*Custom · Tests · simple work only/.test(document.querySelector('${teamBox} .team-list')?.innerText ?? '')`, 'the agent in the list', 10_000)
+      const [kept] = settingsNow().team
+      if (settingsNow().team.length !== 1 || kept.model !== 'e2e/coder' || kept.kinds.join() !== 'tests' || kept.hardest !== 'simple') throw new Error(`saved: ${JSON.stringify(settingsNow().team)}`)
+      await waitFor(`!document.querySelector('${teamBox} .team-agent-actions button').disabled`, 'the agent ready', 10_000)
+      await click('Test', `${teamBox} .team-agent-actions button`)
+      await waitFor(`/It answered in/.test(document.querySelector('${teamBox}').innerText)`, "the agent's test", 15_000)
+      await evaluate(`document.querySelector('${teamBox}').scrollIntoView()`)
+      await shot('team-settings')
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      await click('Edit', `${teamBox} .team-agent-actions button`)
+      await sleep(500)
+      const overTeam = await evaluate(`[...document.querySelectorAll('.settings-view *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className || e.tagName).join()`)
+      await shot('team-narrow')
+      await cdp('Emulation.clearDeviceMetricsOverride')
+      if (overTeam) throw new Error(`runs off a narrow screen: ${overTeam}`)
+      await click('Cancel', `${teamBox} button`)
+      await evaluate(`document.querySelector('${teamBox} .team-agent input[type=checkbox]').click()`)
+      await waitFor(`(async () => (await window.vibe.settings.get()).team[0].on === false)()`, 'the agent switched off', 5000)
     } finally {
       await evaluate(`window.vibe.api.setKey('custom', null)`).catch(() => undefined)
-      await evaluate(`window.vibe.settings.update(${JSON.stringify({ apiProvider: before.apiProvider ?? 'openrouter', apiUrl: before.apiUrl ?? null, apiModel: before.apiModel ?? null })})`).catch(() => undefined)
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ apiProvider: before.apiProvider ?? 'openrouter', apiUrl: before.apiUrl ?? null, apiModel: before.apiModel ?? null, team: [] })})`).catch(() => undefined)
       fake.close()
     }
   })
@@ -2138,6 +2173,7 @@ try {
     const settingsNow = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8'))
     const panel = `document.querySelector('.lmstudio-settings')`
     await click('Settings', '.app-nav-tabs button')
+    await click('Models', '.settings-tabs button')
     await waitFor(`!!${panel} && !/Looking for LM Studio/.test(${panel}.innerText)`, 'the LM Studio panel', 15_000)
     await evaluate(`${panel}.scrollIntoView()`)
     if (await evaluate(`${panel}.querySelector('input[type=checkbox]').checked`)) throw new Error('LM Studio was on before being turned on')
@@ -2167,15 +2203,16 @@ try {
     // The top bar's local model light: green with the model when the server answers, red when not.
     const indicator = `document.querySelector('.usage-meters .local-model')`
     await waitFor(`!!${indicator} && /local-model-(online|offline)/.test(${indicator}.className)`, 'the local model light', 15_000)
-    const lit = await evaluate(`({ cls: ${indicator}.className, text: ${indicator}.innerText.replace(/\\s+/g, ' ') })`)
+    const lit = await evaluate(`({ cls: ${indicator}.className, text: ${indicator}.innerText.replace(/\\s+/g, ' '), label: ${indicator}.ariaLabel })`)
     console.log(`  (top bar: ${lit.text}; ${lit.cls.includes('online') ? 'green' : 'red'})`)
     if (lit.cls.includes('online') !== running) throw new Error(`the light says ${lit.cls.includes('online') ? 'online' : 'offline'}, Settings says ${running ? 'running' : 'not running'}`)
-    if (!running && !/Offline/.test(lit.text)) throw new Error('an unreachable local model is not shown as offline')
+    // A crowded top bar shows only the light: the word is then in its label.
+    if (!running && !/Offline/.test(lit.label)) throw new Error('an unreachable local model is not shown as offline')
     await shot('local-model-light')
     // An address nothing answers at: the light goes red and says Offline.
     const realUrl = settingsNow().lmStudioUrl
     await evaluate(`window.vibe.settings.update({ lmStudioUrl: 'http://127.0.0.1:9' })`)
-    await waitFor(`${indicator}?.classList.contains('local-model-offline') && /Offline/.test(${indicator}.innerText)`, 'the light to go red', 15_000)
+    await waitFor(`${indicator}?.classList.contains('local-model-offline') && /Offline/.test(${indicator}.ariaLabel)`, 'the light to go red', 15_000)
     await shot('local-model-light-offline')
     await evaluate(`window.vibe.settings.update({ lmStudioUrl: ${JSON.stringify(realUrl)} })`)
     // Back to how the test started.
@@ -2223,6 +2260,7 @@ try {
     const before = settingsNow()
     try {
       await click('Settings', '.app-nav-tabs button')
+    await click('Models', '.settings-tabs button')
       await waitFor(`!!${panel}`, 'the local model panel', 15_000)
       await evaluate(`${panel}.scrollIntoView()`)
       await evaluate(`${panel}.querySelectorAll('.local-server-choice input')[1].click()`)

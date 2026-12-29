@@ -85,12 +85,15 @@ function shares(work: Record<WorkRoute, RouteWork>, pick: (w: RouteWork) => numb
     .join(' · ')
 }
 
+export type TeamWork = { name: string; model: string | null; total: number; failed: number; checksFailed: number; reworked: number }
+
 /** Who did the work, per route: the numbers behind the work equalizer's meters. */
 export function workSection(
   work: Record<WorkRoute, RouteWork>,
   extra: {
     byKind?: { route: WorkRoute; model?: string; kind: string; total: number; failed: number; checksFailed: number; reworked: number }[]
     reviews?: Record<string, number>
+    team?: TeamWork[]
   } = {}
 ): string[] {
   const lines = [
@@ -118,6 +121,9 @@ export function workSection(
     return `${ROUTE_LABELS[r]} ${q.complaints} said wrong, ${q.undone} undone, of ${q.built}`
   })
   if (reactions.length) lines.push(`- Your reaction to requests it helped build: ${reactions.join(' · ')}`)
+  if (extra.team?.length) {
+    lines.push(`- Your team's hand-offs: ${extra.team.map((t) => `${t.name}${t.model ? ` (${t.model})` : ''} ${t.total} (${t.failed} failed, ${t.checksFailed} checks failed, ${t.reworked} redone)`).join(' · ')}`)
+  }
   if (extra.byKind?.length) {
     lines.push('- By kind of task (hand-offs, failed, checks failed, redone):')
     for (const k of extra.byKind) {
@@ -217,6 +223,8 @@ export function buildReport(input: {
   only?: string
   /** Who did the work, per route. */
   work?: Record<WorkRoute, RouteWork>
+  /** The team's hand-offs, by agent. */
+  team?: TeamWork[]
   byKind?: { route: WorkRoute; model?: string; kind: string; total: number; failed: number; checksFailed: number; reworked: number }[]
   /** Whether requests were reviewed, or why not, with counts. */
   reviews?: Record<string, number>
@@ -236,7 +244,7 @@ export function buildReport(input: {
     'Weights are estimates in fresh-Sonnet-input units (cached reads x0.1, output x5, Haiku /3, Opus x5/3).'
   ]
   if (input.plans?.length) lines.push(`Plans now: ${input.plans.join(' · ')}`)
-  if (input.work) lines.push('', ...workSection(input.work, { byKind: input.byKind, reviews: input.reviews }))
+  if (input.work) lines.push('', ...workSection(input.work, { byKind: input.byKind, reviews: input.reviews, team: input.team }))
   if (input.track) lines.push('', ...trackLines(input.track))
   if (input.memory) lines.push('', ...memoryLines(input.memory, days))
   if (input.health) lines.push('', ...healthLines(input.health, input.memory?.recalls))

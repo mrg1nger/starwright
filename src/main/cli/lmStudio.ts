@@ -21,7 +21,7 @@ import { llamaCppEnsureLoaded, llamaCppLoaded, llamaCppModels, llamaCppUnload } 
 // server LM Studio starts (Developer → Start Server, port 1234 by default) or llama.cpp's
 // llama-server (src/main/cli/llamaCpp.ts). Both speak the OpenAI chat API, so VibeApp's background
 // jobs (short text in, JSON out, no tools), Talk and the local coding agent run there for free.
-// Settings → Local model says which; every function here goes to that one.
+// Settings → Models says which; every function here goes to that one.
 
 export { LM_STUDIO_DEFAULT_URL }
 
@@ -104,7 +104,7 @@ export async function lmStudioStatus(url?: string | null, kind?: LocalServerKind
 
 // Background jobs ask whether LM Studio is there before each run; the answer is
 // kept briefly so a burst of jobs doesn't probe the server every time.
-let cached: { key: string; at: number; status: LmStudioStatus } | undefined
+const cached = new Map<string, { at: number; status: LmStudioStatus }>()
 
 /** Background jobs on LM Studio: turned on in Settings, the server is answering, and there's a chat model to use. */
 export async function lmStudioReady(): Promise<boolean> {
@@ -117,13 +117,15 @@ export async function localHandoffsReady(): Promise<boolean> {
 }
 
 /** The server is answering and there's a chat model to use (looked at most every 15-30 s). */
-export async function lmStudioAvailable(): Promise<boolean> {
-  const settings = getSettings()
+export async function lmStudioAvailable(settings: AppSettings = getSettings()): Promise<boolean> {
   const kind = localServerOf(settings)
   const key = `${kind} ${localBase(settings)}`
-  const fresh = cached && cached.key === key && Date.now() - cached.at < (cached.status.running ? 30_000 : 15_000)
-  if (!fresh) cached = { key, at: Date.now(), status: await lmStudioStatus(localBase(settings), kind) }
-  return cached!.status.running && !!pickModel(cached!.status.models, localServerModel(settings))
+  let look = cached.get(key)
+  if (!look || Date.now() - look.at >= (look.status.running ? 30_000 : 15_000)) {
+    look = { at: Date.now(), status: await lmStudioStatus(localBase(settings), kind) }
+    cached.set(key, look)
+  }
+  return look.status.running && !!pickModel(look.status.models, localServerModel(settings))
 }
 
 // ---- loading the model ------------------------------------------------------------------
@@ -169,8 +171,7 @@ export function findV1Model(models: V1Model[], model: string): V1Model | undefin
  * Only one load runs at a time per model, and a model with a loaded copy is never loaded again
  * (a second copy would need the memory twice). Throws when LM Studio can't load it.
  */
-export function ensureModelLoaded(model: string, onLoading?: (contextLength: number) => void): Promise<ModelReady> {
-  const settings = getSettings()
+export function ensureModelLoaded(model: string, onLoading?: (contextLength: number) => void, settings: AppSettings = getSettings()): Promise<ModelReady> {
   const base = localBase(settings)
   const key = `${base} ${model}`
   const running = loading.get(key)
@@ -188,7 +189,7 @@ export function ensureModelLoaded(model: string, onLoading?: (contextLength: num
         loads[key] = { base, model, instanceId: model, lastUsed: Date.now(), server: 'llamacpp' }
         writeOwnLoads(loads)
         startIdleWatch()
-      } else if (readOwnLoads()[key]) touchModel(model)
+      } else if (readOwnLoads()[key]) touchModel(model, settings)
       return ready
     }
     let list: V1Model[]
@@ -205,7 +206,7 @@ export function ensureModelLoaded(model: string, onLoading?: (contextLength: num
     if (instance) {
       // Starwright's own copy, still there: used now, so its idle time starts again.
       const own = readOwnLoads()[key]
-      if (own && entry.loaded_instances!.some((i) => i.id === own.instanceId)) touchModel(model)
+      if (own && entry.loaded_instances!.some((i) => i.id === own.instanceId)) touchModel(model, settings)
       return { loadedNow: false, contextLength: instance.config?.context_length }
     }
     const wanted = Math.max(2_048, Math.floor(settings.lmStudioContextLength || DEFAULT_LOAD_CONTEXT))
@@ -231,7 +232,7 @@ export function ensureModelLoaded(model: string, onLoading?: (contextLength: num
       } catch {
         // not JSON: the text as it is
       }
-      throw new Error(`LM Studio couldn't load ${model} with ${contextLength.toLocaleString()} tokens of context: ${reason || `HTTP ${res.status}`}. Try a smaller context in Settings → LM Studio.`)
+      throw new Error(`LM Studio couldn't load ${model} with ${contextLength.toLocaleString()} tokens of context: ${reason || `HTTP ${res.status}`}. Try a smaller context in Settings → Models.`)
     }
     forgetLmStudioStatus()
     let loaded: { instance_id?: string; load_time_seconds?: number; load_config?: { context_length?: number } } = {}
@@ -288,28 +289,28 @@ function writeOwnLoads(loads: Record<string, OwnLoad>): void {
 }
 
 const inUse = new Map<string, number>()
-const modelKey = (model: string): string => `${localBase()} ${model}`
+const modelKey = (model: string, settings: AppSettings): string => `${localBase(settings)} ${model}`
 
 /** The model was just used: its idle time starts again (only matters for a copy Starwright loaded). */
-export function touchModel(model: string): void {
+export function touchModel(model: string, settings: AppSettings = getSettings()): void {
   const loads = readOwnLoads()
-  const own = loads[modelKey(model)]
+  const own = loads[modelKey(model, settings)]
   if (!own) return
   own.lastUsed = Date.now()
   writeOwnLoads(loads)
 }
 
 /** A job is using the model: it isn't unloaded until the returned function is called. */
-export function holdModel(model: string): () => void {
-  const key = modelKey(model)
+export function holdModel(model: string, settings: AppSettings = getSettings()): () => void {
+  const key = modelKey(model, settings)
   inUse.set(key, (inUse.get(key) ?? 0) + 1)
-  touchModel(model)
+  touchModel(model, settings)
   let released = false
   return () => {
     if (released) return
     released = true
     inUse.set(key, Math.max(0, (inUse.get(key) ?? 1) - 1))
-    touchModel(model)
+    touchModel(model, settings)
   }
 }
 
@@ -395,7 +396,7 @@ export function startIdleWatch(): void {
 
 /** Forget the last look at the server (after a failure or a settings change). */
 export function forgetLmStudioStatus(): void {
-  cached = undefined
+  cached.clear()
 }
 
 export interface LmStudioRun {
@@ -439,8 +440,7 @@ export function countsFromChatUsage(usage: ChatResponse['usage'], model?: string
 }
 
 /** One request to LM Studio. Throws with a reason when it can't answer. */
-export async function runLmStudio(run: LmStudioRun): Promise<LmStudioResult> {
-  const settings = getSettings()
+export async function runLmStudio(run: LmStudioRun, settings: AppSettings = getSettings()): Promise<LmStudioResult> {
   const base = localBase(settings)
   let model = run.model ?? localServerModel(settings) ?? undefined
   if (!model) {
@@ -450,17 +450,16 @@ export async function runLmStudio(run: LmStudioRun): Promise<LmStudioResult> {
     if (!model) throw new Error(`${serverName(settings)} has no chat model ${localServerOf(settings) === 'llamacpp' ? 'to use' : 'downloaded'}.`)
   }
   // Loaded with the context Starwright plans for, rather than whatever LM Studio would pick.
-  await ensureModelLoaded(model)
-  const release = holdModel(model)
+  await ensureModelLoaded(model, undefined, settings)
+  const release = holdModel(model, settings)
   try {
-    return await askLmStudio(run, base, model)
+    return await askLmStudio(run, base, model, serverName(settings))
   } finally {
     release()
   }
 }
 
-async function askLmStudio(run: LmStudioRun, base: string, model: string): Promise<LmStudioResult> {
-  const name = serverName()
+async function askLmStudio(run: LmStudioRun, base: string, model: string, name: string): Promise<LmStudioResult> {
   const body: Record<string, unknown> = {
     model,
     messages: [

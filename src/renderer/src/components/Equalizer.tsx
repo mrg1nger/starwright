@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { teamOf } from '@shared/team'
 import type { AppSettings, CliName, CliStatus, ProjectRecord, RouteWork, WorkRoute } from '@shared/types'
 import {
   FADER_HELP,
@@ -40,7 +41,7 @@ interface EqualizerProps {
 function notReady(route: WorkRoute, settings: AppSettings, statuses: Record<CliName, CliStatus>): string | null {
   if (route === 'claude') return statuses.claude.status === 'logged_in' ? null : 'not signed in'
   if (route === 'codex') return statuses.codex.status === 'logged_in' ? null : 'not signed in'
-  if (route === 'api') return !settings.apiHandoffs ? 'hand-offs off in Settings' : !settings.apiModel ? 'not set up (Settings → API model)' : null
+  if (route === 'api') return !settings.apiHandoffs ? 'hand-offs off in Settings' : !settings.apiModel && !teamOf(settings).some((a) => a.on && a.via === 'api') ? 'not set up (Settings → Models)' : null
   return settings.localHandoffs ? null : 'hand-offs off in Settings'
 }
 
@@ -230,7 +231,7 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
             ))}
           </div>
 
-          <Calibrate faders={faders} onApply={(next) => save(next)} />
+          <Calibrate team={teamOf(settings)} faders={faders} onApply={(next) => save(next)} />
         </div>
       )}
     </div>

@@ -11,6 +11,7 @@ import type { BackgroundChoice, RunRecipe, RunResult } from '@shared/types'
 import { addToQueue, editQueued, getQueue, initQueue, moveQueued, removeQueued, resumeQueue, sendQueuedNow, watchQueueEvent, type QueueInput } from '../chat/queue'
 import type {
   AppSettings,
+  TeamStatus,
   CliName,
   UsageSource,
   ConfirmationRequest,
@@ -146,6 +147,7 @@ import {
   reviewOutcomes,
   usageByProject,
   usageSummary,
+  teamWorkSince,
   workByKind,
   workSummary
 } from '../memory/store'
@@ -176,11 +178,13 @@ import { deployRefusal, recordDeployResult, resetDeployTries } from '../deploy/d
 import { claudeBlockedUntil, claudeStandsDown, clearClaudeLimit, forgetUsage, getUsage, noteClaudeLimit } from '../usage/usage'
 import { apiKeyStatus, setApiKey, apiKey } from '../api/apiKey'
 import { apiChat, apiModels, apiStatus } from '../api/apiService'
+import { settingsForAgent, teamOf } from '@shared/team'
 import { API_PROVIDERS, apiProviderOf, type ApiProviderId } from '@shared/apiProviders'
 import { helpersAllowed } from '../helpers/helperJob'
 import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
 import type { CalibrateOptions } from '@shared/calibrate'
-import { checkLmStudio, forgetLmStudioStatus, lmStudioStatus } from '../cli/lmStudio'
+import { checkLmStudio, forgetLmStudioStatus, lmStudioAvailable, lmStudioStatus, runLmStudio } from '../cli/lmStudio'
+import { localServerName, localServerOf, localServerUrl } from '@shared/localServer'
 import { takeSnapshot, restoreSnapshot, snapshotTree, undoChange } from '../git/snapshots'
 import { routeMessage } from '../orchestrator/routing'
 import { approvedPlanNote,codexPlanBuildNote, looksBig, matchTodosToSteps, parsePlanSteps, PLAN_INSTRUCTIONS, progressMarkers } from '@shared/plan'
@@ -1479,7 +1483,9 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
 
   ipc.handle('vibe:settings:update', async (_event, patch: Partial<AppSettings>) => {
     const before = getSettings()
+    if ('team' in patch) patch = { ...patch, team: teamOf(patch) }
     const next = updateSettings(patch)
+    if ('team' in patch) forgetUsage('api')
     if ('claudeModel' in patch && next.claudeModel !== before.claudeModel) {
       await setModelForAllSessions(next.claudeModel)
     }
@@ -1562,7 +1568,8 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
     forgetUsage('api')
     return apiKeyStatus(id)
   })
-  ipc.handle('vibe:api:models', (_event, refresh?: boolean) => apiModels(getSettings(), !!refresh))
+  // Another service's (for a team agent) with its own saved key; the chosen one's when none is named.
+  ipc.handle('vibe:api:models', (_event, refresh?: boolean, provider?: string) => apiModels(provider ? { ...getSettings(), apiProvider: providerId(provider) } : getSettings(), !!refresh))
   // One tiny request (a fraction of a cent): the key, the model and the address all work.
   ipc.handle('vibe:api:check', async () => {
     const started = Date.now()
@@ -1571,6 +1578,42 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       forgetUsage('api')
       const ok = /\bREADY\b/i.test(result.text)
       return { ok, message: ok ? 'answered' : `answered "${result.text.slice(0, 80)}"`, model: getSettings().apiModel ?? undefined, seconds: (Date.now() - started) / 1000, costUsd: result.costUsd }
+    } catch (err) {
+      return { ok: false, message: (err as Error).message, seconds: (Date.now() - started) / 1000 }
+    }
+  })
+  // The team: whether each agent can work now, one's models (a local one's own server, as saved), and a tiny live run.
+  const teamAgent = (id: unknown): { own: AppSettings; via: 'api' | 'local' } => {
+    const agent = teamOf(getSettings()).find((a) => a.id === id)
+    if (!agent) throw new Error('That agent is not on the team any more.')
+    return { own: settingsForAgent(getSettings(), agent), via: agent.via }
+  }
+  ipc.handle('vibe:team:status', (): Promise<TeamStatus[]> =>
+    Promise.all(
+      teamOf(getSettings()).map(async (a): Promise<TeamStatus> => {
+        const own = settingsForAgent(getSettings(), a)
+        if (a.via === 'api') {
+          const s = apiStatus(own)
+          return { id: a.id, ready: s.ready, reason: s.reason, where: s.providerName, model: s.model }
+        }
+        const ready = await lmStudioAvailable(own).catch(() => false)
+        return { id: a.id, ready, reason: ready ? undefined : `${localServerName(own)} isn't answering at ${localServerUrl(own)}, or has no model`, where: localServerName(own), model: a.model ?? undefined }
+      })
+    )
+  )
+  ipc.handle('vibe:team:localModels', (_event, id: unknown) => {
+    const { own } = teamAgent(id)
+    return lmStudioStatus(localServerUrl(own), localServerOf(own))
+  })
+  ipc.handle('vibe:team:check', async (_event, id: unknown) => {
+    const started = Date.now()
+    try {
+      const { own, via } = teamAgent(id)
+      const ask = { system: 'You are a connection check. Reply with exactly the word asked for.', prompt: 'Reply with the single word READY.' }
+      const result = via === 'api' ? await apiChat({ ...ask, timeoutMs: 60_000 }, own) : { ...(await runLmStudio({ ...ask, timeoutMs: 3 * 60_000 }, own)), costUsd: 0 }
+      forgetUsage('api')
+      const ok = /\bREADY\b/i.test(result.text)
+      return { ok, message: ok ? 'answered' : `answered "${result.text.slice(0, 80)}"`, seconds: (Date.now() - started) / 1000, costUsd: result.costUsd }
     } catch (err) {
       return { ok: false, message: (err as Error).message, seconds: (Date.now() - started) / 1000 }
     }
@@ -1603,6 +1646,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       only: only?.name,
       work: workSummary(memoryDb(), since, only?.id),
       byKind: workByKind(memoryDb(), since, only?.id),
+      team: teamWorkSince(memoryDb(), since, only?.id),
       reviews: reviewOutcomes(memoryDb(), since, only?.id),
       track: trackSummary(memoryDb(), only?.id),
       tools: toolVersions(),

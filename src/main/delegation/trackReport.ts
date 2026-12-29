@@ -12,6 +12,8 @@ import {
   trackKindsSince,
   trackRows
 } from '../memory/store'
+import { teamOf } from '@shared/team'
+import { getSettings } from '../settings/store'
 import { matchCodexRuns } from '../cli/codexSessions'
 import { FIXED_SINCE, TRACK_BAD, TRACK_DAYS, assess, movedDown, whoOf, type Track } from './trackRecord'
 
@@ -29,12 +31,18 @@ export function trackSummary(db: DatabaseSync, projectId?: string): TrackSummary
   const since = new Date(Date.now() - TRACK_DAYS * 86_400_000).toISOString()
   const moved: Track[] = []
   const watching: Track[] = []
+  const team = teamOf(getSettings()).filter((a) => a.on && a.model)
   for (const { agent, kind } of trackKindsSince(db, since)) {
     const route = routeOf(agent)
     if (!route || route === 'claude') continue
-    const t = assess(route as HelperRoute, kind, trackRows(db, agent, kind, since), latestHandoffModel(db, agent))
-    if (movedDown(t)) moved.push(t)
-    else if (t.bad > 0) watching.push(t)
+    const model = latestHandoffModel(db, agent)
+    const tracks = [assess(route as HelperRoute, kind, trackRows(db, agent, kind, since, model ?? undefined), model)]
+    // The team's agents on this route, each on its own model.
+    for (const a of team) if (a.via === route) tracks.push({ ...assess(a.via, kind, trackRows(db, agent, kind, since, a.model!), a.model), name: a.name })
+    for (const t of tracks) {
+      if (movedDown(t)) moved.push(t)
+      else if (t.bad > 0) watching.push(t)
+    }
   }
   const byAgent: Record<string, { done: number; failed: number }> = {}
   const rows = movedHandoffsSince(db, since, projectId)

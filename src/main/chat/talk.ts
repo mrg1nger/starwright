@@ -141,7 +141,7 @@ async function askApi(prompt: string, system: string, abort: AbortController): P
 /** The local model (LM Studio or llama.cpp): free, on this computer. */
 async function askLocal(prompt: string, system: string, abort: AbortController): Promise<{ text: string }> {
   if (!(await lmStudioAvailable())) {
-    throw new Error(`The local model isn't reachable: start ${localServerName(getSettings())} (Settings → Local model), or pick another agent.`)
+    throw new Error(`The local model isn't reachable: start ${localServerName(getSettings())} (Settings → Models), or pick another agent.`)
   }
   try {
     const result = await runLmStudio({ system, prompt, temperature: 0.6, timeoutMs: 5 * 60_000, signal: abort.signal })

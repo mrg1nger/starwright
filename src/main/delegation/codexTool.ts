@@ -9,10 +9,14 @@ import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent } from '../local/localAgent'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
+import { TRIES_PER_ROUTE, findAgent, orderTeam, settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
+import { localServerModel } from '@shared/localServer'
+import { apiReadyForHandoffs, apiStatus } from '../api/apiService'
+import { lmStudioAvailable } from '../cli/lmStudio'
 import { workSettingsFor } from '../projects/work'
 import { addedLinesOf } from './redone'
 import { memoryDb } from '../memory/paths'
-import { codeSummariesFor, finishHandoff, keyFactsBlock, latestHandoffModel, noteFactUses, startHandoff, trackRows } from '../memory/store'
+import { codeSummariesFor, finishHandoff, keyFactsBlock, latestHandoffModel, memberCountsSince, noteFactUses, startHandoff, trackRows } from '../memory/store'
 import { codexRunModel } from '../cli/codexSessions'
 import { TRACK_DAYS, applyTrackRecord, assess, moveTag, orderNote, recordText, whoOf, type Track } from './trackRecord'
 import { conventionsFor, recallFacts } from '../memory/meaning'
@@ -64,6 +68,11 @@ export const HANDOFF_TIMEOUT_MS = 15 * 60_000
 /** A routed hand-off to the API model or the local model with another agent behind it gets this long before it's passed on. */
 const FALLBACK_TIMEOUT_MS = 10 * 60_000
 const ROUTE_AGENT: Record<HelperRoute, HandoffAgent> = { codex: 'Codex', api: 'API model', local: 'Local model' }
+
+/** Who can be tried: Codex, the API model or local model from Settings, or a team agent ("api:id"). */
+export type Candidate = HelperRoute | `api:${string}` | `local:${string}`
+const routeOfCandidate = (c: Candidate): HelperRoute => c.split(':')[0] as HelperRoute
+const defaultName = (c: Candidate): string => agentName(ROUTE_AGENT[routeOfCandidate(c)])
 
 /** The local model's recall tool: this project's and the global facts that match, listed as Claude's recall lists them. */
 export async function localRecall(projectId: string, query: string): Promise<string> {
@@ -146,9 +155,9 @@ export interface LeftBehind {
  * it on and why.
  */
 export async function tryInOrder(
-  routes: HelperRoute[],
+  routes: Candidate[],
   /** since: on a second go, the snapshot from before the first, so its result covers both goes. */
-  attempt: (route: HelperRoute, last: boolean, carryOn?: boolean, note?: string, since?: string) => Promise<HandOffResult>,
+  attempt: (route: Candidate, last: boolean, carryOn?: boolean, note?: string, since?: string) => Promise<HandOffResult>,
   task: string,
   options: {
     /** Agents left out before trying, in the header's words ("skipping the local model (…)"). */
@@ -157,6 +166,8 @@ export async function tryInOrder(
     undo?: (snapshot: string) => Promise<boolean>
     /** The last one failed or was stopped and left changes: the user is offered to remove them. */
     leftBehind?: (left: LeftBehind) => void
+    /** What each is called in a sentence (a team agent: its name). */
+    nameOf?: (candidate: Candidate) => string
   } = {}
 ): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
   const passedOn: string[] = [...(options.skipped ?? [])]
@@ -164,7 +175,7 @@ export async function tryInOrder(
   let note: string | undefined
   for (let i = 0; i < routes.length; i++) {
     const last = i === routes.length - 1
-    const agent = ROUTE_AGENT[routes[i]]
+    const who = (options.nameOf ?? defaultName)(routes[i])
     let result = await attempt(routes[i], last, false, note)
     const before = result.outcome.before
     let carried = false
@@ -185,20 +196,20 @@ export async function tryInOrder(
     // starts clean rather than on a half-done change (on Lazarus the local model's timeout left
     // nine scratch scripts in RAL-Command), and pass on what the failed one found.
     if (!ok && !stopped && changed > 0 && !last && before && options.undo && (await options.undo(before).catch(() => false))) {
-      passedOn.push(`${agentName(agent)} couldn't finish (${why}) and its changes were undone`)
-      note = `[Starwright: ${agentName(agent)} tried this task first and couldn't finish; its changes were undone, so the project is as it was before. What it reported, for what it found (don't assume any of it was done):\n${(result.content[0]?.text ?? '').slice(0, 1500)}]`
+      passedOn.push(`${who} couldn't finish (${why}) and its changes were undone`)
+      note = `[Starwright: ${who} tried this task first and couldn't finish; its changes were undone, so the project is as it was before. What it reported, for what it found (don't assume any of it was done):\n${(result.content[0]?.text ?? '').slice(0, 1500)}]`
       continue
     }
     if (ok || stopped || changed > 0 || last) {
       const { after, files } = result.outcome
       // Nobody else takes it over: its half-done changes stay, and the user can remove them with one button.
       const offered = !ok && changed > 0 && !!before && !!after && !!files?.length && !!options.leftBehind
-      if (offered) options.leftBehind!({ agent: agentName(agent), before: before!, after: after!, files: files! })
-      const offer = offered ? ` [The user can remove ${agentName(agent)}'s half-done changes with a button in the chat. If you carry on from them instead, say so.]` : ''
-      const header = `[Starwright gave this ${task} task to ${agentName(agent)}${passedOn.length ? ` after ${passedOn.join('; ')}` : ''}${carried ? '; it ran out of time part-way and was given one more go to finish' : ''}.]`
+      if (offered) options.leftBehind!({ agent: who, before: before!, after: after!, files: files! })
+      const offer = offered ? ` [The user can remove ${who}'s half-done changes with a button in the chat. If you carry on from them instead, say so.]` : ''
+      const header = `[Starwright gave this ${task} task to ${who}${passedOn.length ? ` after ${passedOn.join('; ')}` : ''}${carried ? '; it ran out of time part-way and was given one more go to finish' : ''}.]`
       return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}${offer}` }], isError: result.isError }
     }
-    passedOn.push(`${agentName(agent)} couldn't do it (${why})`)
+    passedOn.push(`${who} couldn't do it (${why})`)
   }
   return { content: [{ type: 'text' as const, text: 'No agent could take the task.' }], isError: true }
 }
@@ -332,12 +343,12 @@ export function createCodexDelegationServer(
 
   /** A hand-off to Starwright's own agent, with the local model or the API model. */
   const ownWork =
-    (via: 'local' | 'api', prompt: string, timeoutMs?: number) =>
+    (via: 'local' | 'api', prompt: string, timeoutMs?: number, member?: TeamAgent) =>
     async (): Promise<WorkResult> => {
       const signal = getStopSignal?.()
       const request = getRequestContext?.()
-    const who = via === 'api' ? 'the API model' : 'the local model'
-    const Who = via === 'api' ? 'The API model' : 'The local model'
+    const who = member?.name ?? (via === 'api' ? 'the API model' : 'the local model')
+    const Who = member?.name ?? (via === 'api' ? 'The API model' : 'The local model')
     const switchedOn = via === 'api' ? getSettings().apiHandoffs : getSettings().localHandoffs
     if (!switchedOn) {
       return { report: `Hand-offs to ${who} are switched off in Starwright's Settings. Do the work yourself or hand it to Codex.`, ok: false }
@@ -359,6 +370,7 @@ export function createCodexDelegationServer(
       background ? `Background on the project (from Starwright's memory):\n${background}` : undefined,
       secretsNote(),
       helperExtensionNote(extensions),
+      member?.about ? `You are ${member.name}, one of the user's agents. What they say about your role: ${member.about}` : undefined,
       `Task from Claude:\n${prompt}`,
       NO_BROWSER_RULE,
       memory ? HANDOFF_ENDING : undefined
@@ -368,6 +380,7 @@ export function createCodexDelegationServer(
     const result = await runLocalAgent({
       task,
       via,
+      ...(member ? { name: member.name, settings: settingsForAgent(getSettings(), member) } : {}),
       env: secrets(),
       temp: helperTempEnv(memory?.projectId ?? projectPath),
       extensions,
@@ -413,6 +426,7 @@ export function createCodexDelegationServer(
     kind: TaskKind
     difficulty: TaskDifficulty
     agent?: HelperRoute
+    member?: string
     files?: string[]
     timeoutMs?: number
   }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
@@ -422,17 +436,63 @@ export function createCodexDelegationServer(
     const faders = workModeOf(settings) === 'manual' ? fadersOf(settings) : undefined
     // Equal faders share the work: whoever took fewer hand-offs this past week goes first.
     const used = faders ? recentHandoffUse() : undefined
-    let routes = chooseRoutes({ difficulty: args.difficulty, kind: args.kind, available, codexLow, apiLow, asked: args.agent, faders, used })
+    const skipped: string[] = []
+    const team = teamOf(settings)
+    const memberOf = (c: Candidate): TeamAgent | undefined => team.find((a) => c === `${a.via}:${a.id}`)
+    // An agent of the team the user named: tried first, or said why it can't be.
+    const named = findAgent(team, args.member)
+    if (args.member && !named) {
+      const on = team.filter((a) => a.on).map((a) => a.name)
+      return { content: [{ type: 'text' as const, text: `There is no agent called "${args.member}" on the user's team${on.length ? ` (there is: ${on.join(', ')})` : ''}. Leave member out and Starwright picks someone, or ask the user.` }], isError: true }
+    }
+    const asked = named?.via ?? args.agent
+    const order1 = chooseRoutes({ difficulty: args.difficulty, kind: args.kind, available, codexLow, apiLow, asked, faders, used })
+    // The API route is the API model from Settings and the team's API agents, and so with the local one: the
+    // ones that can take work now and take this kind of task, best first (shared/team.ts).
+    const counts = attempt(() => memberCountsSince(memoryDb(), new Date(Date.now() - 7 * 86_400_000).toISOString())) ?? {}
+    const readyNow = async (via: 'api' | 'local', a?: TeamAgent): Promise<boolean> => {
+      if (a && !a.on) return false
+      const own = settingsForAgent(settings, a)
+      return via === 'api' ? apiReadyForHandoffs(own) : own.localHandoffs && (await lmStudioAvailable(own).catch(() => false))
+    }
+    let routes: Candidate[] = []
+    for (const route of order1) {
+      if (route === 'codex') {
+        routes.push(route)
+        continue
+      }
+      const members = [undefined, ...team.filter((a) => a.via === route)]
+      const ready = await Promise.all(members.map((m) => readyNow(route, m)))
+      const here = orderTeam(members.filter((_, i) => ready[i]), args, (m) => counts[`${route} ${m?.name ?? ''}`] ?? 0)
+      routes.push(...here.map((m): Candidate => (m ? `${route}:${m.id}` : route)))
+    }
+    const first: Candidate | undefined = named ? `${named.via}:${named.id}` : undefined
+    if (named && first) {
+      const off = !named.on
+        ? 'it is switched off in Settings'
+        : faders && faders[named.via] === 0
+          ? "its fader in the equalizer is at Off"
+          : !(await readyNow(named.via, named))
+            ? named.via === 'api'
+              ? (apiStatus(settingsForAgent(settings, named)).reason ?? 'hand-offs to API models are switched off')
+              : "its server isn't answering, or local hand-offs are switched off"
+            : undefined
+      if (off) skipped.push(`skipping ${named.name} (${off})`)
+      else routes = [first, ...routes.filter((r) => r !== first)]
+    }
+    const nameOf = (c: Candidate): string => memberOf(c)?.name ?? defaultName(c)
+    /** Asked for by name, so never left out or moved down. */
+    const wanted: Candidate | undefined = first && routes[0] === first ? first : args.agent && routes.find((r) => routeOfCandidate(r) === args.agent)
     // The local model only gets what fits: a task whose files fill more than half its context has it
     // reading, losing what it read and running out of time, while another agent does it in seconds.
     // Not when the user asked for it by name, or when it's the only one there.
-    const skipped: string[] = []
-    if (routes.includes('local') && routes.length > 1 && args.agent !== 'local') {
-      const room = settings.lmStudioContextLength || DEFAULT_LOAD_CONTEXT
+    if (routes.length > 1 && asked !== 'local' && routes.some((r) => routeOfCandidate(r) === 'local')) {
       const { tokens } = attempt(() => estimateReadTokens(projectPath, args.prompt, args.files)) ?? { tokens: 0 }
-      if (!fitsLocalContext(tokens, room)) {
-        routes = routes.filter((r) => r !== 'local')
-        skipped.push(`skipping the local model (the files named come to about ${Math.round(tokens / 1000)}k tokens, more than half its ${room.toLocaleString()} tokens of context)`)
+      for (const local of routes.filter((r) => routeOfCandidate(r) === 'local')) {
+        const room = settingsForAgent(settings, memberOf(local)).lmStudioContextLength || DEFAULT_LOAD_CONTEXT
+        if (routes.length < 2 || fitsLocalContext(tokens, room)) continue
+        routes = routes.filter((r) => r !== local)
+        skipped.push(`skipping ${nameOf(local)} (the files named come to about ${Math.round(tokens / 1000)}k tokens, more than half its ${room.toLocaleString()} tokens of context)`)
       }
     }
     // The track record: an agent (on its current model) that failed or had its work redone on 3 of
@@ -443,11 +503,17 @@ export function createCodexDelegationServer(
         const db = memoryDb()
         const since = new Date(Date.now() - TRACK_DAYS * 86_400_000).toISOString()
         return Object.fromEntries(
-          routes.map((r) => [r, assess(r, args.kind, trackRows(db, r, args.kind, since), latestHandoffModel(db, r))])
-        ) as Partial<Record<HelperRoute, Track>>
+          routes.map((r) => {
+            const route = routeOfCandidate(r)
+            const own = settingsForAgent(settings, memberOf(r))
+            // The model it would run now; one not chosen in Settings (Codex's, or the one loaded) is the last one recorded.
+            const model = (route === 'api' ? own.apiModel : route === 'local' ? localServerModel(own) : null) ?? latestHandoffModel(db, route)
+            return [r, { ...assess(route, args.kind, trackRows(db, route, args.kind, since, model ?? undefined), model), name: memberOf(r)?.name }]
+          })
+        ) as Partial<Record<Candidate, Track>>
       })
       if (tracks) {
-        const applied = applyTrackRecord(routes, tracks, args.agent)
+        const applied = applyTrackRecord(routes, tracks, wanted)
         routes = applied.routes
         moved = applied.moved
         for (const t of moved) {
@@ -456,10 +522,19 @@ export function createCodexDelegationServer(
         }
       }
     }
-    const order = orderNote(routes, moved)
+    // A task nobody manages shouldn't visit the whole team: the best two of each route.
+    const tried: Partial<Record<HelperRoute, number>> = {}
+    routes = routes.filter((r) => {
+      const route = routeOfCandidate(r)
+      return (tried[route] = (tried[route] ?? 0) + 1) <= TRIES_PER_ROUTE
+    })
+    const order = orderNote(routes.map((r) => memberOf(r)?.name ?? r), moved)
     const movedDown = moved.map(moveTag).join('; ')
     let tries = 0
 
+    if (!routes.length && order1.length) {
+      return { content: [{ type: 'text' as const, text: `None of the user's agents that can work right now takes ${args.difficulty} ${args.kind} tasks (Settings → Models says what each one takes). Do it yourself.` }], isError: true }
+    }
     if (!routes.length && faders && (['codex', 'api', 'local'] as const).some((r) => available[r])) {
       return {
         content: [
@@ -482,9 +557,11 @@ export function createCodexDelegationServer(
         isError: true
       }
     }
-    return tryInOrder(routes, (route, last, carryOn, note, since) => {
+    return tryInOrder(routes, (candidate, last, carryOn, note, since) => {
+      const route = routeOfCandidate(candidate)
+      const member = memberOf(candidate)
       const agent = ROUTE_AGENT[route]
-      onProgress(carryOn ? `${agentName(agent)} ran out of time part-way: carrying on to finish` : routedNote(agent, args.difficulty, args.kind))
+      onProgress(carryOn ? `${nameOf(candidate)} ran out of time part-way: carrying on to finish` : routedNote(agent, args.difficulty, args.kind, member?.name))
       // A cheaper agent with another behind it gets less time on simple work: a stall shouldn't hold
       // the request up. Moderate and hard work gets the full time (Cline's 10 minutes ran out on
       // every big feature it was given on Lazarus).
@@ -492,11 +569,12 @@ export function createCodexDelegationServer(
       const timeoutMs = capped ? Math.min(args.timeoutMs ?? HANDOFF_TIMEOUT_MS, FALLBACK_TIMEOUT_MS) : args.timeoutMs
       const task = note ? `${args.prompt}\n\n${note}` : args.prompt
       const prompt = carryOn ? carryOnPrompt(task) : task
-      const work = route === 'codex' ? codexWork(prompt, timeoutMs) : ownWork(route, prompt, timeoutMs)
+      const work = route === 'codex' ? codexWork(prompt, timeoutMs) : ownWork(route, prompt, timeoutMs, member)
       // The moves are put on the first try's record: the hand-off they changed.
-      return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined }, since)
+      return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined, member: member?.name }, since)
     }, `${args.difficulty} ${args.kind}`, {
       skipped,
+      nameOf,
       leftBehind: onLeftBehind,
       undo: async (snapshot) => {
         await restoreSnapshot(projectPath, snapshot)
@@ -692,6 +770,7 @@ export function createCodexDelegationServer(
               'simple: a clear change in named files, boilerplate, tests for existing code, a bug with a failing test. moderate: a typical feature or fix across a few files. hard: tricky, vague, or wide-reaching work.'
             ),
           agent: z.enum(['codex', 'api', 'local']).optional().describe('Only when the user asked for a particular agent: that one is tried first.'),
+          member: z.string().optional().describe("Only when the user names one of their own agents (listed in Starwright's note when there are any): that one is tried first."),
           files: z
             .array(z.string())
             .optional()
@@ -711,13 +790,15 @@ export function createCodexDelegationServer(
     agent: HandoffAgent,
     prompt: string,
     execute: () => Promise<WorkResult>,
-    task?: { kind: TaskKind; difficulty: TaskDifficulty; order?: string; movedDown?: string },
+    task?: { kind: TaskKind; difficulty: TaskDifficulty; order?: string; movedDown?: string; member?: string },
     /** A second go: compare against the snapshot from before the first go, not from now. */
     since?: string
   ): Promise<HandOffResult> {
     const signal = getStopSignal?.()
     const request = getRequestContext?.()
     const projectId = memory?.projectId
+    /** Its name in a sentence. */
+    const who = task?.member ?? agentName(agent)
 
     const handoffId = projectId
       ? attempt(() =>
@@ -790,7 +871,7 @@ export function createCodexDelegationServer(
         full.length > SUMMARY_CHARS
           ? `${full.slice(0, SUMMARY_CHARS)}\n… (shortened; the full report is saved: handoffs tool, id ${handoffId ?? '?'})`
           : full
-      const parts = [`${agent === 'Codex' ? 'Hand-off' : `${agent} hand-off`}${handoffId !== undefined ? ` #${handoffId}` : ''}`]
+      const parts = [`${agent === 'Codex' ? 'Hand-off' : `${task?.member ? `${task.member} (${agent})` : agent} hand-off`}${handoffId !== undefined ? ` #${handoffId}` : ''}`]
       if (changes) parts.push(changes.length ? `files changed: ${describeChanges(changes)}` : 'no files changed')
       const lines = [summary, `[${parts.join(' · ')}]`]
       if (checks) lines.push(`[${checks}]`)
@@ -840,10 +921,10 @@ export function createCodexDelegationServer(
       // nobody assumes the project is as it was.
       const touched = partial?.changes?.length
         ? `
-[Files ${agentName(agent)} changed before it stopped: ${describeChanges(partial.changes)}. Check them before continuing; they may be half-done.]`
+[Files ${who} changed before it stopped: ${describeChanges(partial.changes)}. Check them before continuing; they may be half-done.]`
         : ''
       return {
-        content: [{ type: 'text' as const, text: `${agentName(agent)} couldn't finish: ${message}${touched}` }],
+        content: [{ type: 'text' as const, text: `${who} couldn't finish: ${message}${touched}` }],
         isError: true,
         outcome: {
           ok: false,
