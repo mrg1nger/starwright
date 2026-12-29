@@ -58,11 +58,29 @@ async function checkScriptSyntax(projectPath: string, rel: string): Promise<stri
         })
         return null
       } catch (moduleErr) {
-        return `${rel}: ${firstErrorLine(String((moduleErr as Error).message))}`
+        return `${rel}${errorPlace(String((moduleErr as Error).message))}: ${firstErrorLine(String((moduleErr as Error).message))}`
       }
     }
-    return `${rel}: ${firstErrorLine(message)}`
+    return `${rel}${errorPlace(message)}: ${firstErrorLine(message)}`
   }
+}
+
+/** " line 12" from Node's "C:\\project\\a.js:12" or "[stdin]:12" (the first line of a syntax error), or ''. */
+function errorPlace(message: string): string {
+  const at = message.match(/^(?:.*\.[cm]?js|\[stdin\]|file:.*):(\d+)\s*$/m)
+  return at ? ` line ${at[1]}` : ''
+}
+
+/** What stops one script or JSON file from being read at all, or null (also for files this can't check). */
+export async function syntaxProblem(projectPath: string, rel: string): Promise<string | null> {
+  const type = extname(rel).toLowerCase()
+  try {
+    if (statSync(join(projectPath, rel)).size > MAX_FILE_BYTES) return null
+  } catch {
+    return null
+  }
+  if (type === '.json') return checkJson(projectPath, rel)
+  return ['.js', '.mjs', '.cjs'].includes(type) ? checkScriptSyntax(projectPath, rel) : null
 }
 
 function firstErrorLine(message: string): string {

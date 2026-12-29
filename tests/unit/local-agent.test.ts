@@ -13,7 +13,8 @@ import { updateSettings } from '../../src/main/settings/store'
 import type { DelegationActivity, LiveTokens } from '@shared/types'
 
 // A stand-in LM Studio that plays back a script of model turns (tool calls, then a report).
-type Turn = { calls?: [string, Record<string, unknown>][]; say?: string }
+// `cut`: the reply stops at a limit, a tool call after this many characters of its arguments.
+type Turn = { calls?: [string, Record<string, unknown>][]; say?: string; cut?: number }
 let script: Turn[] = []
 /** What the stand-in says each prompt cost: raise it to make the conversation look full, so it gets trimmed. */
 let promptTokens = 100
@@ -25,7 +26,7 @@ let replyDelayMs = 0
 let writeDelayMs = 0
 /** Off: it answers in one piece even when asked to stream, as a server that can't would. */
 let streams = true
-const requests: { messages: { role: string; content: string }[]; reasoning_effort?: string }[] = []
+const requests: { messages: { role: string; content: string; tool_calls?: { function: { arguments: string } }[] }[]; reasoning_effort?: string; max_tokens?: number }[] = []
 
 const server = createServer((req, res) => {
   let raw = ''
@@ -48,7 +49,7 @@ const server = createServer((req, res) => {
       if (turn.calls) {
         turn.calls.forEach(([name, args], i) => {
           const id = `c${requests.length}-${i}`
-          const json = JSON.stringify(args)
+          const json = JSON.stringify(args).slice(0, turn.cut)
           pieces.push({ tool_calls: [{ index: i, id, type: 'function', function: { name, arguments: '' } }] })
           for (let at = 0; at < json.length; at += 4) pieces.push({ tool_calls: [{ index: i, type: 'function', function: { arguments: json.slice(at, at + 4) } }] })
         })
@@ -57,7 +58,7 @@ const server = createServer((req, res) => {
       }
       const chunks = [
         ...pieces.map((delta, i) => ({ data: { model: 'coder', choices: [{ index: 0, delta: i === 0 ? { role: 'assistant', ...(delta as object) } : delta }] }, wait: i === 0 ? replyDelayMs : writeDelayMs })),
-        { data: { model: 'coder', choices: [{ index: 0, delta: {}, finish_reason: turn.calls ? 'tool_calls' : 'stop' }] }, wait: 0 },
+        { data: { model: 'coder', choices: [{ index: 0, delta: {}, finish_reason: turn.cut !== undefined ? 'length' : turn.calls ? 'tool_calls' : 'stop' }] }, wait: 0 },
         { data: { model: 'coder', choices: [], usage }, wait: 0 }
       ]
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -74,7 +75,7 @@ const server = createServer((req, res) => {
       return
     }
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    const body = JSON.stringify({ model: 'coder', choices: [{ message, finish_reason: turn.calls ? 'tool_calls' : 'stop' }], usage })
+    const body = JSON.stringify({ model: 'coder', choices: [{ message, finish_reason: turn.cut !== undefined ? 'length' : turn.calls ? 'tool_calls' : 'stop' }], usage })
     if (replyDelayMs) setTimeout(() => res.end(body), replyDelayMs)
     else res.end(body)
   })
@@ -188,6 +189,50 @@ test('write_file creates folders; a missing file to edit says to use write_file'
   assert.equal(readFileSync(join(cwd, 'src', 'new', 'util.js'), 'utf8'), 'module.exports = 1\n')
   const toolResults = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content)
   assert.deepEqual(toolResults, ['Created src/new/util.js.', 'No file nope.js. Use write_file to create it.'])
+})
+
+const toolResults = (): string[] => requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content)
+
+test('an edit that breaks the file says so at once, and no more once it is right; a miss shows the closest text', async () => {
+  const cwd = project({ 'a.js': 'function go() {\n  return 1\n}\nmodule.exports = { go }\n', 'data.json': '{ "n": 1 }\n' })
+  script = [
+    { calls: [['edit_file', { path: 'a.js', old_text: '  return 1\n}', new_text: '  return 2\n' }]] },
+    { calls: [['edit_file', { path: 'a.js', old_text: '  return 2\n', new_text: '  return 2\n}' }], ['edit_file', { path: 'data.json', old_text: '1', new_text: '1,' }], ['edit_file', { path: 'data.json', old_text: '1,', new_text: '2' }]] },
+    { calls: [['edit_file', { path: 'a.js', old_text: '\treturn 2;', new_text: '  return 3' }]] },
+    { say: 'Done.' }
+  ]
+  requests.length = 0
+  assert.equal((await runLocalAgent({ task: 'Change it.', cwd })).ok, true)
+  const [broken, fixed, badJson, goodJson, missed] = toolResults()
+  assert.match(broken, /^Edited a\.js\.\nBut the file has a syntax error now: a\.js line \d+: SyntaxError/)
+  assert.equal(fixed, 'Edited a.js.')
+  assert.match(badJson, /syntax error now: data\.json: invalid JSON/)
+  assert.equal(goodJson, 'Edited data.json.')
+  assert.match(missed, /not found[\s\S]*closest text is at line 2[\s\S]*return 2/)
+})
+
+test("the model's own test runs are real: node --test under a test runner still fails when a test fails", async () => {
+  const cwd = project({ 'a.test.js': "require('node:test')('x', () => { throw new Error('boom') })\n" })
+  script = [{ calls: [['run_command', { command: 'node --test a.test.js' }]] }, { say: 'It fails.' }]
+  requests.length = 0
+  await runLocalAgent({ task: 'Run it.', cwd })
+  assert.match(toolResults()[0], /^Exit code 1\.[\s\S]*boom/)
+})
+
+test('no syntax note: a file that was broken before, JSX, an ES module, or the help switched off', async () => {
+  const cwd = project({ 'old.js': 'function ( {\n// one\n', 'fine.js': 'let a = 1\n' })
+  const edits: Turn[] = [
+    { calls: [['edit_file', { path: 'old.js', old_text: '// one', new_text: '// two' }], ['write_file', { path: 'view.js', content: 'const a = () => <b>hi</b>\n' }], ['write_file', { path: 'mod.js', content: 'import fs from "fs"\nexport const a = fs\n' }]] },
+    { say: 'Done.' }
+  ]
+  script = edits
+  requests.length = 0
+  await runLocalAgent({ task: 'Change it.', cwd, fixRounds: 0 })
+  assert.deepEqual(toolResults(), ['Edited old.js.', 'Created view.js.', 'Created mod.js.'])
+  script = [{ calls: [['edit_file', { path: 'fine.js', old_text: 'let a = 1', new_text: 'let a = (' }], ['edit_file', { path: 'fine.js', old_text: 'let  a = (', new_text: 'x' }]] }, { say: 'Done.' }]
+  requests.length = 0
+  await runLocalAgent({ task: 'Change it.', cwd, fixRounds: 0, editHelp: false })
+  assert.deepEqual(toolResults(), ['Edited fine.js.', 'old_text was not found in the file. Read the file again and copy the text exactly.'])
 })
 
 test('stops: a model repeating itself, running out of steps; thinking when asked for', async () => {
@@ -584,4 +629,58 @@ test('with memory to search, it gets a read-only recall tool; without, it has no
   await runLocalAgent({ task: 'Build it.', cwd })
   const plain = (requests[0] as unknown as { tools: { function: { name: string } }[] }).tools.map((t) => t.function.name)
   assert.ok(!plain.includes('recall'), 'calibration and runs without memory have only the six tools')
+})
+
+test('a reply that is cut off is not taken as the report: it goes on in small steps', async () => {
+  const cwd = project({ 'a.txt': 'one\n' })
+  requests.length = 0
+  script = [
+    { say: 'Now I have a clear picture. ' + 'Let me plan. '.repeat(400), cut: 0 },
+    { calls: [['edit_file', { path: 'a.txt', old_text: 'one', new_text: 'two' }]] },
+    { say: 'Changed a.txt.' }
+  ]
+  const seen: DelegationActivity[] = []
+  const result = await runLocalAgent({ task: 'Change one to two in a.txt', cwd, onActivity: (a) => seen.push(a) })
+  assert.equal(result.ok, true)
+  assert.equal(result.text, 'Changed a.txt.')
+  assert.equal(readFileSync(join(cwd, 'a.txt'), 'utf8'), 'two\n')
+  assert.ok(seen.some((a) => /was cut off after/.test(a.text)))
+  assert.equal(requests[0].max_tokens! <= 12_000 && requests[0].max_tokens! >= 1024, true)
+  const [kept, asked] = requests[1].messages.slice(-2)
+  assert.ok(kept.role === 'assistant' && kept.content.length < 1600, 'only its start is kept')
+  assert.match(asked.content, /cut off.*don't rewrite a whole long file/)
+})
+
+test('a tool call that is cut off is not run, and is asked for in smaller pieces', async () => {
+  const cwd = project({})
+  requests.length = 0
+  script = [{ calls: [['write_file', { path: 'big.txt', content: 'x'.repeat(500) }]], cut: 60 }, { calls: [['write_file', { path: 'big.txt', content: 'x' }]] }, { say: 'Wrote it.' }]
+  const result = await runLocalAgent({ task: 'Write big.txt', cwd })
+  assert.equal(result.ok, true)
+  assert.equal(readFileSync(join(cwd, 'big.txt'), 'utf8'), 'x')
+  const [call, answer] = requests[1].messages.slice(-2)
+  assert.equal(call.tool_calls![0].function.arguments, '{}', 'half a call is not sent back')
+  assert.match(answer.content, /smaller pieces/)
+})
+
+test('cut off three times in a row: it stops, and says why; a full context counts too', async () => {
+  const cwd = project({})
+  requests.length = 0
+  script = [{ say: 'Plan', cut: 0 }, { say: 'Plan', cut: 0 }, { say: 'Plan', cut: 0 }]
+  const result = await runLocalAgent({ task: 'Do it', cwd })
+  assert.equal(result.ok, false)
+  assert.match(result.error ?? '', /kept getting cut off \(3 in a row\)/)
+  assert.equal(requests.length, 3)
+
+  // The server says it stopped by itself, but the context (32,000) is full.
+  promptTokens = 10_000
+  completionTokens = 22_000
+  try {
+    requests.length = 0
+    script = [{ say: 'Let me plan' }, { say: 'Plan' }, { say: 'Plan' }]
+    assert.equal((await runLocalAgent({ task: 'Do it', cwd })).ok, false)
+  } finally {
+    promptTokens = 100
+    completionTokens = 10
+  }
 })

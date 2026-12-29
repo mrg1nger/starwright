@@ -21,7 +21,8 @@ import { fileTimeOf, listProcesses, startedBy, stopProcesses, type RecordedProce
 import { StreamStopped, progressText, stepSummary, streamChat, type StreamedReply, type ToolCall } from './chatStream'
 import { startExtensionBridge, type BridgeTool, type ExtensionBridge } from './extensionBridge'
 import type { ActiveExtension } from '../extensions/store'
-import { CODE_FILE, projectTestScript, projectTestsNow, verifyChanges } from '../review/checks'
+import { CODE_FILE, projectTestScript, projectTestsNow, syntaxProblem, verifyChanges } from '../review/checks'
+import { nearestText, placesOf } from './editHelp'
 import { looksLeftOver } from '../delegation/leftovers'
 
 // VibeApp's own coding agent, on the local model (LM Studio or llama.cpp) or, as the API helper, on
@@ -72,6 +73,8 @@ export interface LocalAgentRun {
   fixRounds?: number
   /** Let the model think while it fixes what the checks found. Off by default: on the real-size tasks (2026-12-13) both passed 20 of 20, and it was slower. */
   thinkWhenFixing?: boolean
+  /** false: no help at each edit (the closest text when one doesn't apply, a syntax check after it), to measure what it's worth. */
+  editHelp?: boolean
   model?: string
   onActivity?: (activity: DelegationActivity) => void
   /** Tokens so far: estimated while a step runs, exact once it ends. */
@@ -100,6 +103,8 @@ export interface LocalAgentRun {
   releaseModel?: () => void
   /** Set by runLocalAgent: what memory was already searched for after a failed command (once each). */
   recalledFor?: Set<string>
+  /** Set by runLocalAgent: each file it edited, and whether that one could be read before (one that couldn't isn't its mistake). */
+  readBefore?: Map<string, boolean>
 }
 
 /** A piece of work a leading agent hands to another one, as Claude's run_subtask takes it. */
@@ -374,6 +379,24 @@ export function applyEdit(content: string, oldText: string, newText: string, all
   return { content: eol === '\n' ? next : next.replace(/\n/g, '\r\n') }
 }
 
+/** Before the first edit of a file: whether it can be read as it is. */
+async function noteBefore(label: string, existed: boolean, run: LocalAgentRun): Promise<void> {
+  if (run.editHelp === false || !run.readBefore || run.readBefore.has(label)) return
+  run.readBefore.set(label, !existed || (await syntaxProblem(run.cwd, label).catch(() => null)) === null)
+}
+
+/**
+ * After an edit: what's wrong when the file can't be read any more, so a lost bracket is put right now
+ * and not found many steps later. Only a note: a change can take more than one edit.
+ */
+async function brokenNote(label: string, run: LocalAgentRun): Promise<string> {
+  if (run.editHelp === false || !run.readBefore?.get(label)) return ''
+  const problem = await syntaxProblem(run.cwd, label).catch(() => null)
+  // HTML in a .js file is React's way of writing (JSX), which Node can't read but the project's tools can.
+  if (!problem || /Unexpected token '<'/.test(problem)) return ''
+  return `\nBut the file has a syntax error now: ${problem}. If the rest of this change doesn't put that right, read that part of the file and fix it before going on.`
+}
+
 interface ToolOutcome {
   text: string
   activity: Omit<DelegationActivity, 'id' | 'done'>
@@ -424,10 +447,13 @@ export function runShell(
   return new Promise((done) => {
     const startedAt = Date.now() - 1_000
     const bash = realBash(bashPath())
+    // Set when Starwright itself runs under a test runner: the project's `node --test` would then run
+    // nothing and exit 0, so the model sees failing tests as passing (found on the harder tasks, 2026-12-29).
+    const inherited = { ...process.env, NODE_TEST_CONTEXT: undefined }
     const child = trackChild(
       bash
-        ? spawn(bash, ['-lc', command], { cwd, env: { ...process.env, ...extra, MSYSTEM: process.env.MSYSTEM ?? 'MINGW64', CHERE_INVOKING: '1', CI: '1' }, windowsHide: true })
-        : spawn(command, { cwd, shell: true, env: { ...process.env, ...extra, CI: '1' }, windowsHide: true })
+        ? spawn(bash, ['-lc', command], { cwd, env: { ...inherited, ...extra, MSYSTEM: process.env.MSYSTEM ?? 'MINGW64', CHERE_INVOKING: '1', CI: '1' }, windowsHide: true })
+        : spawn(command, { cwd, shell: true, env: { ...inherited, ...extra, CI: '1' }, windowsHide: true })
     )
     let output = ''
     const add = (d: Buffer): void => {
@@ -607,15 +633,22 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
             activity: { step: 'edit', text: `Rewrote ${label} (no change)`, ok: true }
           }
         }
+        await noteBefore(label, existed, run)
         mkdirSync(dirname(file), { recursive: true })
         writeFileSync(file, args.content, 'utf8')
-        return { text: `${existed ? 'Replaced' : 'Created'} ${label}.`, activity: { step: 'edit', text: `${existed ? 'Rewrote' : 'Created'} ${label}`, ok: true } }
+        const broken = await brokenNote(label, run)
+        return { text: `${existed ? 'Replaced' : 'Created'} ${label}.${broken}`, activity: { step: 'edit', text: `${existed ? 'Rewrote' : 'Created'} ${label}`, ...(broken ? { detail: broken.trim() } : {}), ok: true } }
       }
       if (!existed) return { text: `No file ${label}. Use write_file to create it.`, activity: { step: 'edit', text: `Edit of ${label} (missing)`, ok: false } }
-      const result = applyEdit(readFileSync(file, 'utf8'), String(args.old_text ?? ''), String(args.new_text ?? ''), args.replace_all === true)
-      if ('error' in result) return { text: result.error, activity: { step: 'edit', text: `Edit of ${label} didn't apply`, ok: false } }
+      const before = readFileSync(file, 'utf8')
+      const oldText = String(args.old_text ?? '')
+      const result = applyEdit(before, oldText, String(args.new_text ?? ''), args.replace_all === true)
+      const help = 'error' in result && oldText && run.editHelp !== false ? placesOf(before, oldText) || (/not found/.test(result.error) ? nearestText(before, oldText) : '') : ''
+      if ('error' in result) return { text: `${result.error}${help}`, activity: { step: 'edit', text: `Edit of ${label} didn't apply`, ok: false } }
+      await noteBefore(label, true, run)
       writeFileSync(file, result.content, 'utf8')
-      return { text: `Edited ${label}.`, activity: { step: 'edit', text: `Edited ${label}`, ok: true } }
+      const broken = await brokenNote(label, run)
+      return { text: `Edited ${label}.${broken}`, activity: { step: 'edit', text: `Edited ${label}`, ...(broken ? { detail: broken.trim() } : {}), ok: true } }
     }
     case 'run_command': {
       const command = String(args.command ?? '').trim()
@@ -650,6 +683,18 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
     }
     default:
       return { text: `There is no tool called ${name}. Use list_files, read_file, search, edit_file, write_file or run_command${run.recall ? ' (or recall)' : ''}.`, activity: { step: 'tool', text: `Unknown tool ${name}`, ok: false } }
+  }
+}
+
+/** How much of a reply that was cut off stays in the conversation. */
+const CUT_KEPT_CHARS = 1500
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -710,6 +755,14 @@ export const MAX_DROPPED_REREADS = 3
  */
 export const SLOW_STEP_MS = 90_000
 export const SLOW_READS_TO_HAND_OVER = 2
+/**
+ * The most the local model may write in one reply (less when its context is small). On 2026-12-29 it
+ * wrote 23,535 tokens in one go, thirteen minutes, until its context was full. A big file is well
+ * under this. An API service sets its own limit (they differ on what the setting is called).
+ */
+export const MAX_REPLY_TOKENS = 12_000
+/** Replies cut off in a row before the run is stopped. */
+export const MAX_CUT_OFF = 3
 /** Nothing for this long part-way through a reply: the model has stopped. */
 export const STALL_MS = 120_000
 /** A step running longer than this gets a live line in the hand-off: reading, about N%, or writing at N tok/s. */
@@ -853,7 +906,7 @@ export async function runLocalAgent(task: LocalAgentRun): Promise<LocalAgentResu
   // The messages are written for the local model; on an API service they name the API model.
   const named = (text: string): string => (task.name ? nameWording(text, task.name) : api ? apiWording(text) : text)
   const onActivity = task.onActivity && (api || task.name) ? (a: DelegationActivity) => task.onActivity!({ ...a, text: named(a.text), ...(a.detail ? { detail: named(a.detail) } : {}) }) : task.onActivity
-  const run: LocalAgentRun = { ...task, onActivity, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [], recalledFor: new Set() }
+  const run: LocalAgentRun = { ...task, onActivity, startedAt, deadline: startedAt + (task.timeoutMs ?? 15 * 60_000), leftBehind: [], recalledFor: new Set(), readBefore: new Map() }
   try {
     const result = await runModel(run)
     return api || task.name ? { ...result, text: named(result.text), ...(result.error ? { error: named(result.error) } : {}) } : result
@@ -1095,6 +1148,11 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   /** Tokens a second it reads at, from earlier steps, for the "about N%" while it reads. */
   let readRate = 0
 
+  /** Replies in a row that were cut off before their end. */
+  let cutOff = 0
+  const cutOffFailed = (step: number, said: string): LocalAgentResult =>
+    fail(`The local model's replies kept getting cut off (${cutOff} in a row): each was too long, or its ${context.toLocaleString()} tokens of context were full. Hand the task to another agent, or split it into smaller tasks.`, step, model, said.slice(0, 2000))
+
   /** Times in a row the service said "too many requests". */
   let rateLimited = 0
   for (let step = 1; step <= maxSteps; step++) {
@@ -1126,9 +1184,12 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     let streamed: StreamedReply
     // An API service gets the plain request: the services differ on temperature and thinking settings
     // (OpenAI's reasoning models refuse a temperature), and OpenRouter is asked for each step's cost.
+    // Room for the reply, on a rough count of the prompt: some servers refuse a limit that doesn't fit.
+    const room = context - Math.round((chars + JSON.stringify(tools).length) / 3)
+    const maxReply = contextKnown ? Math.max(1024, Math.min(MAX_REPLY_TOKENS, Math.floor(context / 2), room)) : MAX_REPLY_TOKENS
     const body = api
       ? { model, messages, tools, ...(apiProviderOf(settings).id === 'openrouter' ? { usage: { include: true } } : {}) }
-      : { model, messages, tools, temperature: 0.2, ...(run.thinking || (fixes > 0 && run.thinkWhenFixing) ? {} : { reasoning_effort: 'none' }) }
+      : { model, messages, tools, temperature: 0.2, max_tokens: maxReply, ...(run.thinking || (fixes > 0 && run.thinkWhenFixing) ? {} : { reasoning_effort: 'none' }) }
     try {
       streamed = await streamChat(
         endpoint.url,
@@ -1206,6 +1267,11 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     const choice = reply.choices?.[0]
     const said = (choice?.message?.content ?? '').trim()
     const calls = choice?.message?.tool_calls ?? []
+    // Stopped by a limit, not because it had said what it wanted to. A server that doesn't say so is
+    // caught by the count: the context is full.
+    const cut = choice?.finish_reason === 'length' || (!api && contextKnown && counts.fresh + counts.cached + counts.output >= context - 16)
+    cutOff = cut ? cutOff + 1 : 0
+    if (cut) emit({ step: 'tool', text: `The local model's reply was cut off after ${counts.output.toLocaleString()} tokens`, ok: false })
     // The reading time: until the first token when it streamed, the whole step otherwise.
     const readMs = firstTokenMs ?? totalMs
     if (firstTokenMs !== undefined && readMs >= 1000 && toRead >= 200) {
@@ -1224,6 +1290,23 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (watched) slowReads = readMs > slowLimit ? slowReads + 1 : 0
     if (calls.length && slowReads >= SLOW_READS_TO_HAND_OVER) return fail(slowMessage(readMs, full), step, model)
     lastFull = full
+
+    // Half a reply is no report: it's asked to go on, in small steps. (Once it has been asked to stop
+    // and report, half a report is still better than none.)
+    if (cut && cutOff >= MAX_CUT_OFF && !(wrapUp && said && !calls.length)) return cutOffFailed(step, said)
+    // LM Studio leaves out a call that was cut off, so this may have been one: a whole file, say.
+    if (cut && !calls.length && !wrapUp && !stuckOn) {
+      if (said) messages.push({ role: 'assistant', content: said.length > CUT_KEPT_CHARS ? `${said.slice(0, CUT_KEPT_CHARS)}…` : said })
+      messages.push({
+        role: 'user',
+        content: run.readOnly
+          ? '(Starwright: your last reply was too long and was cut off, so it was not used. Give your answer again, much shorter. Or, if you still need to look at something, call the tool now.)'
+          : '(Starwright: your last reply was too long and was cut off, so it was not used. Don\'t plan at length and don\'t rewrite a whole long file: if there is work left, call the tool for the next small step now, such as one small edit_file. Write a long new file as a first part with write_file, then add the rest with edit_file. If everything is done, reply with a short final report.)'
+      })
+      // Its next reply needs the room.
+      trimmedBefore = full > 0.5 && trimConversation(messages, 2, labels, onTrim) > 0
+      continue
+    }
 
     if (!calls.length) {
       if (said) {
@@ -1276,7 +1359,12 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       )
     }
 
-    messages.push({ role: 'assistant', content: said, tool_calls: calls })
+    messages.push({
+      role: 'assistant',
+      content: said,
+      // Half a call isn't kept: it can be long, and some servers can't read it back.
+      tool_calls: cut ? calls.map((c) => (isJson(c.function.arguments) ? c : { ...c, function: { ...c.function, arguments: '{}' } })) : calls
+    })
     for (const call of calls) {
       // Stuck earlier in this reply: its remaining calls aren't run (each still needs an answer).
       if (stuckOn) {
@@ -1287,7 +1375,13 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       try {
         args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>
       } catch {
-        messages.push({ role: 'tool', tool_call_id: call.id, content: 'The arguments were not valid JSON. Call the tool again with valid JSON.' })
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: cut
+            ? 'Not run: your reply was too long and was cut off in the middle of this call. Do it in smaller pieces: change a file with several small edit_file calls, and write a long new file as a first part with write_file, then add the rest with edit_file.'
+            : 'The arguments were not valid JSON. Call the tool again with valid JSON.'
+        })
         continue
       }
       // The same call again and again: it's stuck.

@@ -71,7 +71,7 @@ export const RAN_OUT = /\b(timed out after|ran out of time)\b/i
 export type Attempt = { ok: boolean; tokens: number; model?: string; error?: string; handedOff?: boolean; fixRounds?: number }
 
 /** Parts of the local model's harness an evaluation can switch off, to measure what each is worth. */
-export type LocalVariant = Pick<LocalAgentRun, 'fixRounds' | 'thinkWhenFixing'>
+export type LocalVariant = Pick<LocalAgentRun, 'fixRounds' | 'thinkWhenFixing' | 'editHelp' | 'onActivity'>
 
 /** Claude in a build session doing the task itself; its Allow/Deny prompts are declined (nothing here needs one). */
 async function runClaude(prompt: string, dir: string, signal?: AbortSignal): Promise<Attempt> {

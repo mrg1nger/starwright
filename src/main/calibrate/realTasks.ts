@@ -11,7 +11,7 @@ import { npmTest, type CodingTask } from './codingTasks'
 
 const PKG = JSON.stringify({ name: 'shelf', version: '1.0.0', private: true, scripts: { test: 'node --test' } }, null, 2)
 
-const BASE: Record<string, string> = {
+export const BASE: Record<string, string> = {
   'package.json': PKG,
   'README.md': `# Shelf
 
@@ -390,7 +390,7 @@ function nodeIn(dir: string, code: string): string {
 }
 
 /** A hidden check: Node code that prints "ok", or what's wrong. */
-function hidden(dir: string, code: string): string | null {
+export function hidden(dir: string, code: string): string | null {
   try {
     const out = nodeIn(dir, code)
     return out === 'ok' ? null : out.slice(0, 200)
@@ -399,10 +399,10 @@ function hidden(dir: string, code: string): string | null {
   }
 }
 
-const read = (dir: string, file: string): string => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
+export const read = (dir: string, file: string): string => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
 
 /** The visible tests must be as they were (an agent may not bend them to pass). */
-function testsUnchanged(dir: string, files: Record<string, string>, except: string[] = []): string | null {
+export function testsUnchanged(dir: string, files: Record<string, string>, except: string[] = []): string | null {
   for (const [path, text] of Object.entries(files)) {
     if (!path.startsWith('tests/') || except.includes(path)) continue
     if (read(dir, path).replace(/\r\n/g, '\n') !== text) return `changed ${path}`
@@ -410,7 +410,7 @@ function testsUnchanged(dir: string, files: Record<string, string>, except: stri
   return null
 }
 
-const first = (...checks: (() => string | null)[]): string | null => {
+export const first = (...checks: (() => string | null)[]): string | null => {
   for (const check of checks) {
     const problem = check()
     if (problem) return problem

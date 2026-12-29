@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.61.0 (2026-12-29)
+
+- **A reply that gets cut off no longer counts as finished work.** When the local or API model ran into a length limit part-way through a reply, Starwright could take the half reply as its final report, even with nothing changed. The model is now told what happened and asked to go on in smaller steps. After three cut-off replies in a row the task stops, and the reason is given.
+- **The local model can't write on and on in one reply.** One reply is limited to 12,000 tokens, or less with a small context. Before, a single reply could take many minutes and fill the model's whole memory.
+- **More help with edits, for the local and API models.** When an edit doesn't match the file, the model is shown the closest text and its line numbers. When an edit leaves a JavaScript or JSON file with a syntax error, it's told right away. In our tests with Qwen this didn't change how many jobs passed, as it rarely gets edits wrong.
+
 ## 0.60.2 (2026-12-29)
 
 - **Go Nutz is now called Autopilot.** Only the name and the wording around it changed. It works as before, and projects that had it on still do.
