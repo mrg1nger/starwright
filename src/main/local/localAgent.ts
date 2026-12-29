@@ -266,7 +266,7 @@ const SUBTASK_TOOL = {
         kind: { type: 'string', enum: TASK_KINDS.map((k) => k.id) },
         difficulty: { type: 'string', enum: LEVELS, description: 'simple: a clear change in named files, boilerplate, docs, tests for existing code. moderate: a typical feature or fix across a few files. hard: tricky, vague or wide-reaching.' },
         agent: { type: 'string', enum: ['codex', 'api', 'local'], description: 'Only when the user asked for that agent.' },
-        member: { type: 'string', description: 'Only when the user named one of their own agents.' },
+        member: { type: 'string', description: 'The name of one of the user\'s own agents, when they asked for it. Naming it in prompt does nothing.' },
         files: { type: 'array', items: { type: 'string' }, description: 'The files it will need to read.' }
       },
       required: ['prompt', 'kind', 'difficulty']

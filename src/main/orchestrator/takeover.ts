@@ -18,8 +18,8 @@ import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
 import { startName } from '@shared/leader'
 import { SUBTASK_TOOL_NAME } from '@shared/handoff'
-import { settingsForAgent, type TeamAgent } from '@shared/team'
-import { MAX_HAND_OFFS, leadingNote, type LeaderHelpers } from '../delegation/leading'
+import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
+import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, type HandedPiece, type LeaderHelpers } from '../delegation/leading'
 import { friendlyToolLabel } from './eventSchema'
 import { createDelegation, localRecall, type CodexThread, type LeadingAgent } from '../delegation/codexTool'
 import { helperTempEnv } from '../delegation/helperTemp'
@@ -316,7 +316,8 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
 function leaderDelegation(
   req: TakeoverRequest,
   lead: LeadingAgent
-): { helpers: () => Promise<LeaderHelpers>; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[] }> } {
+): { helpers: () => Promise<LeaderHelpers>; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[] }>; pieces: HandedPiece[] } {
+  const pieces: HandedPiece[] = []
   const { projectId, projectPath, emit, signal } = req
   let thread: CodexThread | undefined
   let count = 0
@@ -340,7 +341,10 @@ function leaderDelegation(
   )
   return {
     helpers: delegation.helpers,
-    run: async (args) => {
+    pieces,
+    run: async (asked) => {
+      const named = asked.member || asked.agent ? null : namedInTask(asked.prompt, req.text, teamOf(workSettingsFor(projectId)), lead.name)
+      const args = named ? { ...asked, member: named } : asked
       if (++count > MAX_HAND_OFFS) return { text: `That's ${MAX_HAND_OFFS} hand-offs for this request, the most there can be. Finish the rest yourself.`, ok: false }
       const toolUseId = `lead-${randomUUID()}`
       emit({ type: 'tool_call', toolUseId, name: SUBTASK_TOOL_NAME, input: args, friendlyLabel: friendlyToolLabel(SUBTASK_TOOL_NAME, args) })
@@ -348,6 +352,7 @@ function leaderDelegation(
         const result = await delegation.runSubtask(args)
         const text = result.content.map((c) => c.text).join('\n')
         emit({ type: 'tool_result', toolUseId, ok: !result.isError, summary: text.slice(0, 300), raw: null })
+        if (result.by) pieces.push({ by: result.by, kind: args.kind === 'other' ? 'other work' : args.kind, files: result.files ?? [], ok: !result.isError })
         return { text, ok: !result.isError, files: result.files }
       } catch (err) {
         const text = `The hand-off failed: ${(err as Error).message}`
@@ -440,6 +445,8 @@ async function runOwnAgentTakeover(
     checksResult = result.ok ? null : false
     const why = !result.ok && result.error ? result.error : ''
     report = [why, result.text || (result.ok ? '' : `(${Who} finished with no report.)`)].filter(Boolean).join('\n\nIts last report: ')
+    const done = whoDidWhat(who, delegation.pieces)
+    if (done) report += `\n\n${done}`
     if (result.blocked.length) report += `\n\nStarwright refused: ${[...new Set(result.blocked)].join('; ')}.`
     if (before) {
       const after = await takeSnapshot(projectPath, 'after takeover').catch(() => undefined)

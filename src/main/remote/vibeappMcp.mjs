@@ -218,6 +218,15 @@ async function waitInLine(projectId, item, timeoutMs) {
   }
 }
 
+/** Who took a request instead of Claude, and why (as the chat says it). */
+function takeoverText({ why, by, name, insteadOf }) {
+  const who = name ?? { codex: 'Codex', api: 'the API model', local: 'the local model' }[by ?? 'codex'] ?? 'another agent'
+  if (insteadOf) return `(${insteadOf} is set to lead but can't right now: ${who} is leading this request.)`
+  if (why === 'chosen') return `(${who} is leading this request, as the user chose.)`
+  const reason = { faders: "Claude's fader is at Off", 'signed-out': "Claude isn't signed in", outage: "Claude's service isn't answering" }[why] ?? 'Claude is out of plan'
+  return `(${reason}: ${who} is handling this directly.)`
+}
+
 function describe(result) {
   const lines = []
   for (const { event, prompt } of result.seen) {
@@ -263,10 +272,10 @@ To build it call approve_plan; to change it call send_message with mode "plan" a
         lines.push(`(${event.agent} couldn't finish and left half-done changes in ${event.files.slice(0, 8).join(', ')}; the user can remove them with a button in the app.)`)
         break
       case 'takeover_started':
-        lines.push('(Claude is out of plan: Codex is handling this directly.)')
+        lines.push(takeoverText(event))
         break
       case 'takeover_offer':
-        lines.push('(Claude is out of plan. Starwright is asking whether Codex should do it; answer in the app.)')
+        lines.push('(Claude is out. Starwright is asking whether another agent should do it; answer in the app.)')
         break
       case 'error':
         lines.push(`ERROR: ${event.message}`)

@@ -10,7 +10,7 @@ import { claudeAtZero, fadersOf, localOnly, projectWorkOf, withProjectWork } fro
 import { chosenLeader, leaderChoices, leaderIdOf, withLeader } from '@shared/leader'
 import { setApiKey } from '../../src/main/api/apiKey'
 import { noteStatus } from '../../src/main/cli/signedIn'
-import { MAX_HAND_OFFS, leadingNote } from '../../src/main/delegation/leading'
+import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat } from '../../src/main/delegation/leading'
 import { subtaskArgs } from '../../src/main/local/localAgent'
 import { memoryDb } from '../../src/main/memory/paths'
 import { chooseLeader } from '../../src/main/orchestrator/leader'
@@ -132,7 +132,8 @@ test('it splits the request: the piece goes to another agent, on its own card, a
   plays['m/worker'] = [{ calls: [['write_file', { path: 'shop.js', content: 'module.exports = { potion: 25 }\n' }]] }, { say: 'Created shop.js.' }]
   const { events, dir, said } = await lead('Build the shop.', 'lead-split')
   assert.equal(readFileSync(join(dir, 'shop.js'), 'utf8'), 'module.exports = { potion: 25 }\n')
-  assert.deepEqual(said, ['Worker made shop.js. All done.'])
+  // Who did what comes from the records, after the leader's own words.
+  assert.deepEqual(said, ["Worker made shop.js. All done.\n\n**Who did what** (from Starwright's records)\n- Worker, feature: shop.js\n- Boss: led the request, and the rest"])
   const started = events.find((e) => e.type === 'takeover_started') as { by: string; name?: string; why: string }
   assert.deepEqual([started.by, started.name, started.why], ['api', 'Boss', 'chosen'])
   // Its own card inside the leader's, closed before the leader's.
@@ -185,7 +186,7 @@ test('a leader that keeps handing work out is stopped', async () => {
   plays['m/boss'] = [...Array.from({ length: MAX_HAND_OFFS + 1 }, (_, i): Reply => ({ calls: [piece(`Look at part number ${i} of it.`, { member: 'Worker' })] })), { say: 'Enough.' }]
   plays['m/worker'] = Array.from({ length: 20 }, (): Reply => ({ say: 'Looked at it.' }))
   const { said } = await lead('Go on for ever.', 'lead-loop')
-  assert.deepEqual(said, ['Enough.'])
+  assert.match(said[0], /^Enough\./)
   assert.equal(asked.filter((a) => a.model === 'm/worker').length, MAX_HAND_OFFS)
   assert.match(asked.at(-1)!.text, /the most there can be/)
 })
@@ -211,4 +212,41 @@ test("the model's arguments are made usable, and the note lists who is there", (
   assert.deepEqual(subtaskArgs({ prompt: 'Write the tests.', kind: 'stuff', difficulty: 'max', agent: 'claude', files: ['a.js', 3] }), { prompt: 'Write the tests.', kind: 'other', difficulty: 'moderate', files: ['a.js'] })
   assert.equal(leadingNote({ codex: false, api: false, local: false, team: [] }), null)
   assert.match(leadingNote({ codex: true, api: false, local: true, team: [agent('Worker', { kinds: ['tests'], hardest: 'simple' })] })!, /Codex \(strong; harder work\), the local model \(free; simple work only\), Worker \(tests · simple work only\)/)
+})
+
+test('an agent the user named gets the piece even when the leader only writes the name in the task', async () => {
+  const team = [agent('Boss'), agent('Quick fixes'), agent('Worker')]
+  const user = 'Have quick fixes write the tests.'
+  assert.equal(namedInTask('(Assigned to Quick fixes.) Write the tests.', user, team, 'Boss'), 'Quick fixes')
+  assert.equal(namedInTask('Write the tests.', user, team, 'Boss'), null, 'not said in the task')
+  assert.equal(namedInTask('Ask Worker to write the tests.', user, team, 'Boss'), null, "the leader's idea, not the user's")
+  assert.equal(namedInTask('Quick fixes or Worker: write it.', 'Quick fixes and Worker do it.', team, 'Boss'), null, 'two of them: Starwright picks')
+  assert.equal(namedInTask('For Boss: write the tests.', 'Boss should do it.', team, 'Boss'), null, 'never itself')
+  assert.equal(namedInTask('Fix the Workers list.', 'Fix the Workers list.', team, 'Boss'), null, 'whole words only')
+
+  // Main and Worker could both take it; Worker is only named in the words.
+  plays['m/boss'] = [{ calls: [piece('(For Worker, as the user asked.) Create b.txt with the word two.')] }, { say: 'I wrote it.' }]
+  for (const m of ['m/main', 'm/worker']) plays[m] = [{ calls: [['write_file', { path: 'b.txt', content: `${m}\n` }]] }, { say: 'Done.' }]
+  const { dir, said } = await lead('Have Worker create b.txt.', 'lead-named')
+  assert.equal(readFileSync(join(dir, 'b.txt'), 'utf8'), 'm/worker\n')
+  assert.match(said[0], /- Worker, feature: b\.txt/)
+})
+
+test('who did what: failures and long lists said plainly, nothing when nothing was handed out', () => {
+  assert.equal(whoDidWhat('Boss', []), '')
+  const text = whoDidWhat('the API model', [
+    { by: 'the local model', kind: 'docs', files: ['1', '2', '3', '4', '5', '6', '7', '8'], ok: true },
+    { by: 'Codex', kind: 'tests', files: [], ok: false },
+    { by: 'Worker', kind: 'other work', files: [], ok: true }
+  ])
+  assert.match(text, /- The local model, docs: 1, 2, 3, 4, 5, 6 and 2 more\n- Codex, tests \(couldn't finish\)\n- Worker, other work \(no files changed\)\n- The API model: led/)
+})
+
+test('the remote connection says who is really leading, and why', () => {
+  const source = readFileSync(join(process.cwd(), 'src/main/remote/vibeappMcp.mjs'), 'utf8').replace(/\r\n/g, '\n')
+  const takeoverText = new Function(`${source.match(/function takeoverText[\s\S]*?\n}\n/)![0]}; return takeoverText`)() as (e: object) => string
+  assert.equal(takeoverText({ why: 'chosen', by: 'api', name: 'Builder' }), '(Builder is leading this request, as the user chose.)')
+  assert.equal(takeoverText({ why: 'chosen', by: 'codex', insteadOf: 'Builder' }), "(Builder is set to lead but can't right now: Codex is leading this request.)")
+  assert.equal(takeoverText({ why: 'limit', by: 'local' }), '(Claude is out of plan: the local model is handling this directly.)')
+  assert.equal(takeoverText({}), '(Claude is out of plan: Codex is handling this directly.)')
 })

@@ -170,7 +170,7 @@ export async function tryInOrder(
     /** What each is called in a sentence (a team agent: its name). */
     nameOf?: (candidate: Candidate) => string
   } = {}
-): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[] }> {
+): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[]; by?: string }> {
   const passedOn: string[] = [...(options.skipped ?? [])]
   /** For the next agent, after one that failed was undone: what it reported. */
   let note: string | undefined
@@ -208,7 +208,7 @@ export async function tryInOrder(
       if (offered) options.leftBehind!({ agent: who, before: before!, after: after!, files: files! })
       const offer = offered ? ` [The user can remove ${who}'s half-done changes with a button in the chat. If you carry on from them instead, say so.]` : ''
       const header = `[Starwright gave this ${task} task to ${who}${passedOn.length ? ` after ${passedOn.join('; ')}` : ''}${carried ? '; it ran out of time part-way and was given one more go to finish' : ''}.]`
-      return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}${offer}` }], isError: result.isError, files: result.outcome.files }
+      return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}${offer}` }], isError: result.isError, files: result.outcome.files, by: who }
     }
     passedOn.push(`${who} couldn't do it (${why})`)
   }
@@ -272,7 +272,7 @@ export function createDelegation(
   lead?: LeadingAgent
 ): {
   server: ReturnType<typeof createSdkMcpServer>
-  runSubtask: (args: SubtaskArgs) => Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[] }>
+  runSubtask: (args: SubtaskArgs) => Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[]; by?: string }>
   /** Who could take a hand-off now, for the leader's instructions. */
   helpers: () => Promise<LeaderHelpers>
 } {
@@ -485,7 +485,7 @@ export function createDelegation(
     member?: string
     files?: string[]
     timeoutMs?: number
-  }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[] }> {
+  }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[]; by?: string }> {
     // The project's own equalizer settings, when it has them.
     const settings = workSettingsFor(memory?.projectId)
     const { available, codexLow, apiLow } = await helperAvailability(settings)

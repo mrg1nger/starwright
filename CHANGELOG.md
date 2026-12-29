@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.60.1 (2026-12-29)
+
+- **Who did what, from Starwright's own records.** When an agent other than Claude leads and hands out pieces, its report now ends with a list of who did each one. Until now that was left to the leader, which could get it wrong.
+- **An agent you ask for by name gets the work.** If the leader only mentioned the name in the task, Starwright could give it to someone else. It now goes to the one you named.
+- Over the remote connection (MCP), the note on who is handling a request now names the real leader and the reason. It always said Claude was out of plan and Codex had taken over.
+
 ## 0.60.0 (2026-12-29)
 
 - **Choose who leads.** The equalizer at the top has a new **Who leads** menu: Claude, Codex, the API model, the local model, or one of your own team. Whoever leads takes your requests, plans, builds and answers. Set it for every project, or only for the one you have open.
