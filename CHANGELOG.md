@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.56.0 (2026-12-28)
+
+- **A Dashboard.** Starwright now opens on it. It shows the period at a glance (projects, requests, hand-offs, tokens and working time), your recent projects to open with one click, tokens used per day by Claude, Codex, the API model and the local model, and the versions of Starwright and its tools. Switch between the last 7 and 30 days at the top.
+- **Arrange it your way.** Press **Edit** to drag cards around, make them wide or narrow, remove them, or add more: latest requests, open to-dos from every project, what's scheduled next, who did the work, and backups. The arrangement is kept on the computer running Starwright, so your phone shows the same one. **Reset** brings back the usual cards.
+- **Accounts moved into Settings,** on a tab of its own. If Claude Code isn't installed or logged in yet, the Dashboard says so and takes you there.
+
 ## 0.55.1 (2026-12-28)
 
 - **Claude at Off in one project now covers its background jobs.** With Claude's fader at Off only in a project's own equalizer, saving memory, the project brief and file summaries could still fall back to Haiku when neither the local model nor the API model could do them. They're now skipped, as they already were with Claude at Off for every project. A project with Claude on also keeps its background jobs when the global fader is at Off.

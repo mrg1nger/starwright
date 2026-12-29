@@ -57,6 +57,7 @@ import type {
   TranscriptEntry,
   UsageSnapshot,
   UsageSummaryRow,
+  DashboardStats,
   VibeEvent,
   Schedule,
   GitHubSync,
@@ -717,6 +718,10 @@ export function createVibeApi(ipcRenderer: IpcLike, host: 'electron' | 'browser'
       check: (): Promise<{ ok: boolean; message: string; model?: string; seconds: number }> => ipcRenderer.invoke('vibe:lmstudio:check')
     },
 
+    dashboard: {
+      /** The Dashboard's numbers over the last `days` calendar days. */
+      stats: (days: number): Promise<DashboardStats> => ipcRenderer.invoke('vibe:dashboard:stats', days)
+    },
     usage: {
       get: (cli: UsageSource, force?: boolean): Promise<UsageSnapshot> =>
         ipcRenderer.invoke('vibe:usage:get', cli, force),

@@ -835,7 +835,36 @@ export type ProjectFileContent =
   | { kind: 'binary'; path: string; size: number }
   | { kind: 'secret'; path: string; size: number }
 
+export type DashboardCardId = 'stats' | 'projects' | 'tokens' | 'versions' | 'activity' | 'todos' | 'schedules' | 'work' | 'backup'
+
+export interface DashboardCard {
+  id: DashboardCardId
+  /** Takes the full width instead of one column. */
+  wide?: boolean
+}
+
+/** The Dashboard's numbers over a period of whole days, today included. */
+export interface DashboardStats {
+  /** One entry per day, oldest first, with the new and written tokens of each route (cached re-reads left out). */
+  days: { day: string; tokens: Record<WorkRoute, number> }[]
+  tokens: { fresh: number; cached: number; output: number }
+  requests: number
+  handoffs: number
+  /** Time spent on requests. */
+  seconds: number
+  /** Projects with a request in the period. */
+  activeProjects: number
+  projects: number
+  /** Ids of projects working on something now. */
+  working: string[]
+  /** The latest requests, newest first, whenever they were. */
+  latest: { at: string; projectId: string; projectName: string; text: string; outcome: string; seconds: number }[]
+  openTodos: { count: number; first: { projectId: string; projectName: string; text: string }[] }
+}
+
 export interface AppSettings {
+  /** The Dashboard's cards, in order (null: never changed, the usual ones). */
+  dashboard: DashboardCard[] | null
   /** How work leans between Claude and Codex ("auto" follows which plan has more left). */
   agentBalance: AgentBalance
   /** The work equalizer: Auto (Starwright decides) or Manual (the faders decide). Unset: from agentBalance. */

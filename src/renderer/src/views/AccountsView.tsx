@@ -74,8 +74,8 @@ function AccountsView({ statuses, onRefresh }: AccountsViewProps) {
   }, [task, onRefresh, refreshTool])
 
   return (
-    <div className="accounts-view">
-      <h2>Accounts</h2>
+    <section className="settings-section accounts-view">
+      <h3>Accounts</h3>
 
       <div className="accounts-list">
         {(['node', 'git'] as const).map((tool) => {
@@ -149,7 +149,7 @@ function AccountsView({ statuses, onRefresh }: AccountsViewProps) {
           />
         </div>
       )}
-    </div>
+    </section>
   )
 }
 

@@ -317,6 +317,81 @@ try {
     await waitFor(`[...document.querySelectorAll('.usage-meter')].length === 2 && [...document.querySelectorAll('.usage-meter')].every((m) => /%/.test(m.textContent))`, 'usage numbers', 60_000)
   })
 
+  await step('the Dashboard: its cards, editing them (kept in settings), and Accounts under Settings', async () => {
+    await click('Dashboard', '.app-nav-tabs button')
+    const shown = `[...document.querySelectorAll('.dash-card')].map((c) => c.dataset.card).join(' ')`
+    const expectCards = (want, what) => waitFor(`${shown} === ${JSON.stringify(want)}`, `${what} (${want})`, 5000)
+    const savedCards = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8')).dashboard
+    await expectCards('stats projects tokens versions', 'the usual cards')
+    await waitFor(`document.querySelector('[data-card="projects"]').innerText.includes('e2e-game') && /\\d/.test(document.querySelector('.dash-stats dd')?.innerText ?? '')`, 'projects and numbers', 10_000)
+    await waitFor(`/Starwright[\\s\\S]*\\d+\\.\\d+\\.\\d+/.test(document.querySelector('[data-card="versions"]').innerText)`, 'the versions', 10_000)
+    // Made-up usage, for the chart; taken out again so later steps count only their own.
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(join(data, 'memory.db'))
+    try {
+      db.exec('PRAGMA busy_timeout = 5000')
+      const add = db.prepare("INSERT INTO usage_log (at, project_id, kind, agent, fresh, cached, output) VALUES (?, 'e2e-chart', 'request', ?, ?, ?, ?)")
+      const agents = ['claude', 'codex', 'api', 'lmstudio']
+      for (let back = 0; back < 28; back++) {
+        if (back % 9 === 4) continue
+        agents.forEach((agent, i) => add.run(new Date(Date.now() - back * 86_400_000).toISOString(), agent, Math.round(210_000 / (i + 1) + 60_000 * Math.sin(back + i)), 2_400_000, 9000))
+      }
+      await click('30 days', '.dash-period button')
+      await waitFor(`document.querySelectorAll('.tokens-day').length === 30 && document.querySelectorAll('.tokens-legend li').length === 4`, 'a month of tokens by agent', 10_000)
+      await sleep(300)
+      await shot('dashboard-30-days')
+      await click('7 days', '.dash-period button')
+      await waitFor(`document.querySelectorAll('.tokens-day').length === 7`, 'a week', 10_000)
+      await evaluate(`document.querySelectorAll('.tokens-day')[5].focus()`)
+      await waitFor(`/Codex[\\s\\S]*Total/.test(document.querySelector('.tokens-tip')?.innerText ?? '')`, "a day's numbers", 5000)
+      await shot('dashboard')
+      if ((await evaluate(`document.querySelectorAll('.tokens-table tbody tr').length`)) !== 7) throw new Error('the table is not one row a day')
+    } finally {
+      db.exec("DELETE FROM usage_log WHERE project_id = 'e2e-chart'")
+      db.close()
+    }
+    await click('Edit', '.dash-head button')
+    if (!(await evaluate(`document.querySelector('.dash-card-body').inert`))) throw new Error('the cards still answer clicks while editing')
+    await evaluate(`document.querySelector('[aria-label="Move Tokens used earlier"]').click()`)
+    await expectCards('stats tokens projects versions', 'Tokens moved')
+    await evaluate(`document.querySelector('[aria-label="Remove Versions"]').click()`)
+    await expectCards('stats tokens projects', 'Versions removed')
+    for (const card of ['Latest requests', 'Open to-dos', 'Coming up', 'Who did the work', 'Backups']) await click(card, '.dash-add button')
+    await evaluate(`document.querySelector('[aria-label="Make Tokens used wide"]').click()`)
+    // Dragging Backups onto the first card.
+    await evaluate(`(async () => {
+      const dataTransfer = new DataTransfer()
+      const fire = (id, type) => document.querySelector('[data-card="' + id + '"]').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }))
+      fire('backup', 'dragstart'); await new Promise((r) => setTimeout(r, 100)); fire('stats', 'dragover'); fire('stats', 'drop')
+    })()`)
+    await expectCards('backup stats tokens projects activity todos schedules work', 'the added cards, Backups dragged first')
+    await sleep(500)
+    await shot('dashboard-editing')
+    const saved = savedCards()
+    if (saved?.map((c) => c.id).join(' ') !== 'backup stats tokens projects activity todos schedules work' || !saved[2].wide) throw new Error(`saved: ${JSON.stringify(saved)}`)
+    await click('Done', '.dash-head button')
+    await click('30 days', '.dash-period button')
+    await click('Settings', '.app-nav-tabs button')
+    await click('Accounts', '.settings-tabs button')
+    await waitFor(`/Claude Code[\\s\\S]*Logged in/.test(document.querySelector('.accounts-view')?.innerText ?? '') && !document.querySelector('.theme-grid')`, 'Accounts under Settings', 10_000)
+    await shot('settings-accounts')
+    await click('General', '.settings-tabs button')
+    await waitFor(`!!document.querySelector('.theme-grid') && !document.querySelector('.accounts-view')`, 'the general settings', 5000)
+    await click('Dashboard', '.app-nav-tabs button')
+    await expectCards('backup stats tokens projects activity todos schedules work', 'the arrangement kept')
+    await sleep(800)
+    await shot('dashboard-edited')
+    await click('Edit', '.dash-head button')
+    await click('Reset', '.dash-head button')
+    await expectCards('stats projects tokens versions', 'the usual cards back')
+    await sleep(400)
+    if (savedCards() !== null) throw new Error('Reset left the old arrangement saved')
+    await click('Done', '.dash-head button')
+    await click('7 days', '.dash-period button')
+    await click('e2e-game', 'button.dash-row')
+    await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the project, from its card')
+  })
+
   await step('the test project opens', async () => {
     await click('Projects')
     await click('e2e-game', 'button.project-row')
@@ -2236,7 +2311,7 @@ try {
     const overflow = `[...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && getComputedStyle(e).position !== 'fixed' && !e.closest('.app-nav-tabs, .chat-header-actions, pre, .md table, .file-code') }).slice(0, 8).map((e) => (e.className || e.tagName) + ' ' + Math.round(e.getBoundingClientRect().right)).join(', ')`
     const problems = []
     try {
-      for (const [tab, open] of [['Projects', null], ['Chat', 'e2e-game'], ['Settings', null], ['Extensions', null]]) {
+      for (const [tab, open] of [['Dashboard', null], ['Projects', null], ['Chat', 'e2e-game'], ['Settings', null], ['Extensions', null]]) {
         await click(tab === 'Chat' ? 'Projects' : tab, '.app-nav-tabs button')
         if (open) {
           await click(open, 'button.project-row')
@@ -2314,7 +2389,7 @@ try {
         const name = font ? `${device} (${font})` : device
         await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true })
         await sleep(600)
-        for (const [tab, open] of [['Projects', null], ['Chat', 'e2e-game'], ['Chat', null], ['Settings', null], ['Extensions', null]]) {
+        for (const [tab, open] of [['Dashboard', null], ['Projects', null], ['Chat', 'e2e-game'], ['Chat', null], ['Settings', null], ['Extensions', null]]) {
           await click(tab === 'Chat' && open ? 'Projects' : tab, '.app-nav-tabs button')
           if (open) {
             await click(open, 'button.project-row')

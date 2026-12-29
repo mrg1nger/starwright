@@ -167,6 +167,7 @@ import { checkForUpdate, installUpdate, updateState } from '../updates/updates'
 import { checkToolVersions, toolVersions } from '../updates/toolVersions'
 import { dismissToolUpdate, keepTool, recheckTool, rollBackTool, startToolUpdate, type UpdatableTool } from '../updates/toolUpdate'
 import { workingProjects } from '../tray'
+import { dashboardStats } from '../usage/dashboard'
 import { listClaudeModels } from '../cli/claudeModels'
 import { listCodexModels } from '../cli/codexModels'
 import { listThemes, deleteTheme, themesDir, themeImage } from '../themes/store'
@@ -1619,6 +1620,14 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   ipc.handle('vibe:usage:work', (_event, days: number) => {
     const span = Math.max(1, Math.min(90, Number(days) || 7))
     return workSummary(memoryDb(), new Date(Date.now() - span * 86_400_000).toISOString())
+  })
+
+  ipc.handle('vibe:dashboard:stats', (_event, days: number) => {
+    const projects = listProjects()
+    return {
+      ...dashboardStats(memoryDb(), days, new Map(projects.map((p) => [p.id, p.name]))),
+      working: projects.filter((p) => projectBusy(p.id)).map((p) => p.id)
+    }
   })
 
   ipc.handle('vibe:usage:get', (_event, cli: UsageSource, force?: boolean) => getUsage(cli, force))

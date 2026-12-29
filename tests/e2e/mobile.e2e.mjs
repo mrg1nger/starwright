@@ -172,7 +172,7 @@ try {
   await browser.evaluate(`document.getElementById('code').value = ${JSON.stringify(code)}; document.getElementById('name').value = 'Phone'; document.getElementById('f').requestSubmit(); 1`)
   await waitFor(browser, `[...document.querySelectorAll('.app-nav-tabs button')].some((b) => b.textContent === 'Projects' && !b.disabled)`, 'the app', 60_000)
 
-  await screen('02-accounts', async () => {})
+  await screen('02-dashboard', async () => {})
   await screen('03-projects', () => click('Projects', '.app-nav-tabs button'))
   await screen('04-chat', async () => {
     await click('phone-game', 'button.project-row')

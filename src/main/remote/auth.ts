@@ -290,6 +290,7 @@ const READ_CHANNELS = new Set([
   'vibe:handoffs:list',
   'vibe:usage:report',
   'vibe:usage:work',
+  'vibe:dashboard:stats',
   'vibe:calibrate:state',
   'vibe:preview:state',
   'vibe:preview:log',

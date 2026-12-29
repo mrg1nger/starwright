@@ -5817,3 +5817,412 @@ textarea {
 .api-key .settings-row input {
   flex: 1;
 }
+
+/* Settings' tabs: General and Accounts. */
+.settings-tabs,
+.dash-period {
+  display: flex;
+  gap: 0.4rem;
+}
+.settings-tabs {
+  margin-bottom: 1rem;
+  flex-shrink: 0;
+}
+.settings-tabs button,
+.dash-head button {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.settings-tabs button.active,
+.dash-head button.active {
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: none;
+}
+
+/* The Dashboard (DashboardView.tsx). The series colours were checked for colour-blind safety on the built-in themes. */
+.dashboard-view {
+  --series-claude: #338ced;
+  --series-codex: #e76624;
+  --series-api: #00a888;
+  --series-local: #d28e05;
+  max-width: 1500px;
+  width: 100%;
+  padding-top: 0.5rem;
+  box-sizing: border-box;
+}
+.dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin-bottom: 1rem;
+}
+.dash-head h2 {
+  margin: 0;
+}
+.dash-head-gap {
+  flex: 1;
+}
+.dash-head button.dash-done {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.dash-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-bottom: 1rem;
+  padding: 0.8rem 1.1rem;
+  border-radius: var(--radius);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+.dash-setup button {
+  padding: 0.45rem 1rem;
+  border: none;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.dash-card {
+  min-width: 0;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--surface);
+}
+.dash-card.wide {
+  grid-column: 1 / -1;
+}
+.dash-grid.editing .dash-card {
+  border-style: dashed;
+  border-color: var(--text-muted);
+  cursor: grab;
+}
+.dash-grid.editing .dash-card-body {
+  opacity: 0.6;
+}
+.dash-card.dragged {
+  opacity: 0.4;
+}
+.dash-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-bottom: 0.7rem;
+}
+.dash-card h3,
+.dash-add h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.dash-card .work-meters h4 {
+  display: none;
+}
+.dash-card-tools {
+  display: flex;
+  gap: 0.3rem;
+}
+.dash-card-tools button {
+  min-width: 2rem;
+  padding: 0.3rem 0.5rem;
+  border: none;
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  cursor: pointer;
+}
+.dash-card-tools button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.dash-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 1rem;
+  margin: 0;
+}
+.dash-stats dt,
+.dash-stats small,
+.dash-row small,
+.dash-versions small,
+.dash-note {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.dash-stats dd {
+  margin: 0.1rem 0 0;
+  font-size: 1.7rem;
+  font-weight: 600;
+}
+.dash-note {
+  margin: 0.6rem 0;
+}
+.dash-big {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.dash-list,
+.dash-versions,
+.dash-add ul,
+.tokens-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dash-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.45rem 0.5rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+button.dash-row {
+  cursor: pointer;
+}
+button.dash-row:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+button.dash-row:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dash-row-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.dash-row-main .status-pill {
+  margin-left: 0.5rem;
+  font-weight: 400;
+  font-size: 0.72rem;
+}
+.dash-link {
+  margin-top: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.dash-link:hover {
+  color: var(--text);
+}
+.dash-versions li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 1rem;
+  padding: 0.45rem 0.5rem;
+}
+.dash-versions small {
+  grid-column: 1 / -1;
+}
+.dash-versions small.settings-warn {
+  color: var(--warning-text);
+}
+.dash-add {
+  margin-top: 1.5rem;
+}
+.dash-add ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 0.6rem;
+  margin-top: 0.7rem;
+}
+.dash-add button {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+  height: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dash-add button:hover {
+  border-color: var(--text-muted);
+}
+.dash-add small {
+  color: var(--text-muted);
+}
+
+/* Tokens per day (TokensChart.tsx): thin stacked columns with a gap between the parts. */
+.tokens-claude {
+  background: var(--series-claude);
+}
+.tokens-codex {
+  background: var(--series-codex);
+}
+.tokens-api {
+  background: var(--series-api);
+}
+.tokens-local {
+  background: var(--series-local);
+}
+.tokens-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin-bottom: 0.9rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.tokens-legend strong {
+  color: var(--text);
+}
+.tokens-key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 0.3rem;
+  border-radius: 3px;
+}
+.tokens-plot {
+  display: flex;
+  gap: 0.6rem;
+  height: 150px;
+}
+.tokens-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 3.2rem;
+  margin: -0.5em 0;
+  font-size: 0.72rem;
+  line-height: 1;
+  text-align: right;
+  color: var(--text-muted);
+}
+.tokens-days {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background:
+    linear-gradient(var(--border), var(--border)) top / 100% 1px no-repeat,
+    linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+}
+.tokens-day {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-end;
+  justify-content: center;
+}
+.tokens-day.at {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.tokens-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(24px, 70%);
+  min-height: 2px;
+}
+.tokens-stack:empty {
+  min-height: 0;
+}
+.tokens-stack span {
+  flex: 0 1 0;
+  min-height: 1px;
+}
+.tokens-stack span:first-child {
+  border-radius: 4px 4px 0 0;
+}
+.tokens-tip {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: calc(var(--at) * 100% + 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-sunken);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tokens-tip.left {
+  left: auto;
+  right: calc((1 - var(--at)) * 100% + 16px);
+}
+.tokens-labels {
+  display: flex;
+  margin: 0.3rem 0 0 3.8rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.tokens-labels span {
+  display: flex;
+  flex: 1;
+  width: 0;
+  justify-content: center;
+  white-space: nowrap;
+}
+.tokens-table summary {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tokens-table div {
+  max-height: 260px;
+  overflow: auto;
+}
+
+@media (max-width: 760px) {
+  .dash-head {
+    gap: 0.5rem;
+  }
+  .dash-head button {
+    padding: 0.4rem 0.6rem;
+  }
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dash-card {
+    padding: 12px;
+  }
+  /* One column: every card is as wide as it gets. */
+  .dash-width {
+    display: none;
+  }
+}

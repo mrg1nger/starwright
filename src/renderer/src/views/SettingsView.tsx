@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { AppSettings, CodexModelList, ModelOption, ThemeDefinition, UsageSummaryRow } from '@shared/types'
 import UsageReport from '../components/UsageReport'
 import WorkMeters from '../components/WorkMeters'
@@ -10,7 +10,7 @@ import ApiSettings from '../components/ApiSettings'
 import LmStudioSettings from '../components/LmStudioSettings'
 import UpdateSettings from '../components/UpdateSettings'
 
-interface SettingsViewProps {
+interface GeneralSettingsProps {
   settings: AppSettings
   themes: ThemeDefinition[]
   onSettingsChange: (patch: Partial<AppSettings>) => Promise<void>
@@ -18,9 +18,38 @@ interface SettingsViewProps {
   onError: (message: string) => void
 }
 
+export type SettingsTab = 'general' | 'accounts'
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'general', label: 'General' },
+  { id: 'accounts', label: 'Accounts' }
+]
+
+interface SettingsViewProps extends GeneralSettingsProps {
+  tab: SettingsTab
+  onTab: (tab: SettingsTab) => void
+  /** What the Accounts tab shows. */
+  accounts: ReactNode
+}
+
+function SettingsView({ tab, onTab, accounts, ...general }: SettingsViewProps) {
+  return (
+    <div className="settings-view">
+      <h2>Settings</h2>
+      <div className="settings-tabs" role="tablist" aria-label="Settings">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''} onClick={() => onTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'accounts' ? accounts : <GeneralSettings {...general} />}
+    </div>
+  )
+}
+
 const SWATCH_VARS = ['bg', 'surface', 'accent', 'text', 'success-text', 'delegation-text'] as const
 
-function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onError }: SettingsViewProps) {
+function GeneralSettings({ settings, themes, onSettingsChange, onThemesChange, onError }: GeneralSettingsProps) {
   const [models, setModels] = useState<ModelOption[] | null>(null)
   const [modelsError, setModelsError] = useState(false)
   const [codexModel, setCodexModel] = useState(settings.codexModel ?? '')
@@ -109,8 +138,7 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
   const defaultEffort = codexList?.defaultEffort ?? codexInUse?.defaultEffort
 
   return (
-    <div className="settings-view">
-      <h2>Settings</h2>
+    <>
       <UpdateSettings settings={settings} onSettingsChange={onSettingsChange} />
 
       <section className="settings-section">
@@ -602,7 +630,7 @@ function SettingsView({ settings, themes, onSettingsChange, onThemesChange, onEr
           </div>
         </div>
       </section>
-    </div>
+    </>
   )
 }
 

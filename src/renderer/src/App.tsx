@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppSettings, CliName, CliStatus, ProjectRecord, ThemeDefinition } from '@shared/types'
 import AccountsView from './views/AccountsView'
+import DashboardView from './views/DashboardView'
 import ProjectPickerView from './views/ProjectPickerView'
 import ChatView from './views/ChatView'
 import HistoryView from './views/HistoryView'
 import MemoryView from './views/MemoryView'
-import SettingsView from './views/SettingsView'
+import SettingsView, { type SettingsTab } from './views/SettingsView'
 import ExtensionsView from './views/ExtensionsView'
 import TalkView from './views/TalkView'
 import ToastHost from './components/ToastHost'
@@ -19,14 +20,19 @@ import { useCompactWhenCrowded } from './lib/useCompactWhenCrowded'
 import { usePhone } from './lib/usePhone'
 import { applyTheme } from './lib/theme'
 
-type Screen = 'accounts' | 'projects' | 'chat' | 'history' | 'memory' | 'globalMemory' | 'extensions' | 'talk' | 'settings'
+type Screen = 'dashboard' | 'projects' | 'chat' | 'history' | 'memory' | 'globalMemory' | 'extensions' | 'talk' | 'settings'
 
 // Logins and installs re-check right away (AccountsView), so this only catches
 // changes made outside the app.
 const STATUS_POLL_INTERVAL_MS = 60_000
 
 function App() {
-  const [screen, setScreen] = useState<Screen>('accounts')
+  const [screen, setScreen] = useState<Screen>('dashboard')
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
+  const showSettings = useCallback((tab: SettingsTab) => {
+    setSettingsTab(tab)
+    setScreen('settings')
+  }, [])
   const [activeProject, setActiveProject] = useState<ProjectRecord | null>(null)
   const [statuses, setStatuses] = useState<Record<CliName, CliStatus>>({
     claude: { cli: 'claude', status: 'checking' },
@@ -115,10 +121,10 @@ function App() {
         <BrandTitle />
         <div className="app-nav-tabs" data-scroll-x>
           <button
-            className={screen === 'accounts' ? 'active' : ''}
-            onClick={() => setScreen('accounts')}
+            className={screen === 'dashboard' ? 'active' : ''}
+            onClick={() => setScreen('dashboard')}
           >
-            Accounts
+            Dashboard
           </button>
           <button
             className={screen === 'projects' || screen === 'chat' || screen === 'history' || screen === 'memory' ? 'active' : ''}
@@ -143,7 +149,7 @@ function App() {
           </button>
           <button
             className={screen === 'settings' ? 'active' : ''}
-            onClick={() => setScreen('settings')}
+            onClick={() => showSettings('general')}
           >
             Settings
           </button>
@@ -154,7 +160,7 @@ function App() {
           remoteOnline !== null && (
             <button
               className="remote-indicator"
-              onClick={() => setScreen('settings')}
+              onClick={() => showSettings('general')}
               title="Remote access is on (Settings, Remote access)"
             >
               📡 Remote{remoteOnline ? ` · ${remoteOnline} connected` : ''}
@@ -179,7 +185,19 @@ function App() {
       {settings && <ToolUpdateBanner settings={settings} onSettingsChange={changeSettings} />}
 
       <div className="app-main">
-        {screen === 'accounts' && <AccountsView statuses={statuses} onRefresh={refreshStatus} />}
+        {screen === 'dashboard' && settings && (
+          <DashboardView
+            settings={settings}
+            claude={statuses.claude}
+            onSettingsChange={changeSettings}
+            onOpenProject={(project) => {
+              setActiveProject(project)
+              setScreen('chat')
+            }}
+            onShowProjects={() => setScreen('projects')}
+            onShowSettings={showSettings}
+          />
+        )}
 
         {screen === 'projects' && claudeReady && (
           <ProjectPickerView
@@ -199,7 +217,7 @@ function App() {
                 ? "Claude Code doesn't seem to be installed on this machine."
                 : "You're not logged in to Claude Code yet."}
             </p>
-            <button onClick={() => setScreen('accounts')}>Go to Accounts</button>
+            <button onClick={() => showSettings('accounts')}>Go to Accounts</button>
           </div>
         )}
 
@@ -234,6 +252,9 @@ function App() {
         {screen === 'extensions' && <ExtensionsView onError={showError} />}
         {screen === 'settings' && settings && (
           <SettingsView
+            tab={settingsTab}
+            onTab={setSettingsTab}
+            accounts={<AccountsView statuses={statuses} onRefresh={refreshStatus} />}
             settings={settings}
             themes={themes}
             onSettingsChange={changeSettings}

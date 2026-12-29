@@ -4,6 +4,7 @@ import { join } from 'path'
 import type { AppSettings } from '@shared/types'
 
 const DEFAULTS: AppSettings = {
+  dashboard: null,
   agentBalance: 'auto',
   limitTakeover: 'auto',
   autoAsk: true,

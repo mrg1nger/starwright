@@ -258,7 +258,7 @@ export class PreviewRunner extends EventEmitter {
     if (!(await isCliOnPath('npm'))) {
       this.setState({
         status: 'none',
-        message: 'Node.js is needed to run this app. Install it from the Accounts tab, then try again.'
+        message: 'Node.js is needed to run this app. Install it in Settings → Accounts, then try again.'
       })
       return
     }

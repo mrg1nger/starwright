@@ -230,7 +230,7 @@ Requires Windows 10 or 11 (64-bit).
 
 ## First run
 
-The **Accounts** screen sets up everything Starwright drives, from inside the app:
+Starwright opens on the **Dashboard**. **Settings → Accounts** sets up everything it drives, from inside the app:
 
 - **Claude Code:** installs it, then you sign in with your Claude account in the built-in terminal.
 - **Codex:** installs it, then you sign in with your ChatGPT account.
