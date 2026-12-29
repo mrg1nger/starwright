@@ -2,6 +2,10 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.60.2 (2026-12-29)
+
+- **Go Nutz is now called Autopilot.** Only the name and the wording around it changed. It works as before, and projects that had it on still do.
+
 ## 0.60.1 (2026-12-29)
 
 - **Who did what, from Starwright's own records.** When an agent other than Claude leads and hands out pieces, its report now ends with a list of who did each one. Until now that was left to the leader, which could get it wrong.

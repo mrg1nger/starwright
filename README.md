@@ -74,7 +74,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
   - If you turn Claude Off, Codex plans, builds and answers everything.
 - **A track record** for each agent and model. An agent that keeps failing at a kind of task is offered it later, and the chat says when that happens and why.
 - **Smart model switching:** Haiku for quick edits, and Sonnet when Claude's plan is running low. The model you choose is the most it will use.
-- **Go Nutz** lets the agents run without asking first. Some things stay blocked even then: deleting GitHub repositories, changing who can see them, and reading your GitHub sign-in.
+- **Autopilot** lets the agents run without asking first. Some things stay blocked even then: deleting GitHub repositories, changing who can see them, and reading your GitHub sign-in.
 
 ---
 
@@ -203,7 +203,7 @@ Settings shows the exact command. The server's tools can:
 **How it's protected**
 
 - **Secrets** are encrypted with your Windows account (DPAPI) and stored outside your projects. Some are never given to the agents. Starwright warns before a key ends up in the chat, a file, a commit or a published site.
-- **Destructive commands need your OK**, unless Go Nutz is on.
+- **Destructive commands need your OK**, unless Autopilot is on.
 - **Plan mode is enforced by Starwright**, not left to the agent. Edits, commands that aren't read-only, Deploy and hand-offs are turned away while planning.
 - **The API model's and the local model's every action is checked** before it runs (Starwright carries out each one itself):
   - They work only inside the project; a command that reaches outside gets the Allow/Deny prompt.

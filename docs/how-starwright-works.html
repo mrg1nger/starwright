@@ -231,7 +231,7 @@ a{color:var(--ac2)}
 </div>
 <aside><b>Guards that apply all the time</b>
 <ul>
-<li>Even with Go Nutz on, deleting GitHub repositories, changing who can see them and reading your GitHub sign-in stay blocked.</li>
+<li>Even with Autopilot on, deleting GitHub repositories, changing who can see them and reading your GitHub sign-in stay blocked.</li>
 <li>Secrets are masked in what agents see and say.</li>
 <li>Files that usually hold keys are never shown in the Files pane.</li>
 </ul></aside>
@@ -473,7 +473,7 @@ const N=[
 {id:'api',x:645,y:316,w:200,h:56,t:'API model',s:'any AI service, your key',d:'Optional, paid per use within your spending limits. Starwright’s own agent on a model at OpenRouter or another service: takes hand-offs, can lead requests, and can run the background memory jobs. Starwright carries out each of its actions and refuses anything it doesn’t allow.',src:'local/localAgent.ts, api/apiService.ts, guard/commandPolicy.ts'},
 {id:'local',x:645,y:392,w:200,h:56,t:'Local model',s:'LM Studio, free',d:'Optional. Simple jobs run free on Qwen in LM Studio, on this PC or another over Tailscale. It has its own tools and is sent back to fix failures up to three times.',src:'local/localAgent.ts, cli/lmStudio.ts'},
 {id:'checks',x:875,y:240,w:285,h:208,t:'Checks',s:'syntax, JSON, npm test',d:'Every hand-off’s result is checked: script syntax, JSON and the project’s own tests. A failure undoes that agent’s changes and the next agent in line gets the task with the reason. What passes goes back to Claude with the files changed and a short diff.',src:'review/checks.ts, delegation/leftovers.ts',extra:['failed: undo,','next agent tries']},
-{id:'guards',x:235,y:492,w:925,h:48,t:'Guards on every agent',s:'plan mode, GitHub limits, secrets, safety hooks',d:'Some things stay blocked even with Go Nutz on: deleting GitHub repositories, changing who can see them, reading your GitHub sign-in. Secrets are masked, and Codex and Starwright’s own agent run behind its checks.',src:'guard/, orchestrator/githubGuard.ts, secrets/'},
+{id:'guards',x:235,y:492,w:925,h:48,t:'Guards on every agent',s:'plan mode, GitHub limits, secrets, safety hooks',d:'Some things stay blocked even with Autopilot on: deleting GitHub repositories, changing who can see them, reading your GitHub sign-in. Secrets are masked, and Codex and Starwright’s own agent run behind its checks.',src:'guard/, orchestrator/githubGuard.ts, secrets/'},
 {id:'memory',x:235,y:600,w:440,h:130,t:'Shared memory',s:'SQLite on your PC, found by meaning',d:'Facts, procedures, to-dos and a project brief, shared by every agent through the vibe_memory tool. A small model on your PC finds facts by meaning. Background helpers save, merge and tidy them.',src:'memory/ (memoryServer.mjs, embedder.ts, scribe.ts, tidy.ts)',extra:['facts, to-dos, a ~500-word brief,','a map of the code']},
 {id:'project',x:700,y:600,w:460,h:130,t:'Project folder',s:'files, git checkpoints, preview',d:'Where the work lands. Git runs underneath for undo, redo and named checkpoints. The live preview, Run view and terminal run here. Optional backups go to GitHub, and Deploy runs a recipe you checked, without AI.',src:'git/snapshots.ts, preview/, deploy/, github/',extra:['undo every message, back up to GitHub,','deploy, Run view, terminal']}
 ];

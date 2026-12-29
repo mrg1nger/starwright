@@ -1551,7 +1551,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
 
       {goNutz && (
         <div className="go-nutz-banner">
-          🔥 Go Nutz mode is ON for this project — no confirmation prompts, no sandbox.
+          ⚡ Autopilot is on for this project: no confirmation prompts, no sandbox.
         </div>
       )}
 

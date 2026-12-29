@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 
+// Shown as "Autopilot" since 0.60.2; the code and the saved setting keep the old name, Go Nutz.
 interface GoNutzToggleProps {
   enabled: boolean
   onChange: (enabled: boolean) => Promise<void>
@@ -32,16 +33,16 @@ function GoNutzToggle({ enabled, onChange }: GoNutzToggleProps) {
         onClick={handleClick}
         disabled={busy}
       >
-        {enabled ? '🔥 Go Nutz: ON' : 'Go Nutz'}
+        {enabled ? '⚡ Autopilot: ON' : 'Autopilot'}
       </button>
 
       {confirming && (
         <div className="go-nutz-modal-overlay" onClick={() => setConfirming(false)}>
           <div className="go-nutz-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Turn on Go Nutz mode?</h3>
+            <h3>Turn on Autopilot?</h3>
             <p>
-              Claude and Codex will run with <strong>no confirmation prompts and no sandbox</strong>{' '}
-              for this project. Every shell command, file change, and delegated Codex subtask
+              The agents will run with <strong>no confirmation prompts and no sandbox</strong>{' '}
+              for this project. Every shell command, file change, and hand-off
               executes immediately, including ones that would normally be blocked (e.g.{' '}
               <code>rm -rf</code>, <code>git push --force</code>).
             </p>
@@ -51,7 +52,7 @@ function GoNutzToggle({ enabled, onChange }: GoNutzToggleProps) {
                 Cancel
               </button>
               <button className="go-nutz-confirm" onClick={handleConfirmEnable} disabled={busy}>
-                Yes, go nutz
+                Turn on Autopilot
               </button>
             </div>
           </div>

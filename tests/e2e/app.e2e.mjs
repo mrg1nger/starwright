@@ -1296,7 +1296,7 @@ try {
     }
   })
 
-  await step('Go Nutz turned on mid-hand-off: the waiting prompt clears itself and the API model asks no more', async () => {
+  await step('Autopilot turned on mid-hand-off: the waiting prompt clears itself and the API model asks no more', async () => {
     if (!(await useRealApi())) return console.log('  (skipped: neither VIBEAPP_API_KEY nor VIBEAPP_API_URL is set)')
     const files = [1, 2].map((n) => join(tmpdir(), `starwright-e2e-nutz-${n}-${Date.now()}.txt`))
     const [first, second] = files.map((f) => f.replace(/\\/g, '/'))
@@ -1305,15 +1305,15 @@ try {
         `Call the tool mcp__vibe_tools__run_subtask (load it with ToolSearch first if you need to) with agent 'api' to hand this to the API model, word for word (not a helper agent of your own, and not yourself): "Run exactly these two commands, one at a time, and nothing else, then report: node -e \\"require('fs').writeFileSync('${first}', 'ok')\\" and then node -e \\"require('fs').writeFileSync('${second}', 'ok')\\"". Don't run them yourself.`
       )
       await waitFor(`/The API model wants to run a command/.test(document.querySelector('.confirmation-banner')?.textContent ?? '')`, "the API model's first Allow/Deny prompt", 300_000)
-      await click('Go Nutz', '.go-nutz-control button')
+      await click('Autopilot', '.go-nutz-control button')
       await click('', '.go-nutz-confirm')
-      await waitFor(`/Go Nutz mode is ON/.test(document.body.innerText)`, 'the Go Nutz banner', 10_000)
+      await waitFor(`/Autopilot is on for this project/.test(document.body.innerText)`, 'the Autopilot banner', 10_000)
       await waitFor(`!document.querySelector('.confirmation-banner')`, 'the waiting prompt to clear by itself', 10_000)
       await idle(600_000)
       for (const f of files) if (!existsSync(f)) throw new Error(`a command did not run: ${f}`)
     } finally {
       for (const f of files) rmSync(f, { force: true })
-      if (/Go Nutz mode is ON/.test(await evaluate('document.body.innerText'))) await click('Go Nutz', '.go-nutz-control button')
+      if (/Autopilot is on for this project/.test(await evaluate('document.body.innerText'))) await click('Autopilot', '.go-nutz-control button')
     }
   })
 
@@ -1736,12 +1736,12 @@ try {
     rmSync(join(project, denied), { recursive: true, force: true })
   })
 
-  await step('Go Nutz mode turns on (after confirming) and off', async () => {
-    await click('Go Nutz', '.go-nutz-control button')
+  await step('Autopilot turns on (after confirming) and off', async () => {
+    await click('Autopilot', '.go-nutz-control button')
     await click('', '.go-nutz-confirm')
-    await waitFor(`/Go Nutz mode is ON/.test(document.body.innerText)`, 'the Go Nutz banner', 10_000)
-    await click('Go Nutz', '.go-nutz-control button')
-    await waitFor(`!/Go Nutz mode is ON/.test(document.body.innerText)`, 'the banner to go', 10_000)
+    await waitFor(`/Autopilot is on for this project/.test(document.body.innerText)`, 'the Autopilot banner', 10_000)
+    await click('Autopilot', '.go-nutz-control button')
+    await waitFor(`!/Autopilot is on for this project/.test(document.body.innerText)`, 'the banner to go', 10_000)
   })
 
   // -- secrets --
