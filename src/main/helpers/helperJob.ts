@@ -10,7 +10,7 @@ import { localOnly } from '@shared/balance'
 import { workSettingsFor } from '../projects/work'
 import { getSettings } from '../settings/store'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
-import { claudeHelpersAllowed } from '../usage/usage'
+import { claudeHelpersAllowed, claudeStandsDown } from '../usage/usage'
 import type { UsageKind } from '../memory/store'
 
 // VibeApp's background jobs (saving memory, the tidy-up, the project brief,
@@ -53,10 +53,10 @@ export interface JsonSchema {
 const API_SYSTEM =
   'You are a careful assistant inside a coding app, doing one background job. You have no tools and need none: everything you need is in the message. Answer with exactly what the job asks for and nothing else.'
 
-/** Whether a background job can run at all right now (the local or API model is set up, or Claude has room). */
-export async function helpersAllowed(): Promise<boolean> {
+/** Whether a background job (for this project, by its own equalizer) can run at all right now: the local or API model is set up, or Claude has room. */
+export async function helpersAllowed(projectId?: string): Promise<boolean> {
   if (answerForTests) return true
-  return (await lmStudioReady()) || apiHelpersReady() || claudeHelpersAllowed()
+  return (await lmStudioReady()) || apiHelpersReady() || claudeHelpersAllowed(projectId)
 }
 
 function apiHelpersReady(): boolean {
@@ -96,6 +96,10 @@ export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
       console.warn(`Background job (${job.kind}) on the API model failed, using Haiku instead:`, (err as Error).message)
       if (!claudeHelpersAllowed(job.projectId)) throw err
     }
+  }
+  // Claude's fader at Off (here, or in the project's own equalizer): nothing uses Claude, this included.
+  if (claudeStandsDown(job.projectId)) {
+    throw new Error(`Claude's fader is at Off, and neither the local model nor the API model can do background jobs right now, so this ${job.kind} job was skipped.`)
   }
   return onHaiku(job)
 }

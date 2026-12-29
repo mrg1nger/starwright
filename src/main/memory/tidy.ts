@@ -241,7 +241,7 @@ export async function tidyMemory(scope: string): Promise<MemoryTidyResult> {
 
 /** Starts a background tidy-up if this scope needs one. Never throws. */
 export function maybeTidy(scope: string): void {
-  helpersAllowed()
+  helpersAllowed(scope === GLOBAL_SCOPE ? undefined : scope)
     .then((allowed) => {
       if (allowed) tidyIfDue(scope)
     })

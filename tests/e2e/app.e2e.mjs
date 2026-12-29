@@ -1667,7 +1667,7 @@ try {
         await sleep(300)
       }
       await evaluate(`(() => { const r = document.querySelectorAll('.eq-channel input')[0]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r, '0'); r.dispatchEvent(new Event('input', { bubbles: true })) })()`)
-      await waitFor(`/can't be off too/.test(document.querySelector('.eq-panel').innerText)`, 'the refusal', 5000)
+      await waitFor(`/can't all be off too/.test(document.querySelector('.eq-panel').innerText)`, 'the refusal', 5000)
       // Codex back up, then Claude Off.
       await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 0, codex: 3, api: 3, local: 3 } })`)
       await pressEscape()

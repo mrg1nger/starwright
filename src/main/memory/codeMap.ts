@@ -161,7 +161,7 @@ export function maybeRefreshCodeMap(projectId: string, projectPath: string): voi
   try {
     if (!getSettings().codeMap || running.has(projectId)) return
     if (Date.now() - (lastRun.get(projectId) ?? 0) < MIN_GAP_MS) return
-    helpersAllowed()
+    helpersAllowed(projectId)
       .then((allowed) => (allowed ? refreshCodeMap(projectId, projectPath) : { summarized: 0, removed: 0, pending: 0 }))
       .then((r) => {
         // A big project is mapped over several runs.

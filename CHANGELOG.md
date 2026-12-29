@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.55.1 (2026-12-28)
+
+- **Claude at Off in one project now covers its background jobs.** With Claude's fader at Off only in a project's own equalizer, saving memory, the project brief and file summaries could still fall back to Haiku when neither the local model nor the API model could do them. They're now skipped, as they already were with Claude at Off for every project. A project with Claude on also keeps its background jobs when the global fader is at Off.
+- With Claude at Off for every project, Starwright no longer starts the Haiku session that sorts messages when it opens.
+- The "How Starwright works" page says what happens to message sorting with Claude at Off.
+
 ## 0.55.0 (2026-12-27)
 
 - **Publishing to Vercel is gone, and Publish is now called GitHub.** The button backs the project up to GitHub, and its window opens faster because it no longer checks for a Vercel sign-in. Apps already on Vercel stay online, and nothing in your projects is changed; manage them at vercel.com. To put a project online from Starwright, use **Deploy**, which works with any host.

@@ -2580,7 +2580,7 @@ function wireSessionEvents(
         })
         if (finished && getSettings().autoMemory) {
           // On the local or API model when one is set up, otherwise Haiku if Claude has room.
-          Promise.all([helpersAllowed(), changed])
+          Promise.all([helpersAllowed(projectId), changed])
             .then(async ([allowed, files]) => {
               try {
                 if (allowed) await runScribe(projectId, { ...finished, files, projectPath: path, endedAt })

@@ -345,7 +345,7 @@ export function maybeRefreshBrief(projectId: string, projectPath: string): void 
     if (since < (keyChanged ? KEY_CHANGE_GAP_MS : MIN_GAP_MS)) return
     if (!existing && listFacts(memoryDb(), projectId).length < MIN_FACTS) return
     lastTry.set(projectId, Date.now())
-    helpersAllowed()
+    helpersAllowed(projectId)
       .then((allowed) => (allowed ? refreshBrief(projectId, projectPath, { minChanges: keyChanged ? 1 : MIN_CHANGES }) : undefined))
       .catch((err) => console.warn('Project brief refresh failed:', (err as Error).message))
   } catch (err) {

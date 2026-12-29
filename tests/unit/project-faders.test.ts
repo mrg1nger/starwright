@@ -9,6 +9,7 @@ import { getProject, listProjects, projectWork, recordProjectOpened, removeProje
 import { ownWorkMark, workSettingsFor } from '../../src/main/projects/work'
 import { updateSettings } from '../../src/main/settings/store'
 import { claudeStandsDown } from '../../src/main/usage/usage'
+import { helpersAllowed, runHelperJob } from '../../src/main/helpers/helperJob'
 import { routeMessage } from '../../src/main/orchestrator/routing'
 
 const folder = (name: string): string => join(mkdtempSync(join(tmpdir(), 'vibeapp-faders-')), name)
@@ -51,6 +52,23 @@ test("setting a project's own faders, going back to the global ones, and keeping
   assert.equal(getProject(p.id)?.work, undefined)
   assert.equal(projectWork(p.id), null, 'back on the global equalizer')
   assert.throws(() => setProjectWork('no-such-project', null), /isn't in the list/)
+})
+
+test("Claude at Off in a project's own equalizer keeps its background jobs off Haiku too", async () => {
+  updateSettings({ workMode: 'manual', workFaders: { claude: 3, codex: 3, api: 3, local: 3 }, lmStudioHelpers: false, apiHelpers: false })
+  const own = recordProjectOpened(folder('claude-off-jobs'))
+  const other = recordProjectOpened(folder('claude-on-jobs'))
+  setProjectWork(own.id, { mode: 'manual', faders: { claude: 0, codex: 4, api: 2, local: 0 } })
+  assert.equal(await helpersAllowed(own.id), false)
+  assert.equal(await helpersAllowed(other.id), true, 'other projects still can')
+  await assert.rejects(runHelperJob({ kind: 'scribe', projectId: own.id, prompt: 'p' }), /Claude's fader is at Off.*skipped/)
+
+  // The other way round: Off for everyone, on in one project.
+  updateSettings({ workFaders: { claude: 0, codex: 3, api: 3, local: 3 } })
+  setProjectWork(other.id, { mode: 'manual', faders: { claude: 3, codex: 3, api: 0, local: 0 } })
+  assert.equal(await helpersAllowed(), false)
+  assert.equal(await helpersAllowed(other.id), true)
+  await assert.rejects(runHelperJob({ kind: 'tidy', prompt: 'p' }), /Claude's fader is at Off/)
 })
 
 test("each project follows its own equalizer: Claude at Off in one project leaves the others alone", () => {

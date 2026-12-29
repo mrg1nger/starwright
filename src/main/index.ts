@@ -15,6 +15,7 @@ import { stopAllChildren } from './cli/codexExec'
 import { closeAllTerminals } from './pty/projectTerminal'
 import { stopAllRuns } from './preview/runs'
 import { requestClassifier } from './orchestrator/classifier'
+import { claudeStandsDown } from './usage/usage'
 import { getSettings } from './settings/store'
 import { applyLoginItem, noteStillRunning, setupTray } from './tray'
 import { applyPendingRestore, scheduleBackups } from './backup/backup'
@@ -194,10 +195,11 @@ app.whenReady().then(() => {
   void startMemorySearch()
   if (!startInTray) createWindow()
 
-  // Get Haiku's request labeller running before the first message needs it.
+  // Get Haiku's request labeller running before the first message needs it. Not with Claude at Off:
+  // it would only sit there (a project with Claude on starts it with its first message).
   setTimeout(() => {
     const settings = getSettings()
-    if (settings.smartRouting && settings.aiRouting) requestClassifier.warmUp()
+    if (settings.smartRouting && settings.aiRouting && !claudeStandsDown()) requestClassifier.warmUp()
   }, 3_000)
 
   // Once: the model of hand-offs recorded before it was (for the track record and the usage report).
