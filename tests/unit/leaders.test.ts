@@ -5,8 +5,10 @@ import type { AddressInfo } from 'node:net'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { VibeEvent } from '@shared/types'
-import { FADER_PRESETS, faderProblem, leadersInOrder, localOnly, presetOf, type HelperRoute } from '../../shared/balance'
+import { FADER_PRESETS, faderProblem, fadersOf, ownAgentSetUp, workModeOf, leadersInOrder, localOnly, presetOf, type HelperRoute } from '../../shared/balance'
 import { forgetLmStudioStatus } from '../../src/main/cli/lmStudio'
+import { noteStatus } from '../../src/main/cli/signedIn'
+import { workSettingsFor } from '../../src/main/projects/work'
 import { runLocalAgent } from '../../src/main/local/localAgent'
 import { chooseLeader } from '../../src/main/orchestrator/leader'
 import { runTakeover, takeCatchUpNote } from '../../src/main/orchestrator/takeover'
@@ -176,4 +178,41 @@ test('leading, a command outside the project is asked about (Allow/Deny), as in 
     signal: new AbortController().signal
   })
   assert.deepEqual(asked, ['The local model: ls ..'])
+})
+
+test('Claude not signed in counts as Off, whatever the faders say, until it signs in', async () => {
+  const signedOut = (cli: 'claude' | 'codex'): void => void noteStatus({ cli, status: 'logged_out' })
+  try {
+    updateSettings({ workMode: 'auto', workFaders: { claude: 4, codex: 1, api: 0, local: 3 } })
+    signedOut('claude')
+    assert.equal(workModeOf(workSettingsFor()), 'manual')
+    assert.deepEqual(fadersOf(workSettingsFor()), { claude: 0, codex: 1, api: 0, local: 3 })
+    assert.deepEqual(await chooseLeader(undefined, async () => true), { leader: 'local' }, 'the highest fader leads')
+
+    // A check that was cut off says nothing either way.
+    noteStatus({ cli: 'claude', status: 'checking' } as never)
+    assert.equal(fadersOf(workSettingsFor()).claude, 0)
+
+    // Everything else at Off: the usual faders, rather than nobody.
+    manual(4, 0, 0, 0)
+    assert.deepEqual(fadersOf(workSettingsFor()), { claude: 0, codex: 3, api: 3, local: 3 })
+
+    // Codex signed out too, with nothing else answering: said plainly, not handed to Codex.
+    signedOut('codex')
+    const nobody = await chooseLeader(undefined, async () => false)
+    assert.match((nobody as { problem: string }).problem, /^Claude isn't signed in, and .*Codex isn't signed in; .*Settings → Accounts/)
+
+    noteStatus({ cli: 'claude', status: 'logged_in' })
+    assert.equal(fadersOf(workSettingsFor()).claude, 4, 'signed in again: the user\'s own faders')
+  } finally {
+    noteStatus({ cli: 'claude', status: 'logged_in' })
+    noteStatus({ cli: 'codex', status: 'logged_in' })
+  }
+})
+
+test('projects open without Claude when the API model or the local model is set up', () => {
+  assert.equal(ownAgentSetUp({ apiHandoffs: true, apiModel: null, localHandoffs: false }), false)
+  assert.equal(ownAgentSetUp({ apiHandoffs: true, apiModel: 'm', localHandoffs: false }), true)
+  assert.equal(ownAgentSetUp({ apiHandoffs: false, apiModel: 'm', localHandoffs: false }), false)
+  assert.equal(ownAgentSetUp({ apiHandoffs: false, apiModel: null, localHandoffs: true }), true)
 })

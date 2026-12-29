@@ -1,14 +1,17 @@
 import type { AppSettings } from '@shared/types'
-import { withProjectWork } from '@shared/balance'
+import { withProjectWork, withoutClaude } from '@shared/balance'
 import { getSettings } from '../settings/store'
+import { claudeMissing } from '../cli/signedIn'
 import { projectWork } from './store'
 
 /**
  * The settings with this project's own equalizer laid over them (mode and faders), or the
- * global settings when it follows the global equalizer (or no project is given).
+ * global settings when it follows the global equalizer (or no project is given). Without Claude
+ * signed in, Claude counts as Off.
  */
 export function workSettingsFor(projectId?: string | null): AppSettings {
-  return withProjectWork(getSettings(), projectWork(projectId))
+  const settings = withProjectWork(getSettings(), projectWork(projectId))
+  return claudeMissing() ? withoutClaude(settings) : settings
 }
 
 /** " (this project)" when the project has its own equalizer settings, for the request log and the route tag. */

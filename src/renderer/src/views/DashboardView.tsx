@@ -11,6 +11,8 @@ import { openedText } from '../lib/projectTags'
 interface DashboardViewProps {
   settings: AppSettings
   claude: CliStatus
+  /** Some agent can take requests (Claude or another). */
+  canWork: boolean
   onSettingsChange: (patch: Partial<AppSettings>) => Promise<void>
   onOpenProject: (project: ProjectRecord) => void
   onShowProjects: () => void
@@ -34,7 +36,7 @@ function soon(iso: string): string {
 }
 
 /** What Starwright has been doing, on cards the user picks and arranges. */
-function DashboardView({ settings, claude, onSettingsChange, onOpenProject, onShowProjects, onShowSettings }: DashboardViewProps) {
+function DashboardView({ settings, claude, canWork, onSettingsChange, onOpenProject, onShowProjects, onShowSettings }: DashboardViewProps) {
   const [days, setDays] = useState(() => (localStorage.getItem(DAYS_KEY) === '30' ? 30 : 7))
   const [stats, setStats] = useState<DashboardStats | null>(null)
   const [failed, setFailed] = useState(false)
@@ -88,7 +90,6 @@ function DashboardView({ settings, claude, onSettingsChange, onOpenProject, onSh
     [onSettingsChange, settings.dashboard]
   )
 
-  const claudeReady = claude.status === 'logged_in'
   const openProject = (id: string): void => {
     const project = projects?.find((p) => p.id === id)
     // A project whose folder isn't here is sorted out on the Projects screen.
@@ -99,7 +100,7 @@ function DashboardView({ settings, claude, onSettingsChange, onOpenProject, onSh
   const body = (id: DashboardCardId) => {
     switch (id) {
       case 'projects':
-        return <RecentProjects projects={projects} working={stats?.working ?? []} ready={claudeReady} onOpen={openProject} onAll={onShowProjects} />
+        return <RecentProjects projects={projects} working={stats?.working ?? []} ready={canWork} onOpen={openProject} onAll={onShowProjects} />
       case 'versions':
         return <Versions onSettings={() => onShowSettings('general')} />
       case 'schedules':
@@ -120,7 +121,7 @@ function DashboardView({ settings, claude, onSettingsChange, onOpenProject, onSh
           <ul className="dash-list">
             {stats.latest.map((r) => (
               <li key={r.at + r.projectId}>
-                <button className="dash-row" disabled={!claudeReady} onClick={() => openProject(r.projectId)} title={r.text}>
+                <button className="dash-row" disabled={!canWork} onClick={() => openProject(r.projectId)} title={r.text}>
                   <span className="dash-row-main">{r.text || '(no text)'}</span>
                   <small>
                     {r.projectName} · {openedText(r.at)} · {OUTCOMES[r.outcome] ?? r.outcome} · {workedFor(r.seconds)}
@@ -138,7 +139,7 @@ function DashboardView({ settings, claude, onSettingsChange, onOpenProject, onSh
             <ul className="dash-list">
               {stats.openTodos.first.map((t, i) => (
                 <li key={i}>
-                  <button className="dash-row" disabled={!claudeReady} onClick={() => openProject(t.projectId)} title={t.text}>
+                  <button className="dash-row" disabled={!canWork} onClick={() => openProject(t.projectId)} title={t.text}>
                     <span className="dash-row-main">{t.text}</span>
                     <small>{t.projectName}</small>
                   </button>
@@ -178,8 +179,9 @@ function DashboardView({ settings, claude, onSettingsChange, onOpenProject, onSh
       {(claude.status === 'not_installed' || claude.status === 'logged_out') && (
         <div className="dash-setup">
           <span>
-            <strong>Finish setting up.</strong>{' '}
-            {claude.status === 'not_installed' ? "Claude Code isn't installed yet." : "You're not logged in to Claude Code yet."}
+            <strong>{canWork ? 'Working without Claude.' : 'Finish setting up.'}</strong>{' '}
+            {claude.status === 'not_installed' ? "Claude Code isn't installed yet." : "You're not logged in to Claude Code yet."}{' '}
+            {canWork ? 'Your other agents lead every request until you do.' : 'Sign in to it or Codex, or set up a model in Settings → Models.'}
           </span>
           <button onClick={() => onShowSettings('accounts')}>Open Accounts</button>
         </div>
@@ -300,7 +302,7 @@ function RecentProjects({ projects, working, ready, onOpen, onAll }: RecentProje
         <ul className="dash-list">
           {recent.map((p) => (
             <li key={p.id}>
-              <button className="dash-row" disabled={!ready} title={ready ? p.path : 'Log in to Claude Code first'} onClick={() => onOpen(p.id)}>
+              <button className="dash-row" disabled={!ready} title={ready ? p.path : 'Set up an agent first'} onClick={() => onOpen(p.id)}>
                 <span className="dash-row-main">
                   {p.name}
                   {working.includes(p.id) && <span className="status-pill status-logged_in">Working</span>}

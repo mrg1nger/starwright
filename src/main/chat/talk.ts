@@ -6,6 +6,8 @@ import { apiChat, apiStatus } from '../api/apiService'
 import { apiProviderOf } from '@shared/apiProviders'
 import { lmStudioAvailable, runLmStudio } from '../cli/lmStudio'
 import { localServerModel, localServerName, modelLabel } from '@shared/localServer'
+import { checkClaudeStatus } from '../cli/claude'
+import { claudeMissing } from '../cli/signedIn'
 import { WEB_RULE } from '../memory/context'
 import { getSettings } from '../settings/store'
 import { claudeBlockedUntil, noteClaudeLimit } from '../usage/usage'
@@ -69,6 +71,10 @@ export function stopTalk(id: string): void {
 export async function runTalk(id: string, text: string, agent: TalkAgent): Promise<TalkConversation> {
   if (running.has(id)) throw new Error('Still answering the last message.')
   if (agent === 'claude') {
+    // Looked at again first, so signing in counts at once.
+    if (claudeMissing() && (await checkClaudeStatus()).status !== 'logged_in') {
+      throw new Error("Claude isn't signed in (Settings → Accounts). Pick another agent to keep chatting.")
+    }
     const until = claudeBlockedUntil()
     if (until !== null) {
       throw new Error(`Claude is out until ${clock(until)}. Switch to Codex to keep chatting.`)

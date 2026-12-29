@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppSettings, CliName, CliStatus, ProjectRecord, ThemeDefinition } from '@shared/types'
+import { ownAgentSetUp } from '@shared/balance'
 import AccountsView from './views/AccountsView'
 import DashboardView from './views/DashboardView'
 import ProjectPickerView from './views/ProjectPickerView'
@@ -113,7 +114,9 @@ function App() {
   const navCompact = useCompactWhenCrowded(navRef, !phone) || phone
 
   const claudeReady = statuses.claude.status === 'logged_in'
-  const claudeChecking = statuses.claude.status === 'checking'
+  // Without Claude, whoever else is set up leads the requests, so the projects open all the same.
+  const canWork = claudeReady || statuses.codex.status === 'logged_in' || (!!settings && ownAgentSetUp(settings))
+  const checking = statuses.claude.status === 'checking' || statuses.codex.status === 'checking'
 
   return (
     <div className="app">
@@ -129,8 +132,6 @@ function App() {
           <button
             className={screen === 'projects' || screen === 'chat' || screen === 'history' || screen === 'memory' ? 'active' : ''}
             onClick={() => setScreen('projects')}
-            disabled={!claudeReady}
-            title={claudeReady ? undefined : 'Log in to Claude Code first'}
           >
             Projects
           </button>
@@ -168,7 +169,7 @@ function App() {
           )
         )}
         <UsageMeters statuses={statuses}>
-          {settings && claudeReady && (
+          {settings && canWork && (
             <Equalizer
               settings={settings}
               statuses={statuses}
@@ -189,6 +190,7 @@ function App() {
           <DashboardView
             settings={settings}
             claude={statuses.claude}
+            canWork={canWork}
             onSettingsChange={changeSettings}
             onOpenProject={(project) => {
               setActiveProject(project)
@@ -199,7 +201,7 @@ function App() {
           />
         )}
 
-        {screen === 'projects' && claudeReady && (
+        {screen === 'projects' && canWork && (
           <ProjectPickerView
             onOpen={(project) => {
               setActiveProject(project)
@@ -209,15 +211,15 @@ function App() {
             onRemoved={(projectId) => setActiveProject((current) => (current?.id === projectId ? null : current))}
           />
         )}
-        {screen === 'projects' && !claudeReady && !claudeChecking && (
+        {screen === 'projects' && !canWork && !checking && (
           <div className="empty-state">
-            <h2>Claude Code isn't ready yet</h2>
+            <h2>Set up an agent first</h2>
             <p>
-              {statuses.claude.status === 'not_installed'
-                ? "Claude Code doesn't seem to be installed on this machine."
-                : "You're not logged in to Claude Code yet."}
+              Starwright needs at least one agent to work on your projects: sign in to Claude Code or Codex, or set up an API model or a
+              local model.
             </p>
-            <button onClick={() => showSettings('accounts')}>Go to Accounts</button>
+            <button onClick={() => showSettings('accounts')}>Sign in to Claude or Codex</button>{' '}
+            <button onClick={() => showSettings('models')}>Set up a model</button>
           </div>
         )}
 

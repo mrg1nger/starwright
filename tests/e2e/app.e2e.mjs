@@ -1138,6 +1138,42 @@ try {
     await waitFor(`[...document.querySelectorAll('.todo-item')].some((r) => /sell button/i.test(r.textContent) && /from Claude/.test(r.textContent))`, 'the new to-do on screen', 20_000)
   })
 
+  await step('without Claude signed in, projects open and Codex takes the request', async () => {
+    const missing = join(data, 'test-claude-missing')
+    const reload = async () => {
+      await evaluate('location.reload()')
+      await sleep(1500)
+      await waitFor(`!!document.querySelector('.dash-card')`, 'the Dashboard', 30_000)
+    }
+    const before = await evaluate('window.vibe.settings.get()')
+    writeFileSync(missing, '')
+    try {
+      await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 4, codex: 3, api: 0, local: 0 } })`)
+      await reload()
+      await waitFor(`/Working without Claude/.test(document.querySelector('.dash-setup')?.innerText ?? '')`, 'the note on the Dashboard', 30_000)
+      await shot('without-claude-dashboard')
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+      await evaluate(`document.querySelector('.eq-toggle').click()`)
+      await waitFor(`/counts as Off: Codex takes/.test(document.querySelector('.eq-no-claude')?.innerText ?? '')`, 'the equalizer saying so', 5000)
+      await shot('without-claude-equalizer')
+      await pressEscape()
+      await send('Reply with the single word READY. Change no files and run nothing.')
+      await idle(300_000)
+      const text = await chatText()
+      if (!/Claude isn't signed in/.test(text)) throw new Error(`the chat does not say why: ${text.slice(-400)}`)
+      if (!/READY/.test(text.slice(text.lastIndexOf('run nothing')))) throw new Error('no answer from Codex')
+    } finally {
+      rmSync(missing, { force: true })
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode, workFaders: before.workFaders })})`)
+      await reload()
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+    }
+  })
+
   await step('Codex adds to the to-do list too', async () => {
     writeFileSync(takeoverSwitch, '')
     try {

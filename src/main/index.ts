@@ -15,6 +15,8 @@ import { stopAllChildren } from './cli/codexExec'
 import { closeAllTerminals } from './pty/projectTerminal'
 import { stopAllRuns } from './preview/runs'
 import { requestClassifier } from './orchestrator/classifier'
+import { checkClaudeStatus } from './cli/claude'
+import { checkCodexStatus } from './cli/codex'
 import { claudeStandsDown } from './usage/usage'
 import { getSettings } from './settings/store'
 import { applyLoginItem, noteStillRunning, setupTray } from './tray'
@@ -197,7 +199,9 @@ app.whenReady().then(() => {
 
   // Get Haiku's request labeller running before the first message needs it. Not with Claude at Off:
   // it would only sit there (a project with Claude on starts it with its first message).
-  setTimeout(() => {
+  // Nor without Claude signed in, which is found out here too (in the tray no window asks).
+  setTimeout(async () => {
+    await Promise.all([checkClaudeStatus(), checkCodexStatus()]).catch(() => undefined)
     const settings = getSettings()
     if (settings.smartRouting && settings.aiRouting && !claudeStandsDown()) requestClassifier.warmUp()
   }, 3_000)

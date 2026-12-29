@@ -13,6 +13,7 @@ import {
   presetOf,
   projectWorkOf,
   withProjectWork,
+  withoutClaude,
   workModeOf,
   type ProjectWork,
   type WorkFaders,
@@ -26,6 +27,8 @@ const ROUTES: { id: WorkRoute; label: string }[] = [
   { id: 'api', label: 'API' },
   { id: 'local', label: 'Local' }
 ]
+
+const LEADER_WORDS = { codex: 'Codex', api: 'the API model', local: 'the local model' }
 
 interface EqualizerProps {
   settings: AppSettings
@@ -60,6 +63,10 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
   const mode = workModeOf(effective)
   const faders = fadersOf(effective)
   const preset = presetOf(faders)
+  // Not signed in, Claude counts as Off whatever its fader says: who leads instead.
+  const noClaude = statuses.claude.status === 'logged_out' || statuses.claude.status === 'not_installed'
+  const without = withoutClaude(effective)
+  const stoodIn = leadersInOrder(fadersOf(without)).filter((r) => !notReady(r, settings, statuses))
 
   useEffect(() => {
     if (!open) return
@@ -210,11 +217,18 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
           </div>
 
           {problem && <p className="eq-problem" role="alert">{problem}</p>}
+          {noClaude && !(mode === 'manual' && faders.claude === 0) && (
+            <p className="eq-hint eq-no-claude">
+              {localOnly(without) || stoodIn.length
+                ? `Claude isn't signed in, so it counts as Off: ${stoodIn.length ? LEADER_WORDS[stoodIn[0]] : 'the local model'} takes each whole request. Hand-offs between agents, and your team, need Claude to lead.`
+                : "Claude isn't signed in, and none of the agents turned up here is set up. Sign in, or set up a model, in Settings."}
+            </p>
+          )}
           {mode === 'manual' && faders.claude === 0 && !problem && (
             <p className="eq-hint">
               {localOnly({ workMode: mode, workFaders: faders })
                 ? "Local only: the local model plans, builds and answers every request, and does the background jobs. Nothing uses Claude, Codex or the API model, and if the local model can't do something, nothing else takes over."
-                : `Claude is at Off: ${{ codex: 'Codex', api: 'the API model', local: 'the local model' }[leadersInOrder(faders)[0]]} plans, builds and answers every request${leadersInOrder(faders).length > 1 ? ` (${leadersInOrder(faders).slice(1).map((r) => ({ codex: 'Codex', api: 'the API model', local: 'the local model' })[r]).join(', then ')} when it isn't available)` : ''}, and nothing uses your Claude plan.`}
+                : `Claude is at Off: ${LEADER_WORDS[leadersInOrder(faders)[0]]} plans, builds and answers every request${leadersInOrder(faders).length > 1 ? ` (${leadersInOrder(faders).slice(1).map((r) => LEADER_WORDS[r]).join(', then ')} when it isn't available)` : ''}, and nothing uses your Claude plan.`}
             </p>
           )}
 

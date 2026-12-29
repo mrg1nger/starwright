@@ -213,6 +213,20 @@ export function claudeAtZero(settings: { workMode?: WorkMode | null; workFaders?
   return f.claude === 0 && !faderProblem(f)
 }
 
+/**
+ * The settings when Claude isn't there (not installed or signed in): Manual with Claude at Off, the other
+ * faders as they are, so whoever is highest leads. All of them at Off too: back to the usual ones.
+ */
+export function withoutClaude<T extends { workMode?: WorkMode | null; workFaders?: Partial<WorkFaders> | null; agentBalance?: AgentBalance }>(settings: T): T {
+  const faders = { ...fadersOf(settings), claude: 0 }
+  return { ...settings, workMode: 'manual', workFaders: faderProblem(faders) ? { ...DEFAULT_FADERS, claude: 0 } : faders }
+}
+
+/** The API model or the local model is set up here, so it can lead requests (whether it answers is checked when one is sent). */
+export function ownAgentSetUp(settings: { apiHandoffs?: boolean; apiModel?: string | null; localHandoffs?: boolean }): boolean {
+  return (!!settings.apiHandoffs && !!settings.apiModel) || !!settings.localHandoffs
+}
+
 /** A project's own equalizer settings, used instead of the global ones (the whole set: mode and all four faders). */
 export interface ProjectWork {
   mode: WorkMode

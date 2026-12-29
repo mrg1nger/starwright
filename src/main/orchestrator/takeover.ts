@@ -81,7 +81,7 @@ export interface TakeoverRequest {
   images: string[]
   resetsAt: number | null
   /** Why Claude isn't doing it: its plan is used up, or the user set its fader to Off. */
-  why?: 'limit' | 'faders'
+  why?: 'limit' | 'faders' | 'signed-out'
   /** The project as it was before this request (the Undo snapshot). */
   snapshot?: string
   unsandboxed: boolean

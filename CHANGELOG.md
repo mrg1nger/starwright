@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.58.0 (2026-12-29)
+
+- **Starwright works without Claude.** If Claude Code isn't installed or signed in, projects now open as long as another agent is set up: Codex, the API model or the local model. That agent plans, builds and answers each request, following the equalizer's faders, with Claude counted as Off. Sign in to Claude later and it leads again from your next request.
+- The Dashboard and the equalizer say when Claude isn't signed in and what that means, and the chat says who took the request. With no agent set up at all, Starwright points you to both Accounts and Models in Settings.
+- Some things still need Claude: handing parts of a request to different agents, your team of agents, and generating themes.
+
 ## 0.57.0 (2026-12-29)
 
 - **Your own team of agents.** In **Settings → Models**, under **Your team**, add up to eight named agents, each on its own model: several models on one OpenCode Go key, different AI services, or local models, each with its own server address if you like. Say which kinds of task each takes, the hardest work it gets, a spending limit per task and its role in your words. When Claude hands work off, Starwright picks an agent that takes that kind of task, preferring one you gave that kind to, and the chat shows who has it. Ask for one by name ("have Builder do this") and it goes first.

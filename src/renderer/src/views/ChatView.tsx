@@ -893,6 +893,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 kind: 'notice',
                 text: (() => {
                   const who = { codex: 'Codex', api: 'the API model', cline: 'Cline', local: 'the local model' }[event.by ?? 'codex']
+                  if (event.why === 'signed-out') return `Claude isn't signed in, so ${who} is handling this directly (sign in under Settings → Accounts to have Claude lead).`
                   return event.why === 'faders'
                     ? `Claude's fader is at Off, so ${who} is handling this directly (change it in the equalizer at the top).`
                     : `Claude is out${event.resetsAt ? ` until ${formatClock(event.resetsAt)}` : ''}. ${who[0].toUpperCase()}${who.slice(1)} is handling this directly.`

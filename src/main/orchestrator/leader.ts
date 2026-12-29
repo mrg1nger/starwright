@@ -2,6 +2,7 @@ import type { HelperRoute } from '@shared/balance'
 import { claudeAtZero, fadersOf, leadersInOrder, localOnly } from '@shared/balance'
 import { LOCAL_SERVER_NAMES, localServerOf } from '@shared/localServer'
 import { lmStudioAvailable } from '../cli/lmStudio'
+import { claudeMissing, claudeOffReason, codexMissing } from '../cli/signedIn'
 import { workSettingsFor } from '../projects/work'
 import { peekUsage, percentLeft } from '../usage/usage'
 import { apiReady } from './routing'
@@ -22,7 +23,7 @@ function codexOut(): boolean {
 
 /** Whether each agent could lead right now (Codex: its plan isn't used up; the API model: set up and within its spending limit; the local model: its server answers). */
 export async function leaderAvailable(route: HelperRoute, projectId?: string): Promise<boolean> {
-  if (route === 'codex') return !codexOut()
+  if (route === 'codex') return !codexOut() && !codexMissing()
   if (route === 'api') return apiReady(workSettingsFor(projectId))
   return lmStudioAvailable()
 }
@@ -46,7 +47,7 @@ export async function chooseLeader(
     return { problem: `Local only is on, and the local model can't be reached (start ${server}'s server with a model, or check Settings → Models). Nothing else is used in Local only, so nothing ran.` }
   }
   // Codex can still try (it says itself when its plan is used up).
-  if (order.includes('codex')) return { leader: 'codex' }
+  if (order.includes('codex') && !codexMissing()) return { leader: 'codex' }
   const names = order.map((r) => LEADER_NAMES[r].replace(/^The /, 'the ')).join(' and ')
-  return { problem: `Claude's fader is at Off, and ${names} ${order.length === 1 ? "can't" : "can't either"} take the request right now (${order.includes('api') ? 'the API model isn\'t set up, or is at its spending limit' : ''}${order.includes('api') && order.includes('local') ? '; ' : ''}${order.includes('local') ? "the local model's server isn't answering" : ''}). Turn another one up in the equalizer, or Claude back on.` }
+  return { problem: `${claudeOffReason()}, and ${names} ${order.length === 1 ? "can't" : "can't either"} take the request right now (${order.includes('codex') ? `Codex isn't signed in${order.length > 1 ? '; ' : ''}` : ''}${order.includes('api') ? 'the API model isn\'t set up, or is at its spending limit' : ''}${order.includes('api') && order.includes('local') ? '; ' : ''}${order.includes('local') ? "the local model's server isn't answering" : ''}). ${claudeMissing() ? 'Set one of them up in Settings, or sign in to Claude in Settings → Accounts.' : 'Turn another one up in the equalizer, or Claude back on.'}` }
 }

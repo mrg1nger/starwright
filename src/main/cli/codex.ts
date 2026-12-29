@@ -1,7 +1,12 @@
 import type { CliStatus } from '@shared/types'
+import { noteStatus } from './signedIn'
 import { execCli, findCli, isInconclusive, type ExecCliError } from './execCli'
 
 export async function checkCodexStatus(): Promise<CliStatus> {
+  return noteStatus(await look())
+}
+
+async function look(): Promise<CliStatus> {
   const found = await findCli('codex')
   if (found === 'missing') return { cli: 'codex', status: 'not_installed' }
   if (found === 'unknown') return { cli: 'codex', status: 'checking', inconclusive: true }

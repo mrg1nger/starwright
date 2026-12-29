@@ -1,4 +1,8 @@
 import type { CliStatus } from '@shared/types'
+import { app } from 'electron'
+import { existsSync } from 'fs'
+import { join } from 'path'
+import { noteStatus } from './signedIn'
 import { execCli, findCli, isInconclusive, type ExecCliError } from './execCli'
 
 interface ClaudeAuthStatus {
@@ -8,6 +12,12 @@ interface ClaudeAuthStatus {
 }
 
 export async function checkClaudeStatus(): Promise<CliStatus> {
+  return noteStatus(await look())
+}
+
+async function look(): Promise<CliStatus> {
+  // The end-to-end test plays a computer without Claude.
+  if (process.env.VIBEAPP_TEST_HOOKS === '1' && existsSync(join(app.getPath('userData'), 'test-claude-missing'))) return { cli: 'claude', status: 'logged_out' }
   const found = await findCli('claude')
   if (found === 'missing') return { cli: 'claude', status: 'not_installed' }
   if (found === 'unknown') return { cli: 'claude', status: 'checking', inconclusive: true }

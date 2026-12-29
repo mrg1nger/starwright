@@ -36,6 +36,7 @@ import type {
   LiveUsageUpdate
 } from '@shared/types'
 import { checkClaudeStatus } from '../cli/claude'
+import { claudeMissing, claudeOffReason } from '../cli/signedIn'
 import { checkCodexStatus } from '../cli/codex'
 import { findCli, isCliOnPath } from '../cli/execCli'
 import { startLoginSession, getLoginSession, disposeLoginSession } from '../pty/loginSession'
@@ -481,6 +482,8 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       const blockedUntil = claudeBlockedUntil()
       const takeoverMode = getSettings().limitTakeover
       // Claude's fader at Off: Codex plans and builds every request, without asking.
+      // Claude not signed in counts as Off. Looked at again first, so signing in counts at once.
+      if (claudeMissing()) await checkClaudeStatus().catch(() => undefined)
       const standDown = claudeStandsDown(projectId)
       if (planning && (blockedUntil !== null || standDown)) {
         // Claude is out: whoever leads (Codex, the API model or the local model) makes the plan instead, read-only.
@@ -528,7 +531,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
           startPlanBuild(projectId, extra.approvedPlan)
         }
         if (standDown) {
-          startTakeover(session, projectId, projectPath, request, null, 'faders')
+          startTakeover(session, projectId, projectPath, request, null, claudeMissing() ? 'signed-out' : 'faders')
         } else if (takeoverMode === 'ask') {
           session.emit('event', { type: 'takeover_offer', text, resetsAt: blockedUntil } satisfies VibeEvent)
         } else {
@@ -1907,7 +1910,7 @@ async function runCodexPlan(
     emit({
       type: 'route',
       label: 'Planned by Codex',
-      reason: `${byFaders ? "Claude's fader is at Off" : 'Claude is out right now'}; nothing changes until you approve`
+      reason: `${byFaders ? claudeOffReason() : 'Claude is out right now'}; nothing changes until you approve`
     })
     emit({
       type: 'tool_call',
@@ -2014,7 +2017,7 @@ async function runHelperPlan(agent: 'api' | 'local', session: ReturnType<typeof 
   const name = LEADER_NAMES[agent]
   const toolUseId = `${agent}-plan-${Date.now()}`
   try {
-    emit({ type: 'route', label: `Planned by ${name.replace(/^The /, 'the ')}`, reason: "Claude's fader is at Off; nothing changes until you approve" })
+    emit({ type: 'route', label: `Planned by ${name.replace(/^The /, 'the ')}`, reason: `${claudeOffReason()}; nothing changes until you approve` })
     emit({
       type: 'tool_call',
       toolUseId,
@@ -2263,7 +2266,7 @@ function runAsk(
       if (!answer && (helper === 'api' || helper === 'local')) {
         const text2 = await lookOnly(helper, projectId, projectPath, `${system}\n\n${prompt}`, abort.signal, emit)
         answer = { text: text2 } as typeof answer
-        emit({ type: 'route', label: `Answered by ${helper === 'api' ? 'the API model' : 'the local model'}`, reason: "Claude's fader is at Off" })
+        emit({ type: 'route', label: `Answered by ${helper === 'api' ? 'the API model' : 'the local model'}`, reason: claudeOffReason() })
       }
       if (!answer) {
         // Claude is out: Codex answers instead, read-only.
@@ -2279,7 +2282,7 @@ ${prompt}`,
           web
         })
         recordUsage(projectId, 'chat', 'codex', answer.counts)
-        emit({ type: 'route', label: 'Answered by Codex', reason: claudeStandsDown(projectId) ? "Claude's fader is at Off" : 'Claude is out right now' })
+        emit({ type: 'route', label: 'Answered by Codex', reason: claudeStandsDown(projectId) ? claudeOffReason() : 'Claude is out right now' })
       }
       if (auto && needsBuild(answer.text)) {
         // It needs a command run (a server's state, say): it goes on as a build request below.
@@ -2314,7 +2317,7 @@ function startTakeover(
   projectPath: string,
   request: LastRequest,
   resetsAt: number | null,
-  why: 'limit' | 'faders' = 'limit'
+  why: 'limit' | 'faders' | 'signed-out' = 'limit'
 ): void {
   if (takeovers.has(projectId)) return
   const abort = new AbortController()

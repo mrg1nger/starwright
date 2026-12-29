@@ -55,7 +55,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
 - **Hand-offs carry the full context:** your own words, pasted images, the project brief and the key facts. The result comes back with the files changed and a short diff. Starwright then checks it: script syntax, JSON, and the project's `npm test`.
 - **Every change gets a second look.** Codex reviews Claude's changes, and Claude checks what every hand-off sends back.
 - **Takeover.** When Claude's plan runs out, Codex carries on with the same memory, and Claude is told what happened when it's back. The API model is the last fallback if both are out.
-- **Only Claude Code is required.** The others add capacity, and whatever an agent you don't have would do falls back to Claude.
+- **You need one of the four; Claude Code is recommended.** With Claude, the others add capacity, and whatever an agent you don't have would do falls back to Claude. Without it, Codex, the API model or the local model takes each whole request. Handing work from one agent to another, your team of agents and generating themes need Claude.
 - **The Chat tab** talks to any of the four directly, without building anything. Switch agents mid-conversation, and whoever answers sees everything said so far.
 
 ---

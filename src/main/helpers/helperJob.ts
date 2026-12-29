@@ -10,6 +10,7 @@ import { localOnly } from '@shared/balance'
 import { workSettingsFor } from '../projects/work'
 import { getSettings } from '../settings/store'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
+import { claudeOffReason } from '../cli/signedIn'
 import { claudeHelpersAllowed, claudeStandsDown } from '../usage/usage'
 import type { UsageKind } from '../memory/store'
 
@@ -99,7 +100,7 @@ export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
   }
   // Claude's fader at Off (here, or in the project's own equalizer): nothing uses Claude, this included.
   if (claudeStandsDown(job.projectId)) {
-    throw new Error(`Claude's fader is at Off, and neither the local model nor the API model can do background jobs right now, so this ${job.kind} job was skipped.`)
+    throw new Error(`${claudeOffReason()}, and neither the local model nor the API model can do background jobs right now, so this ${job.kind} job was skipped.`)
   }
   return onHaiku(job)
 }
