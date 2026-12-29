@@ -15,7 +15,8 @@ import { apiKey } from '../api/apiKey'
 import { getSettings } from '../settings/store'
 import { maskText } from '../secrets/maskSecrets'
 import type { TokenCounts } from '../usage/tokens'
-import type { AppSettings, DelegationActivity, LiveTokens } from '@shared/types'
+import { TASK_KINDS } from '@shared/team'
+import type { AppSettings, DelegationActivity, LiveTokens, TaskDifficulty, TaskKind } from '@shared/types'
 import { fileTimeOf, listProcesses, startedBy, stopProcesses, type RecordedProcess } from '../preview/leftovers'
 import { StreamStopped, progressText, stepSummary, streamChat, type StreamedReply, type ToolCall } from './chatStream'
 import { startExtensionBridge, type BridgeTool, type ExtensionBridge } from './extensionBridge'
@@ -47,6 +48,12 @@ export interface LocalAgentRun {
   goNutz?: boolean
   /** Leading a whole request (Claude is off): told it works for the user, not Claude. */
   lead?: boolean
+  /** Leading: hands a piece of the request to another agent (the run_subtask tool), and what it's told about when to. */
+  handOff?: { note: string; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[] }> }
+  /** What the whole request has cost so far, hand-offs included: held to the limit for one task together. */
+  spend?: { usd: number }
+  /** Who gave it the task (Claude when not said). */
+  from?: string
   /** Only looking (an Ask or a plan): list, read, search and recall; no edits, commands or extensions, and its reply is the answer. */
   readOnly?: boolean
   signal?: AbortSignal
@@ -95,6 +102,16 @@ export interface LocalAgentRun {
   recalledFor?: Set<string>
 }
 
+/** A piece of work a leading agent hands to another one, as Claude's run_subtask takes it. */
+export interface SubtaskArgs {
+  prompt: string
+  kind: TaskKind
+  difficulty: TaskDifficulty
+  agent?: 'codex' | 'api' | 'local'
+  member?: string
+  files?: string[]
+}
+
 export interface LocalAgentResult {
   ok: boolean
   /** On an API service: what it cost, in US dollars (0 when the service gives no prices). */
@@ -129,8 +146,8 @@ const LOOK_TOOLS = new Set(['list_files', 'read_file', 'search', 'recall'])
 
 function systemFor(run: LocalAgentRun): string {
   if (run.readOnly) return run.recall ? READ_ONLY_SYSTEM + RECALL_NOTE : READ_ONLY_SYSTEM
-  const base = run.lead ? SYSTEM.replace(/^[^\n]*\n/, `${LEAD_START}\n`) : SYSTEM
-  return run.recall ? base + RECALL_NOTE : base
+  const base = run.lead ? SYSTEM.replace(/^[^\n]*\n/, () => `${LEAD_START}\n`) : run.from ? SYSTEM.replace('working for Claude', () => `working for ${run.from}`) : SYSTEM
+  return [base, run.recall ? RECALL_NOTE : '', run.handOff ? `\n${run.handOff.note}` : ''].join('')
 }
 
 /**
@@ -233,6 +250,46 @@ const RECALL_TOOL = {
   }
 }
 
+const LEVELS: TaskDifficulty[] = ['simple', 'moderate', 'hard']
+
+/** Offered to an agent leading a request, when another agent can take work. */
+const SUBTASK_TOOL = {
+  type: 'function' as const,
+  function: {
+    name: 'run_subtask',
+    description:
+      'Hand one self-contained piece of the request to another agent and wait for its result: its report, the files it changed with a diff, and the automatic checks. It works in the same project folder but does not see this conversation, so put everything it needs in prompt.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What to do, which files, what "done" looks like and how to check it (the tests to run).' },
+        kind: { type: 'string', enum: TASK_KINDS.map((k) => k.id) },
+        difficulty: { type: 'string', enum: LEVELS, description: 'simple: a clear change in named files, boilerplate, docs, tests for existing code. moderate: a typical feature or fix across a few files. hard: tricky, vague or wide-reaching.' },
+        agent: { type: 'string', enum: ['codex', 'api', 'local'], description: 'Only when the user asked for that agent.' },
+        member: { type: 'string', description: 'Only when the user named one of their own agents.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'The files it will need to read.' }
+      },
+      required: ['prompt', 'kind', 'difficulty']
+    }
+  }
+}
+
+/** The model's arguments made usable, or what's wrong with them. */
+export function subtaskArgs(args: Record<string, unknown>): SubtaskArgs | string {
+  const prompt = String(args.prompt ?? '').trim()
+  if (prompt.length < 10) return 'Give the piece of work in prompt: what to do, which files, what "done" looks like and how to check it.'
+  const kind = TASK_KINDS.some((k) => k.id === args.kind) ? (args.kind as TaskKind) : 'other'
+  const difficulty = LEVELS.includes(args.difficulty as TaskDifficulty) ? (args.difficulty as TaskDifficulty) : 'moderate'
+  return {
+    prompt,
+    kind,
+    difficulty,
+    ...(args.agent === 'codex' || args.agent === 'api' || args.agent === 'local' ? { agent: args.agent } : {}),
+    ...(typeof args.member === 'string' && args.member.trim() ? { member: args.member } : {}),
+    ...(Array.isArray(args.files) ? { files: args.files.filter((f): f is string => typeof f === 'string') } : {})
+  }
+}
+
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', 'build', 'release', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'test-results', '.cache'])
 const READ_LINES = 400
 const OUTPUT_CHARS = 12_000
@@ -321,6 +378,8 @@ interface ToolOutcome {
   text: string
   activity: Omit<DelegationActivity, 'id' | 'done'>
   blocked?: string
+  /** The files another agent changed (a hand-off). */
+  files?: string[]
 }
 
 /**
@@ -450,6 +509,17 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
     blocked: `${what} outside the project`
   })
   switch (name) {
+    case 'run_subtask': {
+      if (!run.handOff) return { text: 'Nobody else can take work in this run. Do it yourself.', activity: { step: 'tool', text: 'Hand-off (nobody to take it)', ok: false } }
+      const task = subtaskArgs(args)
+      if (typeof task === 'string') return { text: task, activity: { step: 'tool', text: 'Hand-off (nothing given)', ok: false } }
+      const result = await run.handOff.run(task)
+      return {
+        text: clip(result.text),
+        files: result.files,
+        activity: { step: 'tool', text: `Handed off: ${task.prompt.split('\n')[0].slice(0, 100)}`, detail: clip(result.text, 2000), ok: result.ok }
+      }
+    }
     case 'recall': {
       const query = String(args.query ?? '').trim()
       if (!run.recall) return { text: 'There is no memory to search in this run.', activity: { step: 'tool', text: 'Recall (no memory)', ok: false } }
@@ -821,6 +891,8 @@ interface Endpoint {
 /** Tries after the service says "too many requests" (429), waiting longer each time. */
 const RATE_LIMIT_TRIES = 3
 
+type OwnTool = (typeof TOOLS)[number] | typeof RECALL_TOOL | typeof SUBTASK_TOOL
+
 async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const settings = run.settings ?? getSettings()
   const api = run.via === 'api'
@@ -911,9 +983,9 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const monthLeft = api && settings.apiMonthlyLimit > 0 ? settings.apiMonthlyLimit - apiStatus(settings).spent : Infinity
 
   // The user's extensions for the local model: started now, their tools offered next to its own.
-  const all: (typeof TOOLS[number] | typeof RECALL_TOOL)[] = run.recall ? [...TOOLS, RECALL_TOOL] : TOOLS
+  const all: OwnTool[] = [...TOOLS, ...(run.recall ? [RECALL_TOOL] : []), ...(run.handOff ? [SUBTASK_TOOL] : [])]
   const own = run.readOnly ? all.filter((t) => LOOK_TOOLS.has(t.function.name)) : all
-  let tools: (typeof TOOLS[number] | typeof RECALL_TOOL | BridgeTool)[] = own
+  let tools: (OwnTool | BridgeTool)[] = own
   let task = run.task
   if (run.extensions?.length && !run.readOnly) {
     const names = run.extensions.map((e) => e.name).join(', ')
@@ -1118,10 +1190,12 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       const cost = stepCost({ ...counts, cost: reportedCost(reply.usage) }, endpoint.prices)
       costUsd += cost
       addSpend(cost)
-      if (taskLimit > 0 && costUsd >= taskLimit) {
-        return fail(`The API model reached the spending limit for one task (${dollars(costUsd)} of ${dollars(taskLimit)}; change it in Settings → Models).`, step, model)
+      if (run.spend) run.spend.usd += cost
+      const spent = run.spend?.usd ?? costUsd
+      if (taskLimit > 0 && spent >= taskLimit) {
+        return fail(`The API model reached the spending limit for one task (${dollars(spent)}${run.spend ? ', hand-offs included,' : ''} of ${dollars(taskLimit)}; change it in Settings → Models).`, step, model)
       }
-      if (costUsd >= monthLeft) return fail(`The API model reached this month's spending limit (${dollars(settings.apiMonthlyLimit)}; change it in Settings → Models).`, step, model)
+      if (spent >= monthLeft) return fail(`The API model reached this month's spending limit (${dollars(settings.apiMonthlyLimit)}; change it in Settings → Models).`, step, model)
     }
     run.onTokens?.({ read: usage.fresh + usage.cached, written: usage.output, steps: step })
     if (live) run.onActivity?.({ id: liveId, step: 'tool', done: true, ok: true, text: stepSummary(firstTokenMs, totalMs, counts.output, toRead) })
@@ -1235,7 +1309,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       }
       emit({ step: call.function.name === 'run_command' ? 'run' : call.function.name.endsWith('_file') && call.function.name !== 'read_file' ? 'edit' : 'tool', text: `${call.function.name}…` }, false)
       const edits = call.function.name === 'edit_file' || call.function.name === 'write_file'
-      if (edits && maxFixes > 0 && testsBefore === undefined && CODE_FILE.test(String(args.path ?? ''))) {
+      const handsOff = call.function.name === 'run_subtask'
+      if ((handsOff || (edits && CODE_FILE.test(String(args.path ?? '')))) && maxFixes > 0 && testsBefore === undefined) {
         if (!projectTestScript(run.cwd)) testsBefore = 'none'
         else {
           emit({ step: 'run', text: "Running the project's tests before the first change…" }, false)
@@ -1244,7 +1319,18 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         }
         if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
       }
-      const outcome = await runTool(call.function.name, args, run)
+      // Another agent's time isn't this one's.
+      const outcome = handsOff ? await offTheClock(() => runTool(call.function.name, args, run)) : await runTool(call.function.name, args, run)
+      if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
+      if (handsOff) {
+        for (const file of outcome.files ?? []) {
+          changed.add(file)
+          reads.changed(file)
+        }
+        probes = 0
+        acted = true
+        labels.set(call.id, `the result of a hand-off (${String(args.prompt ?? '').split('\n')[0].slice(0, 80)})`)
+      }
       /** A command that counts towards being asked to wrap up. */
       let counted = false
       if (outcome.activity.ok && edits) {

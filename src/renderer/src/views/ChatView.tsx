@@ -892,7 +892,10 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               {
                 kind: 'notice',
                 text: (() => {
-                  const who = { codex: 'Codex', api: 'the API model', cline: 'Cline', local: 'the local model' }[event.by ?? 'codex']
+                  const who = event.name ?? { codex: 'Codex', api: 'the API model', cline: 'Cline', local: 'the local model' }[event.by ?? 'codex']
+                  const Who = who[0].toUpperCase() + who.slice(1)
+                  if (event.insteadOf) return `${event.insteadOf[0].toUpperCase()}${event.insteadOf.slice(1)} is set to lead but can't right now, so ${who} is leading this request.`
+                  if (event.why === 'chosen') return `${Who} is leading this request (change who leads in the equalizer at the top).`
                   if (event.why === 'signed-out') return `Claude isn't signed in, so ${who} is handling this directly (sign in under Settings → Accounts to have Claude lead).`
                   if (event.why === 'outage') return `Claude's service isn't answering, so ${who} is handling this directly. Claude is tried again in a few minutes.`
                   return event.why === 'faders'

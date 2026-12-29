@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { teamOf } from '@shared/team'
+import { chosenLeader, findLeader, leaderChoices, startName, withLeader, type LeaderId } from '@shared/leader'
 import type { AppSettings, CliName, CliStatus, ProjectRecord, RouteWork, WorkRoute } from '@shared/types'
 import {
   FADER_HELP,
@@ -66,6 +67,9 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
   // Not signed in, Claude counts as Off whatever its fader says: who leads instead.
   const noClaude = statuses.claude.status === 'logged_out' || statuses.claude.status === 'not_installed'
   const without = withoutClaude(effective)
+  // Who the user picked to lead instead of Claude; else, with Claude at Off, the highest fader does.
+  const chosen = chosenLeader(effective)
+  const leading: LeaderId = chosen?.id ?? (mode === 'manual' && faders.claude === 0 ? leadersInOrder(faders)[0] : 'claude')
   const stoodIn = leadersInOrder(fadersOf(without)).filter((r) => !notReady(r, settings, statuses))
 
   useEffect(() => {
@@ -105,24 +109,35 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
     const why = faderProblem(next)
     setProblem(why)
     if (why) return
-    if (own) saveOwn({ mode: nextMode, faders: next })
+    if (own) saveOwn({ ...own, mode: nextMode, faders: next })
     else onChange({ workFaders: next, workMode: nextMode }).catch(() => undefined)
   }
 
   const setAuto = (): void => {
-    if (own) saveOwn({ mode: 'auto', faders })
+    if (own) saveOwn({ ...own, mode: 'auto', faders })
     else onChange({ workMode: 'auto' }).catch(() => undefined)
+  }
+
+  /** Picks who leads. One at Off couldn't work, so its fader comes up with it. */
+  const setLeader = (id: LeaderId): void => {
+    const route = id === 'claude' ? 'claude' : findLeader(settings, id)?.route
+    if (!route) return
+    setProblem(null)
+    const next = mode === 'manual' && faders[route] === 0 ? { ...faders, [route]: 3 } : faders
+    if (own) saveOwn({ mode, faders: next, leader: id })
+    else onChange({ leader: id, ...(mode === 'manual' ? { workFaders: next } : {}) }).catch(() => undefined)
   }
 
   // This project only: starts from the global settings as they are now. All projects: back to them.
   const setScope = (alone: boolean): void => {
     setProblem(null)
-    if (alone && !own) saveOwn({ mode: workModeOf(settings), faders: fadersOf(settings) })
+    if (alone && !own) saveOwn({ mode: workModeOf(settings), faders: fadersOf(settings), leader: settings.leader ?? 'claude' })
     else if (!alone && own) saveOwn(null)
   }
 
   const builds = work ? ROUTES.reduce((n, r) => n + work[r.id].build, 0) : 0
-  const label = mode === 'auto' ? 'Auto' : preset?.label ?? 'Custom'
+  const label = chosen ? `${startName(chosen.name)} leads` : mode === 'auto' ? 'Auto' : preset?.label ?? 'Custom'
+  const leaderMissing = chosen && !chosen.member ? notReady(chosen.route, settings, statuses) : null
   const whose = own ? ` for ${project?.name ?? 'this project'} only` : project ? ' (all projects)' : ''
 
   return (
@@ -181,6 +196,32 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
             </div>
           )}
           {own && <p className="eq-hint">These settings are only for {project?.name}. Other projects keep the global ones; choose All projects to go back to them.</p>}
+          <label className="eq-leader">
+            <span>Who leads</span>
+            <select value={leading} onChange={(e) => setLeader(e.target.value as LeaderId)} aria-label="Who leads">
+              {leaderChoices(settings).map((c) => {
+                const missing = c.id.includes(':') ? null : notReady(c.id as WorkRoute, settings, statuses)
+                return (
+                  <option key={c.id} value={c.id} disabled={!!missing && c.id !== leading}>
+                    {c.label}
+                    {missing ? ' - not set up' : ''}
+                  </option>
+                )
+              })}
+            </select>
+          </label>
+          {chosen && (
+            <p className="eq-hint eq-chosen">
+              {leaderMissing
+                ? `${startName(chosen.name)} can't lead yet: ${leaderMissing}. Another agent leads until then.`
+                : localOnly(withLeader(effective))
+                  ? `${startName(chosen.name)} plans, builds and answers every request by itself.`
+                  : chosen.route === 'codex'
+                    ? "Codex plans, builds and answers every request. It does all of it itself: it can't hand work to the other agents yet."
+                    : `${startName(chosen.name)} plans, builds and answers every request, and hands pieces of bigger ones to the agents turned up below. The spending limit for one task covers them all together.`}
+              {' Nothing uses your Claude plan. If it can\'t lead, the highest fader below does.'}
+            </p>
+          )}
           <p className="eq-hint">
             {mode === 'auto'
               ? 'Auto: Starwright leans toward whichever plan has more left, and gives simple parts to the cheaper agents first. Move a fader or pick a preset to set it yourself.'
@@ -190,7 +231,7 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
           <div className={`eq-faders${mode === 'auto' ? ' eq-faders-auto' : ''}`}>
             {ROUTES.map(({ id, label: name }) => {
               const level = faders[id]
-              const missing = notReady(id, settings, statuses)
+              const missing = chosen && id === 'claude' ? `not used: ${chosen.name} leads` : notReady(id, settings, statuses)
               const share = work && builds ? work[id].build / builds : 0
               return (
                 <div key={id} className={`eq-channel${missing ? ' eq-channel-missing' : ''}`} title={`${FADER_HELP[id]}${missing ? `\n(${name}: ${missing})` : ''}`}>
@@ -217,14 +258,14 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
           </div>
 
           {problem && <p className="eq-problem" role="alert">{problem}</p>}
-          {noClaude && !(mode === 'manual' && faders.claude === 0) && (
+          {noClaude && !chosen && !(mode === 'manual' && faders.claude === 0) && (
             <p className="eq-hint eq-no-claude">
               {localOnly(without) || stoodIn.length
-                ? `Claude isn't signed in, so it counts as Off: ${stoodIn.length ? LEADER_WORDS[stoodIn[0]] : 'the local model'} takes each whole request. Hand-offs between agents, and your team, need Claude to lead.`
+                ? `Claude isn't signed in, so it counts as Off: ${stoodIn.length ? LEADER_WORDS[stoodIn[0]] : 'the local model'} leads each request.`
                 : "Claude isn't signed in, and none of the agents turned up here is set up. Sign in, or set up a model, in Settings."}
             </p>
           )}
-          {mode === 'manual' && faders.claude === 0 && !problem && (
+          {!chosen && mode === 'manual' && faders.claude === 0 && !problem && (
             <p className="eq-hint">
               {localOnly({ workMode: mode, workFaders: faders })
                 ? "Local only: the local model plans, builds and answers every request, and does the background jobs. Nothing uses Claude, Codex or the API model, and if the local model can't do something, nothing else takes over."

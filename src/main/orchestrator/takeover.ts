@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { existsSync } from 'fs'
 import type { VibeEvent } from '@shared/types'
 import { codexNeverStarted, codexReport, runCodexExec } from '../cli/codexExec'
@@ -14,8 +15,13 @@ import { apiReady } from './routing'
 import { claudeAtZero, fadersOf, localOnly } from '@shared/balance'
 import { agentSecretEnv, helperSecretsNote } from '../secrets/vault'
 import { isCommandJob } from '../local/commandJob'
-import { runLocalAgent } from '../local/localAgent'
-import { localRecall } from '../delegation/codexTool'
+import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
+import { startName } from '@shared/leader'
+import { SUBTASK_TOOL_NAME } from '@shared/handoff'
+import { settingsForAgent, type TeamAgent } from '@shared/team'
+import { MAX_HAND_OFFS, leadingNote, type LeaderHelpers } from '../delegation/leading'
+import { friendlyToolLabel } from './eventSchema'
+import { createDelegation, localRecall, type CodexThread, type LeadingAgent } from '../delegation/codexTool'
 import { helperTempEnv } from '../delegation/helperTemp'
 import { helperExtensionNote } from '../delegation/helperTools'
 import { helperExtensions } from '../extensions/store'
@@ -80,8 +86,8 @@ export interface TakeoverRequest {
   /** Saved image files the user attached. */
   images: string[]
   resetsAt: number | null
-  /** Why Claude isn't doing it: its plan is used up, its service is down, or the user set its fader to Off. */
-  why?: 'limit' | 'outage' | 'faders' | 'signed-out'
+  /** Why Claude isn't doing it: its plan is used up, its service is down, the user set its fader to Off, or picked another agent to lead. */
+  why?: 'limit' | 'outage' | 'faders' | 'signed-out' | 'chosen'
   /** The project as it was before this request (the Undo snapshot). */
   snapshot?: string
   unsandboxed: boolean
@@ -113,7 +119,7 @@ export function takeCatchUpNote(projectId: string): string | undefined {
   })
   const first = items.find((i) => i.snapshot)?.snapshot
   return [
-    `[VibeApp note: while Claude was out (its plan limit was reached, its service was down, or the user had set Claude's fader to Off), Codex handled ${many ? 'these requests' : 'this request'} directly, so ${many ? 'they are' : 'it is'} not in this conversation.`,
+    `[VibeApp note: while Claude was out (its plan limit was reached, its service was down, or the user had set Claude's fader to Off or another agent to lead), Codex handled ${many ? 'these requests' : 'this request'} directly, so ${many ? 'they are' : 'it is'} not in this conversation.`,
     "(Where an outcome says \"by the API model\", \"by Cline\" or \"by the local model\", that agent did it instead of Codex.) Those changes are in the working tree as uncommitted edits (Starwright doesn't commit for the user), so git status and git diff will show them mixed in with everything else. That is expected and is not part of the new request unless the user says so; don't try to untangle or revert them.",
     first ? `To see exactly what Codex changed in that time: git diff ${first} (plus git status --short for new files).` : '',
     'Judge what changed during a request from the hand-off results (they list their own files and diff), not from a whole-tree git diff. The handoffs tool has the full reports.',
@@ -151,14 +157,13 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
     emit({ type: 'turn_complete' })
     return
   }
-  if (choice.leader === 'api') return runOwnAgentTakeover(req, 'api')
-  if (choice.leader === 'local') return runOwnAgentTakeover(req, 'local')
+  if (choice.leader !== 'codex') return runOwnAgentTakeover(req, choice.leader, { member: choice.member, insteadOf: choice.insteadOf })
   // Codex turned away mid-request: the API model carries on, unless the faders keep it out.
   const settings = workSettingsFor(projectId)
   const apiAllowed = !localOnly(settings) && (!claudeAtZero(settings) || fadersOf(settings).api > 0)
   const apiOk = apiAllowed && (await apiReady(settings))
 
-  emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: 'codex' })
+  emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: 'codex', insteadOf: choice.insteadOf })
   emit({
     type: 'tool_call',
     toolUseId,
@@ -304,20 +309,73 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
       emit({ type: 'turn_complete' })
     }
   }
-  if (passOn) await runOwnAgentTakeover(req, passOn, 'Codex is out too')
+  if (passOn) await runOwnAgentTakeover(req, passOn, { after: 'Codex is out too' })
+}
+
+/** Hand-offs for an agent leading this request: each one shows in the chat as its own card, as Claude's do. */
+function leaderDelegation(
+  req: TakeoverRequest,
+  lead: LeadingAgent
+): { helpers: () => Promise<LeaderHelpers>; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[] }> } {
+  const { projectId, projectPath, emit, signal } = req
+  let thread: CodexThread | undefined
+  let count = 0
+  const delegation = createDelegation(
+    projectPath,
+    (note) => emit({ type: 'delegation_progress', toolUseId: '', note }),
+    () => req.unsandboxed,
+    { scriptPath: memoryServerScriptPath(), dbPath: memoryDbPath(), projectId, projectPath },
+    () => signal,
+    () => ({ text: req.text, element: req.element, images: req.images }),
+    { get: () => thread, set: (t) => (thread = t) },
+    (activity) => emit({ type: 'delegation_activity', activity }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    req.ask,
+    undefined,
+    (left) => emit({ type: 'handoff_left', id: randomUUID(), ...left }),
+    lead
+  )
+  return {
+    helpers: delegation.helpers,
+    run: async (args) => {
+      if (++count > MAX_HAND_OFFS) return { text: `That's ${MAX_HAND_OFFS} hand-offs for this request, the most there can be. Finish the rest yourself.`, ok: false }
+      const toolUseId = `lead-${randomUUID()}`
+      emit({ type: 'tool_call', toolUseId, name: SUBTASK_TOOL_NAME, input: args, friendlyLabel: friendlyToolLabel(SUBTASK_TOOL_NAME, args) })
+      try {
+        const result = await delegation.runSubtask(args)
+        const text = result.content.map((c) => c.text).join('\n')
+        emit({ type: 'tool_result', toolUseId, ok: !result.isError, summary: text.slice(0, 300), raw: null })
+        return { text, ok: !result.isError, files: result.files }
+      } catch (err) {
+        const text = `The hand-off failed: ${(err as Error).message}`
+        emit({ type: 'tool_result', toolUseId, ok: false, summary: text.slice(0, 300), raw: null })
+        return { text, ok: false }
+      }
+    }
+  }
 }
 
 /**
  * The request on Starwright's own agent, with the local model or the API model: the faders put it
- * first with Claude off (or Local only), or (the API model) Claude and Codex are both out.
+ * first with Claude off (or Local only), the user picked it to lead (a team agent too), or the ones
+ * before it are out. It can hand pieces of the request to the other agents, which can't pass them on.
  */
-async function runOwnAgentTakeover(req: TakeoverRequest, via: 'local' | 'api', after?: string): Promise<void> {
+async function runOwnAgentTakeover(
+  req: TakeoverRequest,
+  via: 'local' | 'api',
+  options: { /** Why the ones before it didn't do it. */ after?: string; member?: TeamAgent; insteadOf?: string } = {}
+): Promise<void> {
+  const { after, member } = options
   const { projectId, projectPath, emit, signal } = req
   const toolUseId = `takeover-${via}-${Date.now()}`
   const prompt = [req.text, req.element].filter(Boolean).join('\n\n')
-  const who = via === 'api' ? 'the API model' : 'the local model'
-  const Who = via === 'api' ? 'The API model' : 'The local model'
-  if (!after) emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: via })
+  const who = member?.name ?? (via === 'api' ? 'the API model' : 'the local model')
+  const Who = startName(who)
+  const its = settingsForAgent(workSettingsFor(projectId), member)
+  if (!after) emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: via, name: member?.name, insteadOf: options.insteadOf })
   emit({
     type: 'tool_call',
     toolUseId,
@@ -325,7 +383,7 @@ async function runOwnAgentTakeover(req: TakeoverRequest, via: 'local' | 'api', a
     input: { prompt: req.text },
     friendlyLabel: after ? `${Who} is handling your request (${after})` : `${Who} is handling your request`
   })
-  const handoffId = attempt(() => startHandoff(memoryDb(), projectId, via, prompt, req.text))
+  const handoffId = attempt(() => startHandoff(memoryDb(), projectId, via, prompt, req.text, { member: member?.name }))
   const before = await takeSnapshot(projectPath, 'before takeover').catch(() => undefined)
   let status: 'done' | 'error' | 'stopped' = 'error'
   let report = ''
@@ -337,13 +395,22 @@ async function runOwnAgentTakeover(req: TakeoverRequest, via: 'local' | 'api', a
     // The extensions the user gave this model (Extensions screen), as in a hand-off; never the browser.
     const extensions = attempt(() => helperExtensions(via)) ?? []
     const images = req.images.length ? `(The user attached ${req.images.length === 1 ? 'an image' : `${req.images.length} images`}, which you can't see. If the request depends on ${req.images.length === 1 ? 'it' : 'them'}, say so in your report.)` : ''
+    // Pieces of it can go to the other agents. One limit covers what the leader and they spend together.
+    const spend = { usd: 0 }
+    const delegation = leaderDelegation(req, { name: who, route: via, member, spend, limit: its.apiTaskLimit })
+    const note = leadingNote(await delegation.helpers().catch(() => ({ codex: false, api: false, local: false, team: [] })))
     const result = await runLocalAgent({
+      settings: its,
+      ...(member ? { name: member.name } : {}),
+      spend,
+      ...(note ? { handOff: { note, run: delegation.run } } : {}),
       task: [
         `Key facts:\n${attempt(() => keyFactsBlock(memoryDb(), projectId)) ?? '(none yet)'}`,
         attempt(() => briefBlock(projectId)),
         context,
         attempt(() => helperSecretsNote(projectId)),
         helperExtensionNote(extensions),
+        member?.about ? `You are ${member.name}, one of the user's agents. What they say about your role: ${member.about}` : undefined,
         `The user's request:\n${prompt}`,
         images,
         'Do all of it, check it (run the project\'s tests if it has them), and finish with a short report for the user: what you changed, file by file, and anything left for them to do.'
@@ -405,5 +472,5 @@ async function runOwnAgentTakeover(req: TakeoverRequest, via: 'local' | 'api', a
       emit({ type: 'turn_complete' })
     }
   }
-  if (passOn) await runOwnAgentTakeover(req, 'local', "the API model couldn't be reached")
+  if (passOn) await runOwnAgentTakeover(req, 'local', { after: `${who} couldn't be reached` })
 }

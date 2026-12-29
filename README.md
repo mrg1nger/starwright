@@ -55,7 +55,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
 - **Hand-offs carry the full context:** your own words, pasted images, the project brief and the key facts. The result comes back with the files changed and a short diff. Starwright then checks it: script syntax, JSON, and the project's `npm test`.
 - **Every change gets a second look.** Codex reviews Claude's changes, and Claude checks what every hand-off sends back.
 - **Takeover.** When Claude's plan runs out or its service is down, Codex carries on with the same memory, and Claude is told what happened when it's back. If Codex is out too, the API model takes over, then the local model.
-- **You need one of the four; Claude Code is recommended.** With Claude, the others add capacity, and whatever an agent you don't have would do falls back to Claude. Without it, Codex, the API model or the local model takes each whole request. Handing work from one agent to another, your team of agents and generating themes need Claude.
+- **You need one of the four; Claude Code is recommended.** With Claude, the others add capacity, and whatever an agent you don't have would do falls back to Claude. Without it, Codex, the API model, the local model or one of your team leads each request. Generating themes needs Claude.
 - **The Chat tab** talks to any of the four directly, without building anything. Switch agents mid-conversation, and whoever answers sees everything said so far.
 
 ---
@@ -68,6 +68,7 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
   - **Ask** answers from your files on a cheaper model. Plain questions typed in Build are answered this way automatically.
 - **The work equalizer** has a fader for each agent, from Off to First choice. Beside each fader, a meter shows what that agent actually built this week.
   - Set the faders by hand, use Auto, or pick a preset: Balanced, Save Claude, Free first, Best quality, API leads or Local only.
+  - **Who leads** picks the agent that takes your requests, for every project or only one: Claude, Codex, the API model, the local model or one of your team. The API model, the local model and team agents split bigger requests between the others and check what comes back, within one spending limit for the whole request. Codex does each request itself for now. With anyone but Claude leading, nothing uses your Claude plan.
   - With Claude at Off, whichever of Codex, the API model and the local model is highest leads every request: it plans, builds and answers questions. **Local only** puts everything on the local model, background jobs included, with no plan usage at all and no fallback.
   - A project can have its own settings instead: with the project open, choose **Only** *its name* in the equalizer. Other projects keep the global settings.
   - If you turn Claude Off, Codex plans, builds and answers everything.

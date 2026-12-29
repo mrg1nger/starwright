@@ -4765,6 +4765,21 @@ textarea {
   color: var(--accent-text);
 }
 
+.eq-leader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.eq-leader select {
+  min-width: 0;
+  max-width: 230px;
+  flex: 1;
+}
+
 .eq-hint {
   margin: 8px 0;
   color: var(--text-muted);

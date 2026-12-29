@@ -1,3 +1,4 @@
+import { leaderIdOf, type LeaderId } from './leader'
 import type { TaskDifficulty, TaskKind, WorkRoute } from './types'
 
 // How work is split between Claude (leads, plans, reviews) and the helpers (Codex, the API model,
@@ -231,17 +232,20 @@ export function ownAgentSetUp(settings: { apiHandoffs?: boolean; apiModel?: stri
 export interface ProjectWork {
   mode: WorkMode
   faders: WorkFaders
+  /** Who leads in this project (shared/leader.ts); without it, whoever leads everywhere. */
+  leader?: LeaderId
 }
 
 /** A saved project setting tidied up, or null when there is none (or it's unusable). */
 export function projectWorkOf(raw: unknown): ProjectWork | null {
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { mode?: unknown; faders?: unknown }
+  const r = raw as { mode?: unknown; faders?: unknown; leader?: unknown }
   if (r.mode !== 'auto' && r.mode !== 'manual') return null
   if (!r.faders || typeof r.faders !== 'object') return null
   const faders = fadersOf({ workFaders: r.faders as Partial<WorkFaders> })
   if (faderProblem(faders)) return null
-  return { mode: r.mode, faders }
+  const leader = leaderIdOf(r.leader)
+  return { mode: r.mode, faders, ...(leader ? { leader } : {}) }
 }
 
 /** The settings with a project's own equalizer laid over them (unchanged when it has none). */
@@ -249,7 +253,7 @@ export function withProjectWork<T extends object>(settings: T, work?: ProjectWor
   const own = projectWorkOf(work)
   if (!own) return settings
   // agentBalance 'auto': an old global slider position must not lean a project set to Auto.
-  return { ...settings, workMode: own.mode, workFaders: own.faders, agentBalance: 'auto' }
+  return { ...settings, workMode: own.mode, workFaders: own.faders, agentBalance: 'auto', ...(own.leader ? { leader: own.leader } : {}) }
 }
 
 /** Short form for the request log and the route tag, e.g. "Claude 1 · Codex 3 · API 3 · local 3". */

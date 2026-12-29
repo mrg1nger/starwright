@@ -6,6 +6,7 @@ import { BALANCE_LABELS, applyBalance, chooseRoutes, fadersOf, fadersText, leanF
 import { settingsForAgent, takesText, teamOf } from '@shared/team'
 import { anyApiReadyForHandoffs, apiLowNow, apiReadyForHandoffs } from '../api/apiService'
 import { lmStudioAvailable, localHandoffsReady } from '../cli/lmStudio'
+import { codexMissing } from '../cli/signedIn'
 import { toolHeld } from '../updates/toolGate'
 import { memoryDb } from '../memory/paths'
 import { handoffCountsSince } from '../memory/store'
@@ -154,7 +155,7 @@ export async function helperAvailability(
     available: {
       // Not installed or not signed in shows as an error; unknown (not checked yet) counts as there.
       // Being updated (or its update failed Starwright's check): held back until that's settled.
-      codex: codex?.status !== 'error' && !toolHeld('codex'),
+      codex: codex?.status !== 'error' && !codexMissing() && !toolHeld('codex'),
       api: anyApiReadyForHandoffs(settings),
       local: await anyLocalReady(settings).catch(() => false)
     },

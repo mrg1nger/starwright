@@ -13,7 +13,7 @@ interface ContentBlockLike {
   is_error?: boolean
 }
 
-function friendlyToolLabel(name: string, input: unknown): string {
+export function friendlyToolLabel(name: string, input: unknown): string {
   switch (name) {
     case 'Read':
       return `Read ${(input as { file_path?: string })?.file_path ?? 'a file'}`

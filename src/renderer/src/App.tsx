@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppSettings, CliName, CliStatus, ProjectRecord, ThemeDefinition } from '@shared/types'
 import { ownAgentSetUp } from '@shared/balance'
+import { findLeader } from '@shared/leader'
 import AccountsView from './views/AccountsView'
 import DashboardView from './views/DashboardView'
 import ProjectPickerView from './views/ProjectPickerView'
@@ -115,7 +116,7 @@ function App() {
 
   const claudeReady = statuses.claude.status === 'logged_in'
   // Without Claude, whoever else is set up leads the requests, so the projects open all the same.
-  const canWork = claudeReady || statuses.codex.status === 'logged_in' || (!!settings && ownAgentSetUp(settings))
+  const canWork = claudeReady || statuses.codex.status === 'logged_in' || (!!settings && (ownAgentSetUp(settings) || !!findLeader(settings, settings.leader)?.member))
   const checking = statuses.claude.status === 'checking' || statuses.codex.status === 'checking'
 
   return (

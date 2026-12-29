@@ -1379,7 +1379,7 @@ try {
       await click('e2e-game', 'button.project-row')
       await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
       await evaluate(`document.querySelector('.eq-toggle').click()`)
-      await waitFor(`/counts as Off: Codex takes/.test(document.querySelector('.eq-no-claude')?.innerText ?? '')`, 'the equalizer saying so', 5000)
+      await waitFor(`/counts as Off: Codex leads/.test(document.querySelector('.eq-no-claude')?.innerText ?? '')`, 'the equalizer saying so', 5000)
       await shot('without-claude-equalizer')
       await pressEscape()
       await send('Reply with the single word READY. Change no files and run nothing.')
@@ -1391,6 +1391,48 @@ try {
       rmSync(missing, { force: true })
       await evaluate(`window.vibe.settings.update(${JSON.stringify({ workMode: before.workMode, workFaders: before.workFaders })})`)
       await reload()
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+    }
+  })
+
+  await step('Who leads: picked in the equalizer, for all projects or one, and it leads', async () => {
+    const before = await evaluate('window.vibe.settings.get()')
+    const pick = async (id) => {
+      await evaluate(`(() => { const s = document.querySelector('.eq-leader select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(id)}); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+      await waitFor(`document.querySelector('.eq-leader select').value === ${JSON.stringify(id)}`, `${id} picked`, 5000)
+    }
+    const saved = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8')).leader
+    const helper = { id: 'e2ehelper', name: 'E2E helper', on: true, via: 'api', provider: 'openrouter', model: 'x/y', kinds: [], hardest: 'simple', about: '' }
+    try {
+      await evaluate(`window.vibe.settings.update({ team: [${JSON.stringify(helper)}] })`)
+      await evaluate('location.reload()')
+      await sleep(1500)
+      await waitFor(`!!document.querySelector('.dash-card')`, 'the Dashboard', 30_000)
+      await click('Projects', '.app-nav-tabs button')
+      await click('e2e-game', 'button.project-row')
+      await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')
+      await evaluate(`document.querySelector('.eq-toggle').click()`)
+      await waitFor(`document.querySelector('.eq-leader select')?.value === 'claude'`, 'Claude leading at first', 5000)
+      await pick('api:e2ehelper')
+      await waitFor(`/E2E helper plans, builds and answers/.test(document.querySelector('.eq-chosen')?.innerText ?? '')`, 'what that means', 5000)
+      if (saved() !== 'api:e2ehelper') throw new Error(`saved: ${saved()}`)
+      await waitFor(`/not used: E2E helper leads/.test(document.querySelector('.eq-faders').innerText)`, "Claude's fader saying it isn't used", 5000)
+      await shot('who-leads')
+      await pick('codex')
+      await waitFor(`/Codex leads/.test(document.querySelector('.eq-toggle').innerText)`, 'the button saying so', 5000)
+      await pressEscape()
+      await send('Reply with the single word CHOSEN. Change no files and run nothing.')
+      await idle(300_000)
+      const text = await chatText()
+      const after = text.slice(text.lastIndexOf('single word CHOSEN'))
+      if (!/Codex is leading this request/.test(after)) throw new Error(`the chat does not say who leads: ${after.slice(0, 300)}`)
+    } finally {
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ leader: 'claude', team: before.team ?? [] })})`)
+      await evaluate('location.reload()')
+      await sleep(1500)
+      await waitFor(`!!document.querySelector('.dash-card')`, 'the Dashboard', 30_000)
       await click('Projects', '.app-nav-tabs button')
       await click('e2e-game', 'button.project-row')
       await waitFor(`!!document.querySelector('textarea.chat-input')`, 'the chat')

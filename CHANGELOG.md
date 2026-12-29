@@ -2,6 +2,13 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.60.0 (2026-12-29)
+
+- **Choose who leads.** The equalizer at the top has a new **Who leads** menu: Claude, Codex, the API model, the local model, or one of your own team. Whoever leads takes your requests, plans, builds and answers. Set it for every project, or only for the one you have open.
+- **Other agents can hand out work.** The API model, the local model or a team agent now splits bigger requests between the other agents, as Claude does, and checks what comes back before reporting. Each piece shows in the chat on its own card with who did it. Small requests it does itself. Codex can lead too, but does each request on its own for now.
+- **Kept in bounds.** An agent given a piece can't pass it on, a request is split into at most 12 pieces, and the leader's spending limit for one task covers the whole request, hand-offs to API models included.
+- With anyone but Claude leading, nothing uses your Claude plan, background jobs included. If your leader can't work right now, the agent with the highest fader leads instead and the chat says so.
+
 ## 0.59.0 (2026-12-29)
 
 - **Claude's service being down no longer stops your work.** If Anthropic's servers fail or can't be reached, another agent takes the request, as already happened when Claude's plan ran out. Claude Code first keeps retrying by itself, which can take about three minutes. After that, requests go straight to the other agent for ten minutes before Claude is tried again.

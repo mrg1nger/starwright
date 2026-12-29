@@ -6,13 +6,14 @@ import { join } from 'path'
 import * as z from 'zod/v4'
 import { codexReport, runCodexExec, type CodexExecArgs, type CodexExecResult } from '../cli/codexExec'
 import { isCommandJob } from '../local/commandJob'
-import { runLocalAgent } from '../local/localAgent'
+import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
+import type { LeaderHelpers } from './leading'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
 import { TRIES_PER_ROUTE, findAgent, orderTeam, settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
 import { localServerModel } from '@shared/localServer'
 import { apiReadyForHandoffs, apiStatus } from '../api/apiService'
-import { lmStudioAvailable } from '../cli/lmStudio'
+import { lmStudioAvailable, localBase } from '../cli/lmStudio'
 import { workSettingsFor } from '../projects/work'
 import { addedLinesOf } from './redone'
 import { memoryDb } from '../memory/paths'
@@ -33,7 +34,7 @@ import { estimateReadTokens, fitsLocalContext } from './taskSize'
 import { DEFAULT_LOAD_CONTEXT } from '../cli/lmStudio'
 import { verifyChanges } from '../review/checks'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
-import type { DelegationActivity, LiveTokens, TaskDifficulty, TaskKind } from '@shared/types'
+import type { AppSettings, DelegationActivity, LiveTokens, TaskDifficulty, TaskKind } from '@shared/types'
 import { agentId, agentName, routedNote, type HandoffAgent } from '@shared/handoff'
 import { dollars } from '@shared/apiProviders'
 import { chooseRoutes, helperAvailability, recentHandoffUse, type HelperRoute } from '../orchestrator/routing'
@@ -169,7 +170,7 @@ export async function tryInOrder(
     /** What each is called in a sentence (a team agent: its name). */
     nameOf?: (candidate: Candidate) => string
   } = {}
-): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
+): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[] }> {
   const passedOn: string[] = [...(options.skipped ?? [])]
   /** For the next agent, after one that failed was undone: what it reported. */
   let note: string | undefined
@@ -207,7 +208,7 @@ export async function tryInOrder(
       if (offered) options.leftBehind!({ agent: who, before: before!, after: after!, files: files! })
       const offer = offered ? ` [The user can remove ${who}'s half-done changes with a button in the chat. If you carry on from them instead, say so.]` : ''
       const header = `[Starwright gave this ${task} task to ${who}${passedOn.length ? ` after ${passedOn.join('; ')}` : ''}${carried ? '; it ran out of time part-way and was given one more go to finish' : ''}.]`
-      return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}${offer}` }], isError: result.isError }
+      return { content: [{ type: 'text' as const, text: `${header}\n${result.content[0]?.text ?? ''}${offer}` }], isError: result.isError, files: result.outcome.files }
     }
     passedOn.push(`${who} couldn't do it (${why})`)
   }
@@ -224,7 +225,25 @@ export function carryOnPrompt(prompt: string): string {
   return `You ran out of time on this task and stopped part-way; the changes you made are still in the project. Carry on from where you stopped: look at what's already done (git diff, the files), finish what's left, run the checks the task names, and end with your report on the whole task. Work efficiently: you have one more go.\n\nThe task:\n${prompt}`
 }
 
-export function createCodexDelegationServer(
+/** Another agent than Claude leading the request (shared/leader.ts): who, and what the request may still spend. */
+export interface LeadingAgent {
+  /** Its name in a sentence. */
+  name: string
+  route: HelperRoute
+  member?: TeamAgent
+  /** Spent on the request so far, on API services: the leader's own steps and every hand-off. */
+  spend: { usd: number }
+  /** The most the whole request may spend (0: no limit). */
+  limit: number
+}
+
+/** The hand-offs as Claude gets them: an MCP server for its session. */
+export function createCodexDelegationServer(...args: Parameters<typeof createDelegation>): ReturnType<typeof createSdkMcpServer> {
+  return createDelegation(...args).server
+}
+
+/** Hand-offs for one leader: Claude (through the server), or Starwright's own agent (runSubtask). */
+export function createDelegation(
   projectPath: string,
   onProgress: DelegationProgressListener,
   isGoNutzMode: () => boolean,
@@ -248,8 +267,15 @@ export function createCodexDelegationServer(
   /** The running hand-off's tokens so far, for its card. */
   onTokens?: (tokens: LiveTokens) => void,
   /** A failed hand-off left changes nobody took over: the chat offers to remove them. */
-  onLeftBehind?: (left: LeftBehind) => void
-): ReturnType<typeof createSdkMcpServer> {
+  onLeftBehind?: (left: LeftBehind) => void,
+  /** Who leads, when it isn't Claude. */
+  lead?: LeadingAgent
+): {
+  server: ReturnType<typeof createSdkMcpServer>
+  runSubtask: (args: SubtaskArgs) => Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[] }>
+  /** Who could take a hand-off now, for the leader's instructions. */
+  helpers: () => Promise<LeaderHelpers>
+} {
   // Hand-offs share the project folder and the request's Codex session, and each one's
   // "files changed" comes from before/after snapshots, so two at once would edit the same
   // files and report each other's changes. Claude may ask for several at once; run them in turn.
@@ -266,6 +292,25 @@ export function createCodexDelegationServer(
   const secretsNote = (): string | undefined => (memory ? attempt(() => helperSecretsNote(memory.projectId)) || undefined : undefined)
   // A helper's command can print one of those values: what's kept of its work doesn't show it.
   const maskReport = (text: string): string => (memory ? maskProjectSecrets(memory.projectId, text) : text)
+
+  /** The leader itself, or a local model it can't run next to: never handed its own request's pieces. */
+  const isLeader = (route: HelperRoute, member: TeamAgent | undefined, settings: AppSettings): boolean => {
+    if (!lead || lead.route !== route) return false
+    if (route === 'codex') return true
+    const its = settingsForAgent(settings, lead.member)
+    const other = settingsForAgent(settings, member)
+    if (route === 'api') return its.apiProvider === other.apiProvider && its.apiModel === other.apiModel
+    // One local server holds one model at a time well: the leader's would be unloaded for the other's.
+    return localBase(its) === localBase(other)
+  }
+
+  /** Whether one API model or local model (the one from Settings, or a team agent) can take work now. */
+  const readyNow = async (settings: AppSettings, via: 'api' | 'local', a?: TeamAgent): Promise<boolean> => {
+    if (a && !a.on) return false
+    if (isLeader(via, a, settings)) return false
+    const own = settingsForAgent(settings, a)
+    return via === 'api' ? apiReadyForHandoffs(own) : own.localHandoffs && (await lmStudioAvailable(own).catch(() => false))
+  }
 
   // What each agent does with a hand-off; handOff() wraps it with snapshots, the record and the checks.
   const codexWork =
@@ -295,6 +340,7 @@ export function createCodexDelegationServer(
           model: getSettings().codexModel ?? undefined,
           effort: getSettings().codexEffort ?? undefined,
           images,
+          ...(lead ? { taskLabel: `Task from ${lead.name}` } : {}),
           resumeThreadId,
           // Read fresh at hand-off time: Claude may have just saved some.
           memory: memory
@@ -353,6 +399,13 @@ export function createCodexDelegationServer(
     if (!switchedOn) {
       return { report: `Hand-offs to ${who} are switched off in Starwright's Settings. Do the work yourself or hand it to Codex.`, ok: false }
     }
+    // Led by another agent, the request has one spending limit for the leader and everyone it hands work to.
+    const its = settingsForAgent(getSettings(), member)
+    const left = lead && via === 'api' && lead.limit > 0 ? lead.limit - lead.spend.usd : undefined
+    if (left !== undefined && left <= 0) {
+      return { report: `This request has reached its spending limit (${dollars(lead!.limit)}), so ${who} can't take it.`, ok: false }
+    }
+    const capped = left !== undefined ? { ...its, apiTaskLimit: its.apiTaskLimit > 0 ? Math.min(its.apiTaskLimit, left) : left } : its
     const context = memory ? await attemptLater(() => handoffContext(memory.projectId, prompt, request, via)) : undefined
     // Kept short: the local model's room is limited, and the task matters most (an API model's
     // room is bigger, but each token read is paid for).
@@ -371,7 +424,7 @@ export function createCodexDelegationServer(
       secretsNote(),
       helperExtensionNote(extensions),
       member?.about ? `You are ${member.name}, one of the user's agents. What they say about your role: ${member.about}` : undefined,
-      `Task from Claude:\n${prompt}`,
+      `Task from ${lead?.name ?? 'Claude'}:\n${prompt}`,
       NO_BROWSER_RULE,
       memory ? HANDOFF_ENDING : undefined
     ]
@@ -380,7 +433,9 @@ export function createCodexDelegationServer(
     const result = await runLocalAgent({
       task,
       via,
-      ...(member ? { name: member.name, settings: settingsForAgent(getSettings(), member) } : {}),
+      settings: capped,
+      ...(member ? { name: member.name } : {}),
+      ...(lead ? { from: lead.name } : {}),
       env: secrets(),
       temp: helperTempEnv(memory?.projectId ?? projectPath),
       extensions,
@@ -403,6 +458,7 @@ export function createCodexDelegationServer(
       }
     })
     recordUsage(memory?.projectId, 'handoff', via === 'api' ? 'api' : 'lmstudio', result.usage)
+    if (lead) lead.spend.usd += result.costUsd ?? 0
     if (signal?.aborted) throw new Error(`${Who} run was cancelled`)
     const blocked = result.blocked.length
       ? `\n[Starwright refused ${result.blocked.length === 1 ? 'one thing' : `${result.blocked.length} things`} ${who} tried: ${[...new Set(result.blocked)].join('; ')}. If it's needed, ask the user or do it yourself.]`
@@ -429,7 +485,7 @@ export function createCodexDelegationServer(
     member?: string
     files?: string[]
     timeoutMs?: number
-  }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean }> {
+  }): Promise<{ content: { type: 'text'; text: string }[]; isError: boolean; files?: string[] }> {
     // The project's own equalizer settings, when it has them.
     const settings = workSettingsFor(memory?.projectId)
     const { available, codexLow, apiLow } = await helperAvailability(settings)
@@ -450,19 +506,14 @@ export function createCodexDelegationServer(
     // The API route is the API model from Settings and the team's API agents, and so with the local one: the
     // ones that can take work now and take this kind of task, best first (shared/team.ts).
     const counts = attempt(() => memberCountsSince(memoryDb(), new Date(Date.now() - 7 * 86_400_000).toISOString())) ?? {}
-    const readyNow = async (via: 'api' | 'local', a?: TeamAgent): Promise<boolean> => {
-      if (a && !a.on) return false
-      const own = settingsForAgent(settings, a)
-      return via === 'api' ? apiReadyForHandoffs(own) : own.localHandoffs && (await lmStudioAvailable(own).catch(() => false))
-    }
     let routes: Candidate[] = []
     for (const route of order1) {
       if (route === 'codex') {
-        routes.push(route)
+        if (!isLeader('codex', undefined, settings)) routes.push(route)
         continue
       }
       const members = [undefined, ...team.filter((a) => a.via === route)]
-      const ready = await Promise.all(members.map((m) => readyNow(route, m)))
+      const ready = await Promise.all(members.map((m) => readyNow(settings, route, m)))
       const here = orderTeam(members.filter((_, i) => ready[i]), args, (m) => counts[`${route} ${m?.name ?? ''}`] ?? 0)
       routes.push(...here.map((m): Candidate => (m ? `${route}:${m.id}` : route)))
     }
@@ -472,7 +523,9 @@ export function createCodexDelegationServer(
         ? 'it is switched off in Settings'
         : faders && faders[named.via] === 0
           ? "its fader in the equalizer is at Off"
-          : !(await readyNow(named.via, named))
+          : isLeader(named.via, named, settings)
+            ? 'it is the one leading this request, or shares its local server'
+          : !(await readyNow(settings, named.via, named))
             ? named.via === 'api'
               ? (apiStatus(settingsForAgent(settings, named)).reason ?? 'hand-offs to API models are switched off')
               : "its server isn't answering, or local hand-offs are switched off"
@@ -584,7 +637,22 @@ export function createCodexDelegationServer(
     })
   }
 
-  return createSdkMcpServer({
+  const helpers = async (): Promise<LeaderHelpers> => {
+    const settings = workSettingsFor(memory?.projectId)
+    const { available } = await helperAvailability(settings)
+    const faders = workModeOf(settings) === 'manual' ? fadersOf(settings) : undefined
+    const on = (route: HelperRoute): boolean => available[route] && (!faders || faders[route] > 0) && !(route === 'codex' && isLeader('codex', undefined, settings))
+    const team = teamOf(settings).filter((a) => on(a.via))
+    const ready = await Promise.all(team.map((a) => readyNow(settings, a.via, a)))
+    return {
+      codex: on('codex'),
+      api: on('api') && (await readyNow(settings, 'api')),
+      local: on('local') && (await readyNow(settings, 'local')),
+      team: team.filter((_, i) => ready[i])
+    }
+  }
+
+  const server = createSdkMcpServer({
     name: 'vibe_tools',
     version: '1.0.0',
     tools: [
@@ -781,6 +849,8 @@ export function createCodexDelegationServer(
       )
     ]
   })
+
+  return { server, runSubtask: (args) => oneAtATime(() => routedHandOff(args)), helpers }
 
   /**
    * One hand-off: logged in memory, with snapshots before and after so the

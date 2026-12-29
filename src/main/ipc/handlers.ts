@@ -179,7 +179,7 @@ import { deployRefusal, recordDeployResult, resetDeployTries } from '../deploy/d
 import { claudeAwayReason, claudeBlockedUntil, claudeOutage, claudeStandsDown, clearClaudeLimit, forgetUsage, getUsage, noteClaudeLimit, noteClaudeOutage } from '../usage/usage'
 import { apiKeyStatus, setApiKey, apiKey } from '../api/apiKey'
 import { apiChat, apiModels, apiStatus } from '../api/apiService'
-import { settingsForAgent, teamOf } from '@shared/team'
+import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
 import { API_PROVIDERS, apiProviderOf, type ApiProviderId } from '@shared/apiProviders'
 import { helpersAllowed } from '../helpers/helperJob'
 import { calibrateState, startCalibration, stopCalibration } from '../calibrate/calibrate'
@@ -227,6 +227,7 @@ import {
 } from '../schedule/scheduler'
 import type { ScheduleInput } from '@shared/schedule'
 import { fadersOf, fadersText, workModeOf, type HelperRoute, type ProjectWork } from '@shared/balance'
+import { chosenLeader } from '@shared/leader'
 import { chooseLeader, LEADER_NAMES } from '../orchestrator/leader'
 import { runLocalAgent } from '../local/localAgent'
 import { localRecall } from '../delegation/codexTool'
@@ -490,7 +491,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         // Nothing is built until it's approved.
         const choice = await chooseLeader(projectId)
         appendUserMessage(projectId, text)
-        recordUserMessage(projectId, text, `plan (by ${'leader' in choice ? LEADER_NAMES[choice.leader] : 'nobody'})`)
+        recordUserMessage(projectId, text, `plan (by ${'leader' in choice ? (choice.member?.name ?? LEADER_NAMES[choice.leader]) : 'nobody'})`)
         if ('problem' in choice) {
           session.emit('event', { type: 'error', message: choice.problem } satisfies VibeEvent)
           session.emit('event', { type: 'turn_complete' } satisfies VibeEvent)
@@ -499,7 +500,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         // A question answered just before goes along, as it does for Claude.
         const planText = [takeAskNote(projectId), text].filter(Boolean).join('\n\n')
         if (choice.leader === 'codex') void runCodexPlan(session, projectId, projectPath, planText)
-        else void runHelperPlan(choice.leader, session, projectId, projectPath, planText)
+        else void runHelperPlan(choice.leader, choice.member, session, projectId, projectPath, planText)
         return { snapshot: undefined, thumbnails: [] as string[] }
       }
       if (standDown || (blockedUntil !== null && takeoverMode !== 'off' && !process.env.VIBEAPP_SKIP_PREEMPTIVE)) {
@@ -530,7 +531,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
           startPlanBuild(projectId, extra.approvedPlan)
         }
         if (standDown) {
-          startTakeover(session, projectId, projectPath, request, null, claudeMissing() ? 'signed-out' : 'faders')
+          startTakeover(session, projectId, projectPath, request, null, chosenLeader(workSettingsFor(projectId)) ? 'chosen' : claudeMissing() ? 'signed-out' : 'faders')
         } else if (takeoverMode === 'ask') {
           session.emit('event', { type: 'takeover_offer', text, resetsAt: blockedUntil } satisfies VibeEvent)
         } else {
@@ -1989,10 +1990,11 @@ function planPrompt(projectId: string, text: string): string {
  * The API model or the local model answers looking only (it can read the project, not change it): a
  * plan or a question when Claude's fader is at Off and the faders put it first. Throws when it can't answer.
  */
-async function lookOnly(agent: 'api' | 'local', projectId: string, projectPath: string, prompt: string, signal: AbortSignal, emit: (event: VibeEvent) => void): Promise<string> {
+async function lookOnly(agent: 'api' | 'local', member: TeamAgent | undefined, projectId: string, projectPath: string, prompt: string, signal: AbortSignal, emit: (event: VibeEvent) => void): Promise<string> {
   const result = await runLocalAgent({
     task: prompt,
     via: agent,
+    ...(member ? { name: member.name, settings: settingsForAgent(getSettings(), member) } : {}),
     readOnly: true,
     cwd: projectPath,
     signal,
@@ -2002,16 +2004,16 @@ async function lookOnly(agent: 'api' | 'local', projectId: string, projectPath: 
     onActivity: (activity) => emit({ type: 'delegation_activity', activity })
   })
   recordUsage(projectId, 'takeover', agent === 'api' ? 'api' : 'lmstudio', result.usage)
-  if (!result.ok || !result.text.trim()) throw new Error(result.error || `The ${agent === 'api' ? 'API' : 'local'} model returned nothing.`)
+  if (!result.ok || !result.text.trim()) throw new Error(result.error || `${member?.name ?? LEADER_NAMES[agent]} returned nothing.`)
   return result.text.trim()
 }
 
 /** The API model or the local model makes the plan (read-only) when Claude's fader is at Off and the faders put it first. */
-async function runHelperPlan(agent: 'api' | 'local', session: ReturnType<typeof getOrCreateSession>, projectId: string, projectPath: string, text: string): Promise<void> {
+async function runHelperPlan(agent: 'api' | 'local', member: TeamAgent | undefined, session: ReturnType<typeof getOrCreateSession>, projectId: string, projectPath: string, text: string): Promise<void> {
   const emit = (event: VibeEvent): void => void session.emit('event', event)
   const abort = new AbortController()
   takeovers.set(projectId, abort)
-  const name = LEADER_NAMES[agent]
+  const name = member?.name ?? LEADER_NAMES[agent]
   const toolUseId = `${agent}-plan-${Date.now()}`
   try {
     emit({ type: 'route', label: `Planned by ${name.replace(/^The /, 'the ')}`, reason: `${claudeAwayReason(projectId)}; nothing changes until you approve` })
@@ -2022,7 +2024,7 @@ async function runHelperPlan(agent: 'api' | 'local', session: ReturnType<typeof 
       input: { prompt: text },
       friendlyLabel: `${name} is planning (looking only, changing nothing)`
     })
-    const plan = await lookOnly(agent, projectId, projectPath, planPrompt(projectId, text), abort.signal, emit)
+    const plan = await lookOnly(agent, member, projectId, projectPath, planPrompt(projectId, text), abort.signal, emit)
     emit({ type: 'tool_result', toolUseId, ok: true, summary: 'Plan ready.', raw: null })
     lastPlans.set(projectId, plan)
     emit({ type: 'plan_proposed', toolUseId: `${toolUseId}-plan`, plan, steps: parsePlanSteps(plan), by: agent })
@@ -2261,10 +2263,11 @@ function runAsk(
       const choice = answer ? null : await chooseLeader(projectId)
       if (choice && 'problem' in choice) throw new Error(choice.problem)
       const helper: HelperRoute | undefined = choice && 'leader' in choice ? choice.leader : undefined
+      const member = choice && 'leader' in choice ? choice.member : undefined
       if (!answer && (helper === 'api' || helper === 'local')) {
-        const text2 = await lookOnly(helper, projectId, projectPath, `${system}\n\n${prompt}`, abort.signal, emit)
+        const text2 = await lookOnly(helper, member, projectId, projectPath, `${system}\n\n${prompt}`, abort.signal, emit)
         answer = { text: text2 } as typeof answer
-        emit({ type: 'route', label: `Answered by ${helper === 'api' ? 'the API model' : 'the local model'}`, reason: claudeAwayReason(projectId) })
+        emit({ type: 'route', label: `Answered by ${member?.name ?? (helper === 'api' ? 'the API model' : 'the local model')}`, reason: claudeAwayReason(projectId) })
       }
       if (!answer) {
         // Claude is out: Codex answers instead, read-only.

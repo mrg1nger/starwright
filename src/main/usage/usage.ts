@@ -5,6 +5,7 @@ import { join } from 'path'
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { UsageSnapshot, UsageSource, UsageWindow } from '@shared/types'
 import { claudeAtZero } from '@shared/balance'
+import { chosenLeader, startName } from '@shared/leader'
 import { workSettingsFor } from '../projects/work'
 import { claudeOffReason } from '../cli/signedIn'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
@@ -272,6 +273,8 @@ export const claudeOutage = (): boolean => seenOutage && seenLimitUntil > Date.n
 
 /** Why another agent is doing Claude's work, for the chat. */
 export function claudeAwayReason(projectId?: string | null): string {
+  const chosen = chosenLeader(workSettingsFor(projectId))
+  if (chosen) return `${startName(chosen.name)} is set to lead`
   if (claudeStandsDown(projectId)) return claudeOffReason()
   return claudeOutage() ? "Claude's service isn't answering" : 'Claude is out right now'
 }
