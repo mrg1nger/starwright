@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.62.2 (2026-12-29)
+
+- **The "How Starwright works" page is up to date.** It still described Claude as the one leading every request. It now covers any leader, with a new part on what changes when Codex, the API model, the local model or one of your team leads: who hands out what, what gets checked, and who steps in if your pick can't lead.
+- It also explains what happens to replies that get cut off and to edits that don't fit the file, and says llama.cpp works as well as LM Studio. A test result that may not have been a fair comparison is gone.
+- Nothing in the app itself changed.
+
 ## 0.62.1 (2026-12-29)
 
 - **The agent you name gets the piece, even if the leader forgets to say so.** When you ask for a particular agent and the one leading leaves the name out, Starwright now asks who the piece is for before anything starts. Until now it picked someone itself, which could be the wrong one.
