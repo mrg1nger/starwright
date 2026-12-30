@@ -122,7 +122,7 @@ import { tidyMemory, maybeTidy } from '../memory/tidy'
 import { applyHealthFix, checkMemoryHealth, dismissHealthIssue, healthSummary, maybeCheckHealth, memoryHealth } from '../memory/health'
 import { noteFactsUsedTogether, noteRequestChanges } from '../memory/links'
 import { pluginEvent, startPluginRuntime } from '../plugins/runtime'
-import { handoffCounts, handoffLog, memoryReport, onHandoffFinished } from '../memory/store'
+import { handoffCounts, handoffLog, memoryReport, onHandoffFinished, recordPlanAnswer } from '../memory/store'
 import { maybeRefreshCodeMap } from '../memory/codeMap'
 import {
   ensureHistoryImported,
@@ -450,6 +450,15 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         throw new Error(`This project's folder isn't on this computer (${projectPath}). Go back to Projects and use “Find it…” or “Get it from GitHub”.`)
       }
       let planning = extra?.mode === 'plan'
+      // The answer to "Plan it first?" (the same message again): kept as an example of what the user calls big.
+      if (planOffers.get(projectId) === text && (planning || forceBuild)) {
+        try {
+          recordPlanAnswer(memoryDb(), projectId, maskProjectSecrets(projectId, text), planning ? 'plan' : 'build')
+        } catch (err) {
+          console.warn('Recording the answer failed:', (err as Error).message)
+        }
+      }
+      planOffers.delete(projectId)
       // "Build this" on a to-do: tick it off when this request finishes (a plan's, once it's built).
       if (extra?.todoId && !planning) turnTodos.set(projectId, { id: String(extra.todoId) })
       else turnTodos.delete(projectId)
@@ -513,6 +522,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
           if (offerPlan === 'always') {
             planning = true
           } else {
+            planOffers.set(projectId, text)
             session.emit('event', { type: 'plan_suggested', text } satisfies VibeEvent)
             return { snapshot: undefined, thumbnails: [] as string[] }
           }
@@ -600,6 +610,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         if (bigAsk === 'always') {
           planning = true
         } else {
+          planOffers.set(projectId, text)
           session.emit('event', { type: 'plan_suggested', text } satisfies VibeEvent)
           return { snapshot: undefined, thumbnails: [] as string[] }
         }
@@ -2363,7 +2374,7 @@ function startTakeover(
   if (takeovers.has(projectId)) return
   const abort = new AbortController()
   takeovers.set(projectId, abort)
-  // Codex builds it, so there's no second-opinion review to hold the result back.
+  // Another agent leads: the second opinion on its work comes from inside runTakeover (secondOpinion.ts).
   beginTurn(projectId, { projectPath, request: request.text, snapshot: request.snapshot, skipReview: true })
   runTakeover({
     projectId,
@@ -2391,6 +2402,9 @@ function snapshotFailure(err: Error): string {
   const lines = err.message.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^Command failed:|^hint:|^warning:/i.test(l))
   return (lines[0] ?? 'git failed').slice(0, 200)
 }
+
+/** Per project: the request "Plan it first?" was asked about, until the next message. */
+const planOffers = new Map<string, string>()
 
 /** The request each project is running, being recorded for the usage report. */
 const requestLogs = new Map<string, RequestRecorder>()

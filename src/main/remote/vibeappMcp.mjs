@@ -262,7 +262,7 @@ To build it call approve_plan; to change it call send_message with mode "plan" a
         lines.push(`(Step ${event.step}: ${event.status})`)
         break
       case 'review_result':
-        lines.push(`(Codex review: ${event.summary})`)
+        lines.push(`(${event.by ?? 'Codex'} reviewed the work of ${event.of ?? 'Claude'}: ${event.summary}${event.fixing ? ' It is being fixed.' : ''})`)
         break
       case 'request_check':
         lines.push('(Starwright asked for the work to be checked against the request, point by point.)')

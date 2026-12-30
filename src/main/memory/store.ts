@@ -14,7 +14,7 @@ import { approvedPlanFact, planTitle } from '@shared/plan'
 /** Facts in the global scope apply to every project. */
 export const GLOBAL_SCOPE = 'global'
 
-const SCHEMA_VERSION = 9
+const SCHEMA_VERSION = 10
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS facts (
@@ -178,6 +178,15 @@ CREATE TABLE IF NOT EXISTS review_log (
   low INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS review_at ON review_log(at);
+
+-- What the user said when asked "Plan it first?": 'plan' or 'build' (examples of what they call big).
+CREATE TABLE IF NOT EXISTS plan_answers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  answer TEXT NOT NULL
+);
 
 -- The user's own to-do list and notes for each project (the agents can add to-dos and read both).
 CREATE TABLE IF NOT EXISTS todos (
@@ -390,6 +399,8 @@ export function openMemory(dbPath: string, vectorExtension?: string): DatabaseSy
   if (!reviewColumns.has('fix_ok')) ignoreDuplicateColumn(() => db.exec('ALTER TABLE review_log ADD COLUMN fix_ok INTEGER'))
   // The models of the hand-offs that built it ("cline:model-x"), as their records have them.
   if (!reviewColumns.has('built_models')) ignoreDuplicateColumn(() => db.exec("ALTER TABLE review_log ADD COLUMN built_models TEXT NOT NULL DEFAULT '[]'"))
+  // What the review found (JSON: severity, file, title, detail), from 0.66.0.
+  if (!reviewColumns.has('findings')) ignoreDuplicateColumn(() => db.exec('ALTER TABLE review_log ADD COLUMN findings TEXT'))
   const factColumns = new Set((db.prepare('PRAGMA table_info(facts)').all() as { name: string }[]).map((c) => c.name))
   // Another process may add it between the look and the change.
   if (!factColumns.has('replaced_by')) ignoreDuplicateColumn(() => db.exec('ALTER TABLE facts ADD COLUMN replaced_by TEXT'))
@@ -1863,11 +1874,12 @@ export function recordReview(
     builtBy: WorkRoute[]
     /** The hand-offs' models ("cline:model-x"). */
     builtModels?: string[]
-    findings: { severity: 'high' | 'medium' | 'low' }[]
+    /** Kept as they are: anything secret is masked by the caller. */
+    findings: { severity: 'high' | 'medium' | 'low'; file?: string; title?: string; detail?: string }[]
   }
 ): number {
   const count = (severity: string): number => entry.findings.filter((f) => f.severity === severity).length
-  const result = db.prepare('INSERT INTO review_log (at, project_id, reviewer, built_by, built_models, high, medium, low) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+  const result = db.prepare('INSERT INTO review_log (at, project_id, reviewer, built_by, built_models, high, medium, low, findings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
     now(),
     entry.projectId,
     entry.reviewer,
@@ -1875,9 +1887,15 @@ export function recordReview(
     JSON.stringify([...new Set(entry.builtModels ?? [])]),
     count('high'),
     count('medium'),
-    count('low')
+    count('low'),
+    JSON.stringify(entry.findings.map(({ severity, file, title, detail }) => ({ severity, file, title, detail })))
   )
   return Number(result.lastInsertRowid)
+}
+
+/** The user's answer to "Plan it first?" for a request. */
+export function recordPlanAnswer(db: DatabaseSync, projectId: string, text: string, answer: 'plan' | 'build'): void {
+  db.prepare('INSERT INTO plan_answers (at, project_id, text, answer) VALUES (?, ?, ?, ?)').run(now(), projectId, text.slice(0, 4000), answer)
 }
 
 /** After a review's fixes: whether the automatic checks passed on the fixed code. */
@@ -2465,6 +2483,8 @@ export function eraseProjectFromMemory(
     const files = count('DELETE FROM code_files WHERE project_id = ?')
     count('DELETE FROM usage_log WHERE project_id = ?')
     count('DELETE FROM request_log WHERE project_id = ?')
+    count('DELETE FROM review_log WHERE project_id = ?')
+    count('DELETE FROM plan_answers WHERE project_id = ?')
     count('DELETE FROM todos WHERE project_id = ?')
     count('DELETE FROM notes WHERE project_id = ?')
     count('DELETE FROM fact_links WHERE project_id = ?')
@@ -2629,7 +2649,7 @@ export function todosSignature(db: DatabaseSync): Map<string, string> {
 export type UsageKind =
   | 'request' // Claude working on the user's request
   | 'handoff' // Codex doing a hand-off
-  | 'review' // Codex reviewing Claude's change
+  | 'review' // an agent reviewing another's change
   | 'route' // Haiku judging the request
   | 'scribe' // Haiku saving memory
   | 'tidy' // Haiku tidying memory

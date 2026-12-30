@@ -48,12 +48,12 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
 | Agent | Role | Needs |
 |---|---|---|
 | **Claude Code** | Leads: talks with you, plans, builds, and decides what to hand off | A Claude subscription (Pro or Max) |
-| **Codex** | Takes harder hand-offs, reviews Claude's changes, and takes over when Claude's plan runs out | A ChatGPT plan with Codex |
+| **Codex** | Takes harder hand-offs, reviews what the others build, and takes over when Claude's plan runs out | A ChatGPT plan with Codex |
 | **API model** *(optional)* | Starwright's own coding agent on a model at an AI service: takes hand-offs, can lead requests, and can run the background memory jobs | An API key for OpenRouter, OpenCode Go, DeepSeek, Moonshot, Z.ai, OpenAI, Gemini, Mistral, Groq, xAI, Together, Fireworks or any OpenAI-style service; paid per use, within your spending limits |
 | **Local model** *(optional)* | Takes simple jobs for free, on your own computer | [LM Studio](https://lmstudio.ai) with a model loaded, or [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` |
 
 - **Hand-offs carry the full context:** your own words, attached images and documents, the project brief and the key facts. The result comes back with the files changed and a short diff. Starwright then checks it: script syntax, JSON, and the project's `npm test`.
-- **Every change gets a second look.** Codex reviews Claude's changes, and Claude checks what every hand-off sends back.
+- **Every change gets a second look.** Whoever leads, a different agent reviews the result, and the leader fixes what's real. The leader also checks what every hand-off sends back. With only one agent set up, there's nobody to ask, so this is skipped.
 - **Takeover.** When Claude's plan runs out or its service is down, Codex carries on with the same memory, and Claude is told what happened when it's back. If Codex is out too, the API model takes over, then the local model.
 - **You need one of the four; Claude Code is recommended.** With Claude, the others add capacity, and whatever an agent you don't have would do falls back to Claude. Without it, Codex, the API model, the local model or one of your team leads each request. Generating themes needs Claude.
 - **The Chat tab** talks to any of the four directly, without building anything. Switch agents mid-conversation, and whoever answers sees everything said so far.

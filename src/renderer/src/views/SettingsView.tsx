@@ -247,14 +247,32 @@ function GeneralSettings({ settings, themes, onSettingsChange, onThemesChange, o
             onChange={(e) => onSettingsChange({ codexReview: e.target.checked }).catch(() => undefined)}
           />
           <span>
-            Codex double-checks Claude
+            Get a second opinion on changes
             <small>
-              After Claude changes code, Codex reviews it for bugs and security problems, and Claude fixes
-              anything real before it's done. Adds about a minute to bigger requests; quick edits skip it, and
-              so does a nearly used-up Codex plan.
+              Whoever leads, another agent reviews what changed for bugs, security problems and anything you asked
+              for that's missing, and the leader fixes what's real before it's done. Codex reviews first, then Claude,
+              then an API model (that costs a little). It's skipped for small edits, when no other agent is available, and
+              for agents at Off in the equalizer or low on plan. Adds up to a minute to bigger requests.
             </small>
           </span>
         </label>
+
+        {settings.codexReview && (
+          <label className="settings-toggle">
+            <input
+              type="checkbox"
+              checked={settings.reviewLocal}
+              onChange={(e) => onSettingsChange({ reviewLocal: e.target.checked }).catch(() => undefined)}
+            />
+            <span>
+              Let the local model give it when nobody else can
+              <small>
+                Free and private, but slower: about half a minute for a small change, 4 minutes at most. It's never asked
+                about its own work.
+              </small>
+            </span>
+          </label>
+        )}
 
         <label className="settings-toggle">
           <input

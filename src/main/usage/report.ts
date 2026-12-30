@@ -131,7 +131,7 @@ export function workSection(
     }
   }
   const reviews = Object.entries(extra.reviews ?? {}).sort((a, b) => b[1] - a[1])
-  if (reviews.length) lines.push(`- Codex reviews: ${reviews.map(([why, n]) => `${why} ${n}`).join(' · ')}`)
+  if (reviews.length) lines.push(`- Second opinions: ${reviews.map(([why, n]) => `${why} ${n}`).join(' · ')}`)
   return lines
 }
 

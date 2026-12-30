@@ -2,6 +2,15 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.66.0 (2026-12-30)
+
+- **A second opinion whoever leads.** Only Claude's changes were reviewed, by Codex. Now, when Codex, the API model, the local model or one of your team leads, a different agent reviews the result for bugs, security problems and anything you asked for that's missing. The leader fixes what's real before the request is done.
+- **Who reviews:** Codex first, then Claude, then an API model. So Claude's changes still get a review when Codex isn't there. No agent reviews its own work, and reviewers can only look. An API model's review costs a little and counts towards your monthly limit.
+- **It's skipped** for small changes, and when no other agent is set up or has enough of its plan left. An agent at Off in the equalizer doesn't review either; Codex at Off used to.
+- **The local model can give it too, if you allow it** (Settings, off by default). It's only asked when nobody else can. In a small test with 8 planted mistakes, Qwen3.6 35B found all 8, as Claude and Codex did, and raised no false alarms. It takes longer: about half a minute for a small change, 4 minutes at most.
+- To-dos done in the background get the same: Codex's are now reviewed as well.
+- **What reviews find is now kept,** and so is your answer to "Plan it first?", so Starwright can learn from them later. Both stay on this computer, with the project's secrets masked, and go when you delete the project's data.
+
 ## 0.65.1 (2026-12-30)
 
 - **Fixed: Starwright stopped responding once a day while it backed itself up.** On one computer the whole app, Remote access included, froze for over two minutes each time. Backups are now made in the background, so you can keep working. The same goes for **Back up now**, exports, and the copying before a restore.

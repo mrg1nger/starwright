@@ -213,7 +213,7 @@ a{color:var(--ac2)}
 </div>
 <aside><b>Which Claude model, when Claude leads</b>
 <ul>
-<li>Quick: Haiku. Quick requests also skip the Codex review and memory saving, because those would cost more than the edit.</li>
+<li>Quick: Haiku. Quick requests also skip the second opinion and memory saving, because those would cost more than the edit.</li>
 <li>Normal, and the other agents are doing most of the building: Sonnet.</li>
 <li>Claude's plan under 25% left: Sonnet.</li>
 <li>Complex: Opus, only if you turned on stepping up.</li>
@@ -317,7 +317,8 @@ a{color:var(--ac2)}
 <div>
 <p>A hand-off that passes comes back to the leader with a summary of up to 1,500 characters, the list of files changed, and the diff itself when it's under 4,000 characters, so it can be reviewed without opening every file. The leader fixes anything that's off, or hands it back.</p>
 <p>Before a request counts as done, Starwright sends the leader back over it. It lists each thing you asked for (or each step of the plan you approved), looks at it in the project, does what was missed, and ends with a list: ✅ done, 🔧 fixed now, ⚠️ not done and why. This works the same whoever leads.</p>
-<p>The leader's own changes get the same checks as a hand-off. When Claude leads, there's also a second opinion: Codex reviews the diff between the before and after snapshots. The finished message is held back while that happens. Codex also looks for anything you asked for that's missing. If it finds real problems, Claude is asked to fix them in the same turn, so you see one finished result.</p>
+<p>The leader's own changes get the same checks as a hand-off. Then comes a second opinion: a different agent, which can only look, reviews the diff between the before and after snapshots. It looks for bugs, security problems and anything you asked for that's missing. If it finds real problems, the leader is asked to fix them before the request is done.</p>
+<p>Codex reviews first, then Claude, then an API model. The local model can be added in Settings, for when nobody else can. No agent reviews its own work.</p>
 </div>
 <aside><b>When the look back is skipped</b>
 <ul>
@@ -325,15 +326,15 @@ a{color:var(--ac2)}
 <li>Nothing in the project changed.</li>
 <li>It's switched off in Settings.</li>
 </ul>
-<b>When Codex's review is skipped</b>
+<b>When the second opinion is skipped</b>
 <ul>
-<li>Quick requests.</li>
-<li>Another agent leads.</li>
-<li>Codex's plan under 15% left, to save it for real work.</li>
-<li>Codex isn't signed in, or is being updated.</li>
+<li>Quick requests and small changes.</li>
+<li>Codex built all of it for Claude, which has already looked it over.</li>
+<li>No other agent can: not set up, at Off in the equalizer, or under 15% of its plan or monthly limit left.</li>
+<li>It's switched off in Settings.</li>
 </ul>
 <p>The usage report says whether each request was reviewed and, if not, why.</p></aside>
-<p class="src">Code: <code>review/reviewFlow.ts</code>, <code>review/codexReview.ts</code>, <code>shared/requestCheck.ts</code>, <code>delegation/diffDigest.ts</code></p>
+<p class="src">Code: <code>review/reviewFlow.ts</code>, <code>review/reviewer.ts</code>, <code>review/secondOpinion.ts</code>, <code>shared/requestCheck.ts</code>, <code>delegation/diffDigest.ts</code></p>
 </article>
 
 <article class="step" id="step-9">
@@ -369,7 +370,7 @@ a{color:var(--ac2)}
 <tr><td>Runs through</td><td>The Claude Agent SDK, one long session per project</td><td><code>codex exec</code>, a session that starts fresh every few requests</td><td>Starwright's own agent</td><td>Starwright's own agent</td></tr>
 <tr><td>Request sized by</td><td>Haiku, or the model on your PC if Haiku can't run</td><td>The model on your PC</td><td>The model on your PC</td><td>The model on your PC</td></tr>
 <tr><td>Model used</td><td>Chosen by size, up to the one you picked</td><td>The one in Settings</td><td>The one in Settings, or the team agent's</td><td>The one in Settings, or the team agent's</td></tr>
-<tr><td>Second opinion on its own changes</td><td>Codex reviews them</td><td>None yet</td><td>None yet</td><td>None yet</td></tr>
+<tr><td>Second opinion on its own changes</td><td>Codex, or else an API model</td><td>Claude, or else an API model</td><td>Codex, or else Claude</td><td>Codex, or else Claude or an API model</td></tr>
 <tr><td>Browser testing</td><td>Yes</td><td>Yes</td><td>No</td><td>No</td></tr>
 <tr><td>Scanned PDFs</td><td>In Build and Plan</td><td>No</td><td>No</td><td>No</td></tr>
 </tbody>
@@ -508,7 +509,7 @@ const N=[
 {id:'leader',x:235,y:316,w:340,h:80,t:'The leader',s:'whichever agent you pick',lead:1,d:'Claude, Codex, the API model, the local model or one of your team, picked under Who leads in the equalizer, for every project or only one. It reads the project memory, plans, builds what it should do itself, hands the rest to the others, and goes back over your request before it counts as done. In Plan mode Starwright blocks its writes. If your pick can’t lead right now, another agent does and the chat says so.',src:'orchestrator/leader.ts, orchestrator/session.ts, orchestrator/takeover.ts, orchestrator/planGuard.ts'},
 {id:'router',x:235,y:414,w:340,h:56,t:'Router',s:'equalizer, plan left, track record',d:'Puts the helpers in order for this task: your equalizer faders, how much each plan has left, how hard the task is, and each agent’s track record at this kind of work. The API model near its monthly spending limit gets only work no one else can take.',src:'delegation/codexTool.ts, shared/balance.ts, delegation/trackRecord.ts'},
 {id:'claude',x:645,y:240,w:200,h:50,t:'Claude',s:'leads until you change it',d:'On your Claude plan, through the Claude Agent SDK. Leads by default. With another leader, it’s handed pieces like the others: first in line for hard work, last for simple work. At Off, it does nothing at all.',src:'orchestrator/session.ts, delegation/claudeRun.ts'},
-{id:'codex',x:645,y:296,w:200,h:50,t:'Codex',s:'harder work, reviews',d:'On your ChatGPT plan. Leads if you pick it, takes harder hand-offs, and reviews Claude’s own changes when Claude leads. First in line to take over when Claude’s plan runs out.',src:'cli/codexExec.ts, orchestrator/takeover.ts'},
+{id:'codex',x:645,y:296,w:200,h:50,t:'Codex',s:'harder work, reviews',d:'On your ChatGPT plan. Leads if you pick it, takes harder hand-offs, and is first in line to review what another leader did. First in line to take over when Claude’s plan runs out.',src:'cli/codexExec.ts, orchestrator/takeover.ts'},
 {id:'api',x:645,y:352,w:200,h:50,t:'API model',s:'any AI service, your key',d:'Optional, paid per use within your spending limits. Starwright’s own agent on a model at OpenRouter or another service: leads, takes hand-offs, and can run the background memory jobs. You can set up several as a team. Starwright carries out each of its actions and refuses anything it doesn’t allow.',src:'local/localAgent.ts, api/apiService.ts, guard/commandPolicy.ts'},
 {id:'local',x:645,y:408,w:200,h:50,t:'Local model',s:'on your computer, free',d:'Optional. Runs free on a model such as Qwen, in LM Studio or llama.cpp, on this PC or another over Tailscale. Leads if you pick it, takes simple and moderate hand-offs, and gives a second opinion on how big a request is. As a helper, it’s sent back to fix failures up to three times.',src:'local/localAgent.ts, cli/lmStudio.ts, cli/llamaCpp.ts'},
 {id:'checks',x:875,y:240,w:285,h:218,t:'Checks',s:'syntax, JSON, npm test',d:'Every hand-off’s result is checked: script syntax, JSON and the project’s own tests. A failure undoes that agent’s changes and the next agent in line gets the task with the reason. What passes goes back to the leader with the files changed and a short diff.',src:'review/checks.ts, delegation/leftovers.ts',extra:['failed: undo,','next agent tries']},
@@ -524,7 +525,7 @@ const S=[
 {t:'A piece is handed off',b:'For self-contained work the leader calls run_subtask. The router orders the other agents by your equalizer, what each plan has left and their track records.',n:['router'],e:['e-sub']},
 {t:'Another agent does the work',b:'It gets your own words, what you attached, the brief and the key facts, and runs behind Starwright’s guards.',n:['claude','codex','api','local','guards'],e:['e-f1','e-f2','e-f3','e-f4']},
 {t:'The result is checked',b:'Syntax, JSON and the project’s tests. On a failure the changes are undone and the next agent tries. If no one is left, the leader does it itself.',n:['checks'],e:['e-h1','e-h2','e-h3','e-h4']},
-{t:'Checked against your request',b:'What passed comes back to the leader with the files changed and a short diff. Before the request counts as done, the leader goes back over what you asked for, point by point. When Claude leads, Codex reviews the changes Claude made itself.',n:['leader','codex','checks'],e:['e-ret']},
+{t:'Checked against your request',b:'What passed comes back to the leader with the files changed and a short diff. Before the request counts as done, the leader goes back over what you asked for, point by point. Then a different agent reviews the changes.',n:['leader','codex','checks'],e:['e-ret']},
 {t:'It lands',b:'The change becomes a checkpoint you can undo. What was learned is saved to memory, the project can back up to GitHub, and your phone is alerted if anything waits for you.',n:['project','memory','guards'],e:['e-prj','e-mem']}
 ];
 const NS='http://www.w3.org/2000/svg';

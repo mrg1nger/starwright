@@ -141,8 +141,9 @@ export type VibeEvent =
   /** Smart model switching picked a model for this message. */
   | { type: 'route'; label: string; reason: string; detail?: string }
   /** Codex started reviewing the changes Claude just made. */
-  | { type: 'review_started' }
-  | { type: 'review_result'; ok: boolean; summary: string; findings: ReviewFinding[]; fixing: boolean }
+  /** by: who reviews; of: whose changes (in chats from before 0.66: Codex, and Claude's). */
+  | { type: 'review_started'; by?: string; of?: string }
+  | { type: 'review_result'; by?: string; of?: string; ok: boolean; summary: string; findings: ReviewFinding[]; fixing: boolean }
   /** The leader was asked to go back over the request, point by point, before it counts as done. */
   | { type: 'request_check' }
   /** A secret key was written into a project file. */
@@ -942,8 +943,10 @@ export interface AppSettings {
   exportAgentsFile: boolean
   /** Let smart switching go above the chosen model (to Opus) for complex requests. Off: the chosen model is a ceiling. */
   stepUpForComplex: boolean
-  /** Have Codex review Claude's code changes after each request. */
+  /** A second opinion: another agent than the one that led reviews a request's changes. (Only Codex reviewing Claude up to 0.65, hence the name.) */
   codexReview: boolean
+  /** The local model may give it, when nobody else can. */
+  reviewLocal: boolean
   /** Run the automatic checks (script syntax, JSON, npm test) after Claude changes code itself, and have Claude fix a failure. */
   checkClaude: boolean
   /** Before a request counts as done, whoever led it checks the work against it, point by point. */

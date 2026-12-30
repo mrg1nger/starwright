@@ -4,16 +4,14 @@ import { changeStats, takeSnapshot } from '../git/snapshots'
 import { CODE_FILE, verifyChanges } from './checks'
 import { getSettings } from '../settings/store'
 import { requestCheckPrompt, worthChecking } from '@shared/requestCheck'
-import { peekUsage, percentLeft } from '../usage/usage'
-import { changesBetween, fixPrompt, reviewChanges } from './codexReview'
+import { startName } from '@shared/leader'
+import { changesBetween, fixPrompt } from './codexReview'
+import { pickReviewer, runReview, seriousOf } from './reviewer'
 import { scanDiff } from '../secrets/leakScan'
-import { secretValues } from '../secrets/vault'
+import { maskProjectSecrets, secretValues } from '../secrets/vault'
 import { memoryDb } from '../memory/paths'
 import { settleRedone } from '../delegation/redone'
 import { handoffAgentsSince, recordReview, routeOf, setReviewFixResult, type WorkRoute, handoffModelsSince } from '../memory/store'
-
-/** Below this share of Codex plan left, skip reviews to save it for real work. */
-const CODEX_REVIEW_MIN_LEFT = 15
 
 interface TurnContext {
   projectPath: string
@@ -86,6 +84,7 @@ export function beginTurn(
   context: Pick<TurnContext, 'projectPath' | 'request' | 'asked' | 'snapshot' | 'snapshotError' | 'skipReview'>
 ): void {
   turns.get(projectId)?.abort?.abort()
+  reviewNotes.delete(projectId)
   turns.set(projectId, { ...context, phase: 'main', hadError: false, claudeEdited: false, startedAt: new Date().toISOString() })
 }
 
@@ -97,6 +96,20 @@ export function takeReviewNote(projectId: string): string | null {
   const note = reviewNotes.get(projectId) ?? null
   reviewNotes.delete(projectId)
   return note
+}
+
+/** Said by secondOpinion.ts, for a request another agent led. */
+export function noteReview(projectId: string, note: string): void {
+  reviewNotes.set(projectId, note)
+}
+
+/** "Skip review" for a review that isn't of Claude's work. Returns how to take it back. */
+const skips = new Map<string, () => void>()
+export function onSkipReview(projectId: string, skip: () => void): () => void {
+  skips.set(projectId, skip)
+  return () => {
+    if (skips.get(projectId) === skip) skips.delete(projectId)
+  }
 }
 
 /** Who built a request's changes: Claude for its own edits, and the agents of its hand-offs (from their records). */
@@ -132,19 +145,10 @@ function settle(projectId: string, turn: TurnContext): void {
   })
 }
 
-/** Why Codex can't review right now, or null when it can. */
-export function reviewBlocked(): string | null {
-  if (!getSettings().codexReview) return 'skipped: reviews switched off'
-  const codex = peekUsage('codex')
-  if (codex?.status === 'error') return "skipped: Codex not available" // not installed or not logged in
-  const left = percentLeft(codex)
-  return left === undefined || left >= CODEX_REVIEW_MIN_LEFT ? null : 'skipped: Codex plan nearly used up'
-}
-
 /**
  * Sits between a Claude session's events and the UI. When Claude finishes a
- * request that changed code, the turn_complete is held back while Codex
- * reviews the change; if Codex finds real problems, Claude is asked to fix
+ * request that changed code, the turn_complete is held back while another agent
+ * (pickReviewer) reviews the change; if it finds real problems, Claude is asked to fix
  * them in the same turn, so the user sees one finished result.
  */
 export function handleSessionEvent(
@@ -261,9 +265,12 @@ export function handleSessionEvent(
             ? 'skipped: Codex built it'
             : session.isDead()
               ? 'skipped: session ended'
-              : reviewBlocked()
+              : !getSettings().codexReview
+                ? 'skipped: reviews switched off'
+                : null
   const wantReview = turn.phase === 'main' && !skipped
-  if (skipped) reviewNotes.set(projectId, skipped)
+  // Another agent led it: its own review (secondOpinion.ts) has said how that went.
+  if (skipped && !(turn.skipReview && reviewNotes.has(projectId))) reviewNotes.set(projectId, skipped)
   const fixRound = turn.phase === 'fixing'
 
   turn.phase = 'reviewing'
@@ -281,12 +288,13 @@ export function handleSessionEvent(
     abort.abort()
     if (reviewStarted) {
       reviewNotes.set(projectId, 'skipped by the user')
-      forward({ type: 'review_result', ok: false, summary: 'Review skipped.', findings: [], fixing: false })
+      forward({ type: 'review_result', ok: false, by, of: 'Claude', summary: 'Review skipped.', findings: [], fixing: false })
     }
     finish()
   }
 
   let reviewStarted = false
+  let by = ''
   void (async () => {
     try {
       const after = await takeSnapshot(turn.projectPath, `after: ${turn.request}`)
@@ -311,33 +319,40 @@ export function handleSessionEvent(
       if (wantReview && !diff.trim()) reviewNotes.set(projectId, 'no changes')
       if (!wantReview || !diff.trim() || abort.signal.aborted) return finish()
 
+      const reviewer = await pickReviewer(projectId, { route: 'claude' })
+      if (finished || abort.signal.aborted) return
+      if ('skipped' in reviewer) {
+        reviewNotes.set(projectId, reviewer.skipped)
+        return finish()
+      }
+      by = reviewer.name
       reviewStarted = true
-      forward({ type: 'review_started' })
-      const review = await reviewChanges(turn.projectPath, diff, turn.asked ?? turn.request, abort.signal, projectId)
+      forward({ type: 'review_started', by, of: 'Claude' })
+      const review = await runReview(reviewer, { projectId, projectPath: turn.projectPath, diff, request: turn.asked ?? turn.request, by: 'Claude', signal: abort.signal })
       if (finished || abort.signal.aborted) return
 
-      const serious = review.findings.filter((f) => f.severity !== 'low')
+      const serious = seriousOf(review.findings)
       reviewNotes.set(projectId, 'reviewed')
       try {
         turn.reviewId = recordReview(memoryDb(), {
           projectId,
-          reviewer: 'codex',
+          reviewer: reviewer.route,
           builtBy: builders.length ? builders : ['claude'],
           builtModels: modelsOf(projectId, turn),
-          findings: review.findings
+          findings: maskProjectSecrets(projectId, review.findings)
         })
       } catch (err) {
         console.warn('Recording the review failed:', (err as Error).message)
       }
       const fixing = serious.length > 0 && !session.isDead()
-      forward({ type: 'review_result', ok: true, summary: review.summary, findings: review.findings, fixing })
+      forward({ type: 'review_result', ok: true, by, of: 'Claude', summary: review.summary, findings: review.findings, fixing })
       if (!fixing) return finish()
 
       // Claude's fix turn ends with its own turn_complete; in the 'fixing'
       // phase that gets the leak check but no second review.
       turn.phase = 'fixing'
       turn.finishNow = undefined
-      session.send(fixPrompt(serious))
+      session.send(fixPrompt(serious, by))
     } catch (err) {
       if (finished || abort.signal.aborted) return
       if (!reviewStarted) return finish() // only the leak check failed; nothing to report
@@ -345,7 +360,9 @@ export function handleSessionEvent(
       forward({
         type: 'review_result',
         ok: false,
-        summary: `Codex couldn't review this change: ${(err as Error).message}`,
+        by,
+        of: 'Claude',
+        summary: `${startName(by)} couldn't review this change: ${(err as Error).message}`,
         findings: [],
         fixing: false
       })
@@ -356,6 +373,11 @@ export function handleSessionEvent(
 
 /** The user chose not to wait for the review. Returns false if no review was running. */
 export function skipReview(projectId: string): boolean {
+  const other = skips.get(projectId)
+  if (other) {
+    other()
+    return true
+  }
   const finishNow = turns.get(projectId)?.finishNow
   finishNow?.()
   return !!finishNow

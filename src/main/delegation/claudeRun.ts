@@ -17,6 +17,7 @@ import { countsFromSdkResult, type TokenCounts } from '../usage/tokens'
 
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const LOOK_TOOLS = ['Read', 'Glob', 'Grep']
 const NOT_FOR_A_HELPER = ['Agent', 'Task', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'Skill', 'SendMessage']
 
 export interface ClaudeRunArgs {
@@ -26,6 +27,8 @@ export interface ClaudeRunArgs {
   timeoutMs: number
   signal?: AbortSignal
   goNutz: boolean
+  /** Only looking (a review): it can read and search the project, nothing else. */
+  readOnly?: boolean
   /** The project's secrets and the private temp folder, on top of the environment. */
   env?: Record<string, string | undefined>
   /** Alias or model id; omitted means the account's default. */
@@ -59,9 +62,10 @@ const under = (path: string, folder: string): boolean => {
 export async function claudeToolDanger(
   tool: string,
   input: Record<string, unknown>,
-  run: Pick<ClaudeRunArgs, 'cwd' | 'goNutz' | 'images' | 'ask'>,
+  run: Pick<ClaudeRunArgs, 'cwd' | 'goNutz' | 'images' | 'ask' | 'readOnly'>,
   dataPath: string
 ): Promise<string | null> {
+  if (run.readOnly && !LOOK_TOOLS.includes(tool)) return 'anything but reading the project'
   if (SHELL_TOOLS.has(tool)) {
     const command = String(input.command ?? '')
     const danger = commandDanger(command, { projectPath: run.cwd, goNutz: run.goNutz, dataPaths: [dataPath] })
@@ -128,7 +132,8 @@ export async function runClaudeTask(args: ClaudeRunArgs): Promise<ClaudeRunResul
         abortController: abort,
         model: args.model,
         env: { ...process.env, ...args.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
-        permissionMode: 'acceptEdits',
+        permissionMode: args.readOnly ? 'default' : 'acceptEdits',
+        ...(args.readOnly ? { tools: LOOK_TOOLS } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         disallowedTools: [...NOT_IN_STARWRIGHT, ...NOT_FOR_A_HELPER, ...(args.web ? [] : ['WebSearch', 'WebFetch'])],
         strictMcpConfig: true,

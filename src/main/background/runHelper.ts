@@ -15,8 +15,8 @@ import { chooseRoutes, helperAvailability, recentHandoffUse } from '../orchestra
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { fadersOf, workModeOf } from '@shared/balance'
 import type { BackgroundAgent, ReviewFinding } from '@shared/types'
-import { reviewChanges } from '../review/codexReview'
-import { reviewBlocked } from '../review/reviewFlow'
+import { startName } from '@shared/leader'
+import { pickReviewer, runReview, seriousOf } from '../review/reviewer'
 import type { HelperRun } from './backgroundJobs'
 
 /** Longest a background to-do may run. */
@@ -108,23 +108,23 @@ function findingLines(findings: ReviewFinding[]): string {
 }
 
 /**
- * Codex reviews a background to-do's work in the copy, as it reviews Claude's: never its own (Codex's
- * background work isn't reviewed), and not when reviews are off or Codex's plan is nearly used up. Real
+ * Another agent reviews a background to-do's work in the copy, as with any request: not when reviews
+ * are off or nobody else is available. Real
  * problems (high or medium) go back to the helper for one round before the work comes in.
  */
 export async function reviewBackground(job: HelperRun, diff: string): Promise<{ note: string; fix?: string }> {
-  if (job.agent === 'codex') return { note: 'Not reviewed: Codex did it, and no agent reviews its own work.' }
-  const blocked = reviewBlocked()
-  if (blocked) return { note: `Not reviewed (${blocked.replace(/^skipped: /, '')}).` }
   if (!diff.trim()) return { note: 'Nothing to review.' }
-  const result = await reviewChanges(job.folder, diff, job.text, job.signal, job.projectId, 'the API model')
-  const serious = result.findings.filter((f) => f.severity === 'high' || f.severity === 'medium')
+  const reviewer = await pickReviewer(job.projectId, { route: job.agent })
+  if ('skipped' in reviewer) return { note: `Not reviewed (${reviewer.skipped.replace(/^skipped: /, '')}).` }
+  const who = startName(reviewer.name)
+  const result = await runReview(reviewer, { projectId: job.projectId, projectPath: job.folder, diff, request: job.text, by: job.agent === 'codex' ? 'Codex' : 'the API model', signal: job.signal })
+  const serious = seriousOf(result.findings)
   const count = result.findings.length
   const found = count ? `\nFound ${count} issue${count === 1 ? '' : 's'}:\n${findingLines(result.findings)}` : ''
-  const note = `Codex reviewed it: ${result.summary}${found}`
+  const note = `${who} reviewed it: ${result.summary}${found}`
   if (!serious.length) return { note }
   return {
     note,
-    fix: `Codex reviewed what you just did for the to-do "${job.text}" and flagged the problems below. Check each against the code: fix the real ones, and for any you believe are false alarms, say so in one line with the reason. Then report briefly what you changed. The same rules as before apply (no installs, no commits).\n\n${findingLines(serious)}`
+    fix: `${who} reviewed what you just did for the to-do "${job.text}" and flagged the problems below. Check each against the code: fix the real ones, and for any you believe are false alarms, say so in one line with the reason. Then report briefly what you changed. The same rules as before apply (no installs, no commits).\n\n${findingLines(serious)}`
   }
 }

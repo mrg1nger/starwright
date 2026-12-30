@@ -16,6 +16,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { deflateSync } from 'node:zlib'
+import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -1843,18 +1844,39 @@ try {
   await step('a big request gets "Plan it first?" when Codex leads too, and Codex makes the plan', async () => {
     const before = await evaluate(`window.vibe.settings.get().then((s) => ({ leader: s.leader, workMode: s.workMode, workFaders: s.workFaders }))`)
     await evaluate(`window.vibe.settings.update({ leader: 'codex' })`)
+    const shopNow = readFileSync(join(project, 'shop.js'), 'utf-8') // earlier steps may have changed it
     try {
       // Not send(): the offer comes before the request could be seen running.
       await fill('textarea.chat-input', 'Turn this into a full online shop with customer accounts, a basket, card payments and an admin area.')
       await evaluate(`document.querySelector('textarea.chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)
       await waitFor(`!!document.querySelector('.plan-suggestion .plan-approve:not([disabled])')`, 'the offer to plan it first', 30_000)
       await shot('plan-first-codex-leads')
-      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== originalShop) throw new Error('something was built before the answer')
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== shopNow) throw new Error('something was built before the answer')
       await click('Plan it', '.plan-suggestion .plan-approve')
+      const answers = new DatabaseSync(join(data, 'memory.db'), { readOnly: true })
+      const answer = answers.prepare('SELECT answer, text FROM plan_answers ORDER BY id DESC LIMIT 1').get()
+      answers.close()
+      if (answer?.answer !== 'plan' || !/online shop/.test(answer.text)) throw new Error(`the answer was not kept: ${JSON.stringify(answer)}`)
       await waitFor(`!!document.querySelector('.plan-card-pending')`, "Codex's plan", 400_000)
-      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== originalShop) throw new Error('shop.js changed while planning')
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== shopNow) throw new Error('shop.js changed while planning')
       await click('Cancel', '.plan-card-pending button')
       await waitFor(`!document.querySelector('.plan-card-pending')`, 'the plan cancelled', 10_000)
+    } finally {
+      await evaluate(`window.vibe.settings.update(${JSON.stringify(before)})`)
+    }
+  })
+
+  await step('Codex leads, and Claude gives the second opinion', async () => {
+    const before = await evaluate(`window.vibe.settings.get().then((s) => ({ leader: s.leader, planBigRequests: s.planBigRequests }))`)
+    await evaluate(`window.vibe.settings.update({ leader: 'codex', planBigRequests: 'off' })`)
+    try {
+      await send('Add a file discount.js that exports a function discounted(price, percent) giving the price after that discount, and a file discount.test.js that tests it with node:test, including 0 and 100 percent.')
+      await waitFor(`/Claude (is double-checking Codex|double-checked|found \\d+ issue)/.test([...document.querySelectorAll('.review-card')].at(-1)?.innerText ?? '')`, "Claude's review of Codex's work", 400_000)
+      await idle(400_000)
+      const review = await evaluate(`[...document.querySelectorAll('.review-card')].at(-1).innerText`)
+      if (!/Claude (double-checked|found \d+ issue)/.test(review)) throw new Error(`no result: ${review}`)
+      await shot('second-opinion-codex-leads')
+      if (!existsSync(join(project, 'discount.js'))) throw new Error('discount.js is missing')
     } finally {
       await evaluate(`window.vibe.settings.update(${JSON.stringify(before)})`)
     }

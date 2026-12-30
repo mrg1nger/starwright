@@ -86,7 +86,7 @@ function WorkMeters({ days = 7 }: { days?: number }) {
       </ul>
       <small className="memory-hint">
         Bars: each one's share of the building (Claude editing files itself, or a hand-off it carried out). Hover a row for
-        the detail. Quality is recorded from 0.13.0 on (hand-offs whose checks failed, what Codex's reviews found) and from 0.14.0
+        the detail. Quality is recorded from 0.13.0 on (hand-offs whose checks failed, what reviews found) and from 0.14.0
         on (hand-offs redone, fixes that still failed, and your reactions: Undo, or saying a result was wrong).
       </small>
     </div>

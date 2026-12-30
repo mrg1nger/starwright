@@ -41,6 +41,7 @@ const DEFAULTS: AppSettings = {
   exportAgentsFile: false,
   stepUpForComplex: false,
   codexReview: true,
+  reviewLocal: false,
   checkClaude: true,
   checkRequest: true,
   apiHandoffs: true,

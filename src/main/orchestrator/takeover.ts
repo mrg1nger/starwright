@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import { existsSync } from 'fs'
-import type { VibeEvent } from '@shared/types'
+import type { DelegationActivity, VibeEvent } from '@shared/types'
 import { codexNeverStarted, codexReport, runCodexExec } from '../cli/codexExec'
 import { changeStats, takeSnapshot, type FileChange } from '../git/snapshots'
 import { handoffContext } from '../memory/context'
@@ -12,6 +12,7 @@ import { getSettings } from '../settings/store'
 import { workSettingsFor } from '../projects/work'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { apiReady } from './routing'
+import { secondOpinion } from '../review/secondOpinion'
 import { claudeAtZero, fadersOf, localOnly } from '@shared/balance'
 import { startHandOffServer, type HandOffServer } from '../delegation/handOffServer'
 import { agentSecretEnv, helperSecretsNote } from '../secrets/vault'
@@ -174,6 +175,7 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
     friendlyLabel: 'Codex is handling your request'
   })
 
+  const startedAt = new Date().toISOString()
   const handoffId = attempt(() => startHandoff(memoryDb(), projectId, 'codex', prompt, req.text))
   const before = await takeSnapshot(projectPath, 'before takeover').catch(() => undefined)
   let status: 'done' | 'error' | 'stopped' = 'error'
@@ -320,6 +322,23 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
         text: [report, checks && !checksOk ? `Automatic checks found a problem: ${checks}` : ''].filter(Boolean).join('\n\n'),
         partial: false
       })
+      if (status === 'done' && changes?.length && before && result.threadId) {
+        const threadId = result.threadId
+        const fixed = await secondOpinion({
+          projectId, projectPath, request: req.text, leader: { route: 'codex' }, before, startedAt, signal, emit,
+          fix: (found) =>
+            fixRound(req, DELEGATION_TOOL_NAME, 'Codex', async () => {
+              const third = await run(threadId, found)
+              const more = countsFromCodexEvents(third.events)
+              recordUsage(projectId, 'takeover', 'codex', more)
+              emit({ type: 'usage', steps: more.steps, fresh: more.fresh, cached: more.cached, output: more.output, model: more.model })
+              const thread = threads.get(projectId)
+              if (thread) thread.tokens += more.fresh + more.cached
+              return { ok: third.exitCode === 0, text: codexReport(third) }
+            })
+        })
+        if (fixed) changes = fixed
+      }
     }
   } catch (err) {
     if (signal.aborted) {
@@ -358,6 +377,27 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
     }
   }
   if (passOn) await runOwnAgentTakeover(req, passOn, { after: 'Codex is out too' })
+}
+
+/** The leader dealing with what the second opinion found: a card of its own in the chat, then what it says. False: it couldn't. */
+async function fixRound(req: TakeoverRequest, tool: string, who: string, run: () => Promise<{ ok: boolean; text: string }>): Promise<boolean> {
+  const { emit, signal } = req
+  const toolUseId = `takeover-fix-${Date.now()}`
+  emit({ type: 'tool_call', toolUseId, name: tool, input: { prompt: 'Fix what the review found' }, friendlyLabel: `${who} is fixing what the review found` })
+  try {
+    const { ok, text } = await run()
+    if (signal.aborted) throw new Error('Stopped by the user.')
+    emit({ type: 'tool_result', toolUseId, ok, summary: text.slice(0, 300), raw: null })
+    emit({ type: 'assistant_text', text: ok ? text : `${who} couldn't finish fixing what the review found. ${text}`, partial: false })
+    return ok
+  } catch (err) {
+    const stopped = signal.aborted
+    const why = stopped ? 'Stopped.' : (err as Error).message
+    emit({ type: 'tool_result', toolUseId, ok: false, summary: why, raw: null })
+    if (stopped) emit({ type: 'stopped' })
+    else emit({ type: 'assistant_text', text: `${who} couldn't fix what the review found: ${why}`, partial: false })
+    return false
+  }
 }
 
 /** Hand-offs for an agent leading this request: each one shows in the chat as its own card, as Claude's do. */
@@ -439,6 +479,7 @@ async function runOwnAgentTakeover(
     input: { prompt: req.text },
     friendlyLabel: after ? `${Who} is handling your request (${after})` : `${Who} is handling your request`
   })
+  const startedAt = new Date().toISOString()
   const handoffId = attempt(() => startHandoff(memoryDb(), projectId, via, prompt, req.text, { member: member?.name }))
   const before = await takeSnapshot(projectPath, 'before takeover').catch(() => undefined)
   let status: 'done' | 'error' | 'stopped' = 'error'
@@ -455,10 +496,28 @@ async function runOwnAgentTakeover(
     const spend = { usd: 0 }
     const delegation = leaderDelegation(req, { name: who, route: via, member, spend, limit: its.apiTaskLimit })
     const note = leadingNote(await delegation.helpers().catch(() => ({ codex: false, api: false, local: false, team: [] })))
-    const result = await runLocalAgent({
+    const base = {
       settings: its,
       ...(member ? { name: member.name } : {}),
       spend,
+      via,
+      lead: true,
+      extensions,
+      ask: req.ask ? (command: string) => req.ask!(Who, command) : undefined,
+      cwd: projectPath,
+      env: attempt(() => agentSecretEnv(projectId)),
+      temp: helperTempEnv(projectId),
+      goNutz: req.unsandboxed,
+      signal,
+      timeoutMs: LOCAL_TAKEOVER_MS,
+      // Only the local model's speed depends on this computer.
+      scaleToSpeed: via === 'local',
+      recall: (query: string) => localRecall(projectId, query),
+      documents: localDocuments(projectId),
+      onActivity: (activity: DelegationActivity) => emit({ type: 'delegation_activity', activity })
+    }
+    const result = await runLocalAgent({
+      ...base,
       ...(note ? { handOff: { note, run: delegation.run } } : {}),
       task: [
         `Key facts:\n${attempt(() => keyFactsBlock(memoryDb(), projectId)) ?? '(none yet)'}`,
@@ -473,23 +532,8 @@ async function runOwnAgentTakeover(
       ]
         .filter(Boolean)
         .join('\n\n'),
-      via,
-      lead: true,
       ...(getSettings().checkRequest !== false && worthChecking(req.text) ? { requestCheck: requestCheckPrompt(req.text, false) } : {}),
-      commandJob: isCommandJob(prompt),
-      extensions,
-      ask: req.ask ? (command) => req.ask!(Who, command) : undefined,
-      cwd: projectPath,
-      env: attempt(() => agentSecretEnv(projectId)),
-      temp: helperTempEnv(projectId),
-      goNutz: req.unsandboxed,
-      signal,
-      timeoutMs: LOCAL_TAKEOVER_MS,
-      // Only the local model's speed depends on this computer.
-      scaleToSpeed: via === 'local',
-      recall: (query) => localRecall(projectId, query),
-      documents: localDocuments(projectId),
-      onActivity: (activity) => emit({ type: 'delegation_activity', activity })
+      commandJob: isCommandJob(prompt)
     })
     recordUsage(projectId, 'takeover', via === 'api' ? 'api' : 'lmstudio', result.usage)
     if (signal.aborted) throw new Error('Stopped by the user.')
@@ -509,6 +553,31 @@ async function runOwnAgentTakeover(
     passOn = via === 'api' && !result.ok && !result.usage.steps && !changes?.length && (await localReady(projectId))
     emit({ type: 'tool_result', toolUseId, ok: result.ok, summary: report.slice(0, 300), raw: null })
     if (!passOn) emit({ type: 'assistant_text', text: result.ok ? report : `${Who} couldn't finish this. ${report}`, partial: false })
+    if (result.ok && changes?.length && before) {
+      const files = changes.map((c) => c.path)
+      const fixed = await secondOpinion({
+        projectId, projectPath, request: req.text, leader: { route: via, member }, before, startedAt, signal, emit,
+        fix: (found) =>
+          fixRound(req, OWN_TOOL_NAMES[via], Who, async () => {
+            // A run of its own: it doesn't remember the work, so it's told what that was.
+            const again = await runLocalAgent({
+              ...base,
+              task: [
+                `Key facts:\n${attempt(() => keyFactsBlock(memoryDb(), projectId)) ?? '(none yet)'}`,
+                attempt(() => helperSecretsNote(projectId)),
+                `You just did this request of the user's (it's already in the project; don't start it again):\n${prompt}`,
+                `Files you changed: ${files.slice(0, 40).join(', ')}${files.length > 40 ? ` and ${files.length - 40} more` : ''}`,
+                found
+              ]
+                .filter(Boolean)
+                .join('\n\n')
+            })
+            recordUsage(projectId, 'takeover', via === 'api' ? 'api' : 'lmstudio', again.usage)
+            return { ok: again.ok, text: [again.ok ? '' : again.error, again.text].filter(Boolean).join('\n\n') || '(No report.)' }
+          })
+      })
+      if (fixed) changes = fixed
+    }
   } catch (err) {
     if (signal.aborted) {
       status = 'stopped'

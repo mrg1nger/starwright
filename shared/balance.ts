@@ -85,7 +85,7 @@ export const FADER_LABELS = ['Off', 'Rarely', 'Sometimes', 'Often', 'First choic
 
 export const FADER_HELP: Record<WorkRoute, string> = {
   claude: 'How much Claude builds. When it leads, it plans and reviews too; with another agent leading, this is how much of the work it\'s handed. At Off, no request or background job uses Claude, and the leader is whoever you picked, or else the highest of the others.',
-  codex: 'Hand-offs to Codex: any difficulty, and it reviews Claude\'s work.',
+  codex: 'Hand-offs to Codex: any difficulty. It\'s also first in line to review what another agent built.',
   api: 'Hand-offs to the API model: Starwright\'s own agent on the AI service you gave a key for (Settings → Models). Costs money per use, within your spending limits.',
   local: 'Hand-offs to the local model (free, on LM Studio or llama.cpp): simple, clearly specified parts only, never hard work.'
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { startName } from '@shared/leader'
 import { DOCUMENT_ACCEPT, isPicture, PICTURE_TYPES } from '@shared/attachments'
 import type { PlanStep } from '@shared/plan'
 import { teamOf } from '@shared/team'
@@ -121,6 +122,8 @@ type ChatItem =
       summary?: string
       findings?: ReviewFinding[]
       fixing?: boolean
+      by?: string
+      of?: string
     }
 
 const DELEGATION_TOOL_NAME = 'mcp__vibe_tools__run_codex_subtask'
@@ -683,7 +686,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             if (!isReplay) setLeaks(event.leaks)
             return prev
           case 'review_started':
-            return [...prev, { kind: 'review', status: 'running' }]
+            return [...prev, { kind: 'review', status: 'running', by: event.by, of: event.of }]
           case 'request_check':
             return [...prev, { kind: 'notice', text: '☑️ Checking the work against your request, point by point…' }]
           case 'checks': {
@@ -711,7 +714,9 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               status: event.ok ? 'done' : 'error',
               summary: event.summary,
               findings: event.findings,
-              fixing: event.fixing
+              fixing: event.fixing,
+              by: event.by,
+              of: event.of
             }
             const runningIndex = prev.findLastIndex((item) => item.kind === 'review' && item.status === 'running')
             return runningIndex === -1
@@ -1006,7 +1011,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
       setItems((prev) =>
         prev.map((item) =>
           item.kind === 'review' && item.status === 'running'
-            ? { kind: 'review', status: 'error', summary: 'Codex review was interrupted.' }
+            ? { kind: 'review', status: 'error', summary: 'The review was interrupted.' }
             : item
         )
       )
@@ -1918,7 +1923,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                   <div className={`review-card review-card-${item.status}`}>
                     {item.status === 'running' && (
                       <div className="review-card-header">
-                        <span>🔍 Codex is double-checking Claude’s changes…</span>
+                        <span>🔍 {startName(item.by ?? 'Codex')} is double-checking {item.of ?? 'Claude'}’s changes…</span>
                         <button className="chat-inline-action" onClick={() => window.vibe.chat.skipReview(project.id)}>
                           Skip review
                         </button>
@@ -1930,8 +1935,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                         <div className="review-card-header">
                           <span>
                             {item.findings?.length
-                              ? `🔍 Codex found ${item.findings.length} issue${item.findings.length === 1 ? '' : 's'}${item.fixing ? ' — Claude is fixing them' : ''}`
-                              : '✅ Codex double-checked the changes'}
+                              ? `🔍 ${startName(item.by ?? 'Codex')} found ${item.findings.length} issue${item.findings.length === 1 ? '' : 's'}${item.fixing ? `, and ${item.of ?? 'Claude'} is fixing ${item.findings.length === 1 ? 'it' : 'them'}` : ''}`
+                              : `✅ ${startName(item.by ?? 'Codex')} double-checked the changes`}
                           </span>
                         </div>
                         {item.summary && <p className="review-summary">{item.summary}</p>}
@@ -2079,9 +2084,9 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 {background.status === 'working'
                   ? `is doing "${background.text}" in the background.`
                   : background.status === 'reviewing'
-                    ? `finished "${background.text}"; Codex is reviewing it.`
+                    ? `finished "${background.text}"; another agent is reviewing it.`
                     : background.status === 'fixing'
-                      ? `is fixing what Codex's review found in "${background.text}".`
+                      ? `is fixing what the review found in "${background.text}".`
                   : background.status === 'clash'
                     ? `finished "${background.text}": it clashes with your changes, so choose above.`
                     : background.status === 'bringing'

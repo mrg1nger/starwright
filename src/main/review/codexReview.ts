@@ -36,16 +36,16 @@ export interface ReviewResult {
   findings: ReviewFinding[]
 }
 
-export function reviewPrompt(request: string, diff: string, who = 'Claude'): string {
-  const truncated = diff.length > MAX_DIFF_CHARS
-  return `You are reviewing code changes that another AI coding agent (${who}) just made in this project. You're in a read-only sandbox: read any files you need for context, but don't change anything.
+export function reviewPrompt(request: string, diff: string, who = 'Claude', maxDiff = MAX_DIFF_CHARS): string {
+  const truncated = diff.length > maxDiff
+  return `You are reviewing code changes that another AI coding agent (${who}) just made in this project. You can only look: read any files you need for context, but don't change anything.
 
 What the user asked ${who} for:
 ${request.slice(0, 8000)}
 
 The changes${truncated ? ' (diff truncated; read the files for the rest)' : ''}:
 \`\`\`diff
-${diff.slice(0, MAX_DIFF_CHARS)}
+${diff.slice(0, maxDiff)}
 \`\`\`
 
 Go through what the user asked for point by point: anything asked for that these changes leave out is a finding too (it may already have been there before, so look first). Something a diff can't show (a command run, a deploy, a question answered) isn't missing.
@@ -85,27 +85,50 @@ export async function reviewChanges(
   if (result.exitCode !== 0 && !result.finalMessage) {
     throw new Error(codexFailure(result) ?? `Codex exited with code ${result.exitCode}`)
   }
-  let parsed: ReviewResult
-  try {
-    parsed = JSON.parse(result.finalMessage) as ReviewResult
-  } catch {
-    throw new Error("Codex's review wasn't in the expected format")
-  }
-  return {
-    summary: String(parsed.summary ?? ''),
-    findings: Array.isArray(parsed.findings) ? parsed.findings : []
-  }
+  return parseReview(result.finalMessage)
 }
 
-/** The follow-up message asking Claude to deal with the review. */
-export function fixPrompt(findings: ReviewFinding[]): string {
+const MAX_FINDINGS = 20
+
+/** A reviewer's answer. Only Codex is held to the format, so the others' is found in what they wrote around it. */
+export function parseReview(text: string): ReviewResult {
+  let parsed: { summary?: unknown; findings?: unknown } | undefined
+  // From each "{" to the last "}": the first that reads as an answer.
+  const end = text.lastIndexOf('}') + 1
+  for (let at = text.indexOf('{'), tries = 0; at !== -1 && at < end && tries < 50 && !parsed; at = text.indexOf('{', at + 1), tries++) {
+    try {
+      const value = JSON.parse(text.slice(at, end)) as { summary?: unknown; findings?: unknown }
+      if (Array.isArray(value.findings)) parsed = value
+    } catch {
+      // not from here
+    }
+  }
+  if (!parsed) throw new Error("the review wasn't in the expected format")
+  const findings = (parsed.findings as (Partial<ReviewFinding> | null)[]).flatMap((f): ReviewFinding[] => {
+    if (!f || typeof f !== 'object' || !(f.title || f.detail)) return []
+    const severity = String(f.severity ?? '').toLowerCase()
+    return [
+      {
+        severity: severity === 'high' || severity === 'low' ? severity : 'medium',
+        file: String(f.file ?? ''),
+        line: Number.isInteger(f.line) ? (f.line as number) : null,
+        title: String(f.title || f.detail).slice(0, 300),
+        detail: String(f.detail ?? '').slice(0, 2000)
+      }
+    ]
+  })
+  return { summary: typeof parsed.summary === 'string' ? parsed.summary : '', findings: findings.slice(0, MAX_FINDINGS) }
+}
+
+/** The follow-up message asking whoever led to deal with the review. */
+export function fixPrompt(findings: ReviewFinding[], reviewer = 'Codex'): string {
   const list = findings
     .map(
       (f, i) =>
         `${i + 1}. [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ''}: ${f.title}. ${f.detail}`
     )
     .join('\n')
-  return `[VibeApp note: this message is automatic, not from the user. Codex reviewed the changes you just made and flagged the issues below. Check each against the code: fix the real problems, and for any you believe are false alarms, say so in one line with the reason. Then briefly tell the user what you changed.]
+  return `[VibeApp note: this message is automatic, not from the user. ${reviewer.replace(/^the /, 'The ')} reviewed the changes you just made and flagged the issues below. Check each against the code: fix the real problems, and for any you believe are false alarms, say so in one line with the reason. Then briefly tell the user what you changed.]
 
 ${list}`
 }
