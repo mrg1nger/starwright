@@ -20,7 +20,7 @@ import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
 import { chosenLeader, startName } from '@shared/leader'
 import { SUBTASK_TOOL_NAME } from '@shared/handoff'
 import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
-import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, type HandedPiece, type LeaderHelpers } from '../delegation/leading'
+import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, whoIsItFor, type HandedPiece, type LeaderHelpers } from '../delegation/leading'
 import { friendlyToolLabel } from './eventSchema'
 import { createDelegation, localRecall, type CodexThread, type LeadingAgent } from '../delegation/codexTool'
 import { helperTempEnv } from '../delegation/helperTemp'
@@ -342,11 +342,12 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
 function leaderDelegation(
   req: TakeoverRequest,
   lead: LeadingAgent
-): { helpers: () => Promise<LeaderHelpers>; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[] }>; pieces: HandedPiece[] } {
+): { helpers: () => Promise<LeaderHelpers>; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[]; asked?: boolean }>; pieces: HandedPiece[] } {
   const pieces: HandedPiece[] = []
   const { projectId, projectPath, emit, signal } = req
   let thread: CodexThread | undefined
   let count = 0
+  const ask = whoIsItFor(req.text, teamOf(workSettingsFor(projectId)), lead)
   const delegation = createDelegation(
     projectPath,
     (note) => emit({ type: 'delegation_progress', toolUseId: '', note }),
@@ -371,6 +372,8 @@ function leaderDelegation(
     run: async (asked) => {
       const named = asked.member || asked.agent ? null : namedInTask(asked.prompt, req.text, teamOf(workSettingsFor(projectId)), lead.name)
       const args = named ? { ...asked, member: named } : asked
+      const question = ask(args)
+      if (question) return { text: question, ok: false, asked: true }
       if (++count > MAX_HAND_OFFS) return { text: `That's ${MAX_HAND_OFFS} hand-offs for this request, the most there can be. Finish the rest yourself.`, ok: false }
       const toolUseId = `lead-${randomUUID()}`
       emit({ type: 'tool_call', toolUseId, name: SUBTASK_TOOL_NAME, input: args, friendlyLabel: friendlyToolLabel(SUBTASK_TOOL_NAME, args) })

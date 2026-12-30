@@ -13,7 +13,7 @@ import { claudeHelper, claudeToolDanger, type ClaudeRunArgs, type ClaudeRunResul
 import { startHandOffServer } from '../../src/main/delegation/handOffServer'
 import { setApiKey } from '../../src/main/api/apiKey'
 import { noteStatus } from '../../src/main/cli/signedIn'
-import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat } from '../../src/main/delegation/leading'
+import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, whoIsItFor } from '../../src/main/delegation/leading'
 import { subtaskArgs } from '../../src/main/local/localAgent'
 import { memoryDb } from '../../src/main/memory/paths'
 import { chooseLeader } from '../../src/main/orchestrator/leader'
@@ -253,6 +253,33 @@ test('an agent the user named gets the piece even when the leader only writes th
   for (const m of ['m/main', 'm/worker']) plays[m] = [{ calls: [['write_file', { path: 'b.txt', content: `${m}\n` }]] }, { say: 'Done.' }]
   const { dir, said } = await lead('Have Worker create b.txt.', 'lead-named')
   assert.equal(readFileSync(join(dir, 'b.txt'), 'utf8'), 'm/worker\n')
+  assert.match(said[0], /- Worker, feature: b\.txt/)
+})
+
+test('a piece without a name, when the user named someone: the leader is asked before anything starts', async () => {
+  const team = [agent('Boss'), agent('Quick fixes'), agent('Off', { on: false })]
+  const boss = { name: 'Boss', route: 'api', member: team[0] }
+  const ask = (request: string, lead: { name: string; route: string; member?: unknown } = boss): string | null => whoIsItFor(request, team, lead)({})
+  assert.match(ask('The tests are made by Codex.')!, /names Codex \(agent: "codex"\)\. If/)
+  assert.match(ask('Have quick fixes, claude and the local model do one each.')!, /Claude \(agent: "claude"\), the local model \(agent: "local"\), Quick fixes \(member: "Quick fixes"\)/)
+  for (const none of ['Build a shop.', 'Create src/codex.js and claude.md.', 'Fix codex-config and src/claude/x.', 'Boss should do it.', 'Off does it.']) assert.equal(ask(none), null, none)
+  assert.equal(ask('Codex does it.', { name: 'Codex', route: 'codex' }), null, 'never itself')
+  assert.ok(ask('The API model does it.'), "a team agent isn't the API model from Settings")
+
+  const next = whoIsItFor('Codex writes a.js.', team, boss)
+  assert.equal(next({ agent: 'codex' }), null, 'said: nothing to ask')
+  for (let i = 0; i < 2; i++) {
+    assert.ok(next({}))
+    assert.equal(next({}), null, 'sent again as it is: goes ahead')
+  }
+  assert.equal(next({}), null, 'not asked for ever')
+
+  // Main would get it; asked, Boss says Worker, and only that hand-off is made.
+  plays['m/boss'] = [{ calls: [piece('Create b.txt with the word two.')] }, { calls: [piece('Create b.txt with the word two.', { member: 'Worker' })] }, { say: 'Done.' }]
+  for (const m of ['m/main', 'm/worker']) plays[m] = [{ calls: [['write_file', { path: 'b.txt', content: `${m}\n` }]] }, { say: 'Done.' }]
+  const { dir, events, said } = await lead('Have Worker create b.txt.', 'lead-asked')
+  assert.equal(readFileSync(join(dir, 'b.txt'), 'utf8'), 'm/worker\n')
+  assert.equal(events.filter((e) => e.type === 'tool_call' && e.toolUseId.startsWith('lead-')).length, 1)
   assert.match(said[0], /- Worker, feature: b\.txt/)
 })
 

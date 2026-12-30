@@ -50,7 +50,7 @@ export interface LocalAgentRun {
   /** Leading a whole request (Claude is off): told it works for the user, not Claude. */
   lead?: boolean
   /** Leading: hands a piece of the request to another agent (the run_subtask tool), and what it's told about when to. */
-  handOff?: { note: string; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[] }> }
+  handOff?: { note: string; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[]; /** Not started: Starwright asked who it's for. */ asked?: boolean }> }
   /** What the whole request has cost so far, hand-offs included: held to the limit for one task together. */
   spend?: { usd: number }
   /** Who gave it the task (Claude when not said). */
@@ -540,6 +540,7 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
       const task = subtaskArgs(args)
       if (typeof task === 'string') return { text: task, activity: { step: 'tool', text: 'Hand-off (nothing given)', ok: false } }
       const result = await run.handOff.run(task)
+      if (result.asked) return { text: result.text, activity: { step: 'tool', text: 'Starwright asked who this piece is for', ok: true } }
       return {
         text: clip(result.text),
         files: result.files,

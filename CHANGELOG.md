@@ -2,6 +2,10 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.62.1 (2026-12-29)
+
+- **The agent you name gets the piece, even if the leader forgets to say so.** When you ask for a particular agent and the one leading leaves the name out, Starwright now asks who the piece is for before anything starts. Until now it picked someone itself, which could be the wrong one.
+
 ## 0.62.0 (2026-12-29)
 
 - **Who leads is now separate from how much Claude is used.** Picking another leader no longer turns Claude off: its fader stays where you set it, and the leader can hand it pieces of the work. To keep everything off your Claude plan, background jobs included, turn Claude's fader to Off. If you had already picked another leader, Claude stays at Off until you turn it up.

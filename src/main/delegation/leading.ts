@@ -67,3 +67,38 @@ export function namedInTask(prompt: string, request: string, team: TeamAgent[], 
   const found = team.filter((a) => a.on && a.name !== leader && has(prompt, a.name, '') && has(request, a.name, 'i'))
   return found.length === 1 ? found[0].name : null
 }
+
+/** Times a leader may send a piece on without a name after being asked, before Starwright stops asking in that request. */
+const MAX_UNANSWERED = 2
+
+/**
+ * Asks a leader who a piece is for, before anything starts, when the user named other agents in the
+ * request and the leader didn't say which one: on Lazarus (2026-12-29) Kimi left out "codex" and the
+ * local model got the piece. Sent again without a name, the piece goes ahead: the user may have
+ * named that agent for something else, or only mentioned it. Null: nothing to ask.
+ */
+export function whoIsItFor(request: string, team: TeamAgent[], lead: { name: string; route: string; member?: unknown }): (asked: { agent?: string; member?: string }) => string | null {
+  // Not as part of a path or a longer name: claude.js, src/codex, codex-config.
+  const says = (words: string): boolean => new RegExp(`(^|[^\\p{L}\\p{N}_/\\\\.-])${words}(?![\\p{L}\\p{N}_/\\\\-]|\\.[\\p{L}\\p{N}])`, 'iu').test(request)
+  const routes = [['claude', 'claude', 'Claude'], ['codex', 'codex', 'Codex'], ['api', 'api model', 'the API model'], ['local', 'local model', 'the local model']]
+  const named = [
+    ...routes.filter(([id, words]) => (lead.member || id !== lead.route) && says(words)).map(([id, , name]) => `${name} (agent: "${id}")`),
+    ...team.filter((a) => a.on && a.name !== lead.name && says(a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).map((a) => `${a.name} (member: "${a.name}")`)
+  ]
+  let waiting = false
+  let unanswered = 0
+  return (asked) => {
+    if (asked.agent || asked.member) {
+      waiting = false
+      return null
+    }
+    if (waiting) {
+      waiting = false
+      unanswered++
+      return null
+    }
+    if (!named.length || unanswered >= MAX_UNANSWERED) return null
+    waiting = true
+    return `Not started yet: you didn't say who this piece is for, and the user's request names ${named.join(', ')}. If the user wants one of them to do this piece, send it again with that set. If not, send it again as it is and Starwright picks someone.`
+  }
+}
