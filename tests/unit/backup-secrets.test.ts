@@ -42,13 +42,13 @@ test('the locked copy opens only with its password', () => {
   assert.throws(() => setBackupPassword('short'), /at least 10/)
 })
 
-test('with a backup password, secrets and extension keys come back on another computer', () => {
+test('with a backup password, secrets and extension keys come back on another computer', async () => {
   setSecret(PROJECT, 'SHOP_API_KEY', 'sk-shop-0123456789')
   addExtension({ name: 'Moving tool', command: 'node', args: ['tool.js'], env: { TOOL_TOKEN: 'tok-abcdefghij' } })
   setBackupPassword(PASSWORD)
   assert.ok(hasBackupPassword())
 
-  const backup = backupNow('export', exportDir)
+  const backup = await backupNow('export', exportDir)
   assert.equal(backup.secretsLocked, true)
   assert.ok(!existsSync(join(backup.path, 'backup-key.bin')), 'the password itself never goes in a backup')
   assert.ok(!readFileSync(join(backup.path, 'secrets.locked'), 'utf-8').includes('sk-shop'))
@@ -56,10 +56,10 @@ test('with a backup password, secrets and extension keys come back on another co
 
   computer.STUB_COMPUTER = 'new-pc'
   assert.equal(inspectBackup(backup.path).secrets, 'locked')
-  assert.throws(() => stageRestore(backup.path, 'not the password'), /doesn't open/)
+  await assert.rejects(stageRestore(backup.path, 'not the password'), /doesn't open/)
   assert.ok(!existsSync(join(app.getPath('userData'), 'restore-pending')), 'a wrong password changes nothing')
 
-  stageRestore(backup.path, PASSWORD)
+  await stageRestore(backup.path, PASSWORD)
   restart()
   assert.deepEqual(secretEnv(PROJECT), { SHOP_API_KEY: 'sk-shop-0123456789' }, 'opened with the new computer’s key')
   const tool = listExtensions().find((e) => e.name === 'Moving tool')
@@ -67,17 +67,17 @@ test('with a backup password, secrets and extension keys come back on another co
   assert.ok(!existsSync(join(app.getPath('userData'), 'secrets.locked')), 'the locked copy is not left in the data')
 })
 
-test('without the password (or one set), the rest restores and those secrets are simply left out', () => {
+test('without the password (or one set), the rest restores and those secrets are simply left out', async () => {
   computer.STUB_COMPUTER = 'old-pc'
   setBackupPassword(null)
   rmSync(join(app.getPath('userData'), 'secrets', `${PROJECT}.bin`), { force: true }) // locked by the last test's "computer"
   setSecret(PROJECT, 'SHOP_API_KEY', 'sk-shop-0123456789')
-  const plain = backupNow('export', exportDir)
+  const plain = await backupNow('export', exportDir)
   assert.equal(plain.secretsLocked, false)
 
   computer.STUB_COMPUTER = 'another-pc'
   assert.equal(inspectBackup(plain.path).secrets, 'lost')
-  stageRestore(plain.path)
+  await stageRestore(plain.path)
   restart()
   assert.deepEqual(listSecrets(PROJECT), [], 'no "can\'t be unlocked" error: the project just asks for them again')
   assert.deepEqual(listExtensions().find((e) => e.name === 'Moving tool')?.envNames, [])

@@ -550,6 +550,8 @@ export interface BackupInfo {
   appVersion: string
   /** It holds a copy of the secrets and extension keys locked with the backup password (from 0.11.2). */
   secretsLocked?: boolean
+  /** How long each part took to copy, and how many files it had (from 0.65.1). */
+  parts?: { name: string; ms: number; files: number }[]
 }
 
 /**

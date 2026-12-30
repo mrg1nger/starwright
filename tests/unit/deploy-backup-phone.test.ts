@@ -81,11 +81,11 @@ test('a failing step stops the deploy and runs the rollback steps', { skip: proc
   assert.ok(!existsSync(join(project, 'c.txt')), 'steps after the failure are not run')
 })
 
-test("a backup copies VibeApp's data, and restoring puts it back as it was", () => {
+test("a backup copies VibeApp's data, and restoring puts it back as it was", async () => {
   updateSettings({ backupDir: mkdtempSync(join(tmpdir(), 'vibeapp-backups-')), backupKeep: 2 })
   addTodo(memoryDb(), 'backup-project', 'Remember me', 'user')
   writeFileSync(join(app.getPath('userData'), 'projects.json'), JSON.stringify({ projects: [{ id: 'backup-project', name: 'before' }] }))
-  const first = backupNow('manual')
+  const first = await backupNow('manual')
   assert.ok(existsSync(join(first.path, 'memory.db')))
   assert.ok(existsSync(join(first.path, 'projects.json')))
   assert.ok(first.bytes > 0)
@@ -93,7 +93,7 @@ test("a backup copies VibeApp's data, and restoring puts it back as it was", () 
   // Things change after the backup...
   writeFileSync(join(app.getPath('userData'), 'projects.json'), JSON.stringify({ projects: [{ id: 'backup-project', name: 'after' }] }))
   // ...then it's restored (applied at the next start, which this stands in for).
-  stageRestore(first.path)
+  await stageRestore(first.path)
   addTodo(memoryDb(), 'backup-project', 'Added after the backup', 'user')
   closeMemory() // as when VibeApp restarts
   applyPendingRestore()

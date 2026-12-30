@@ -1473,8 +1473,8 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   })
   ipc.handle('vibe:backup:now', () => backupNow('manual'))
   ipc.handle('vibe:backup:export', (_event, folder: string) => backupNow('export', String(folder ?? '')))
-  ipc.handle('vibe:backup:restore', (_event, path: string, password?: string) => {
-    const info = stageRestore(String(path ?? ''), typeof password === 'string' && password ? password : undefined)
+  ipc.handle('vibe:backup:restore', async (_event, path: string, password?: string) => {
+    const info = await stageRestore(String(path ?? ''), typeof password === 'string' && password ? password : undefined)
     // Applied as VibeApp starts again, before anything opens the data.
     setTimeout(() => {
       app.relaunch()

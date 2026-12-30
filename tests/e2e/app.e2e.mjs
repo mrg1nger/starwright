@@ -1801,6 +1801,45 @@ try {
     }
   })
 
+  await step('a backup is made in the background, with the app still answering', async () => {
+    const big = join(data, 'extensions', 'e2e-many-files')
+    for (let d = 0; d < 30; d++) {
+      mkdirSync(join(big, `d${d}`), { recursive: true })
+      for (let f = 0; f < 100; f++) writeFileSync(join(big, `d${d}`, `f${f}.js`), `// ${d} ${f}`)
+    }
+    try {
+      const to = join(data, 'e2e-export')
+      mkdirSync(to, { recursive: true })
+      const r = await evaluate(`(async () => {
+        // The app is still busy for a moment after opening a project: measured once it has settled.
+        for (let quiet = Date.now(), end = quiet + 30000; Date.now() - quiet < 3000 && Date.now() < end; ) {
+          const t = Date.now()
+          await window.vibe.settings.get()
+          if (Date.now() - t > 60) quiet = Date.now()
+          await new Promise((r) => setTimeout(r, 20))
+        }
+        const started = Date.now()
+        let done = false
+        const making = window.vibe.backup.export(${JSON.stringify(to)}).finally(() => { done = true })
+        let slowest = 0, answers = 0
+        while (!done) {
+          const t = Date.now()
+          await window.vibe.settings.get()
+          slowest = Math.max(slowest, Date.now() - t)
+          answers++ // no pause between: a hidden window's timers are slowed down
+        }
+        return { backup: await making, slowest, answers, took: Date.now() - started }
+      })()`)
+      if (!existsSync(join(r.backup.path, 'memory.db')) || !existsSync(join(r.backup.path, 'backup.json'))) throw new Error('the backup is not complete')
+      const part = r.backup.parts.find((p) => p.name === 'extensions')
+      if (!part || part.files < 3000) throw new Error(`files copied: ${JSON.stringify(r.backup.parts)}`)
+      if (r.answers < 20 || r.slowest > Math.max(400, r.took / 2)) throw new Error(`the app was held up: ${r.answers} answers, slowest ${r.slowest} ms of ${r.took} ms`)
+      console.log(`  backup took ${r.took} ms; the app answered ${r.answers} times meanwhile, slowest ${r.slowest} ms`)
+    } finally {
+      rmSync(big, { recursive: true, force: true })
+    }
+  })
+
   await step('a big request gets "Plan it first?" when Codex leads too, and Codex makes the plan', async () => {
     const before = await evaluate(`window.vibe.settings.get().then((s) => ({ leader: s.leader, workMode: s.workMode, workFaders: s.workFaders }))`)
     await evaluate(`window.vibe.settings.update({ leader: 'codex' })`)

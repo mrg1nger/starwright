@@ -1,10 +1,11 @@
 import { app } from 'electron'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { hostname } from 'os'
 import { join } from 'path'
 import type { BackupInfo, BackupSecrets } from '@shared/types'
-import { memoryDb } from '../memory/paths'
+import { memoryDb, memoryDbPath } from '../memory/paths'
 import { getSettings, updateSettings } from '../settings/store'
+import { runCopy } from './copyWorker'
 import { fitSecretsToThisComputer, inspectSecrets, unlockBackupSecrets, writeLockedSecrets } from './lockedSecrets'
 
 // Backups of VibeApp's own data: the projects' memory, chat history, notes
@@ -41,19 +42,16 @@ function stamp(d = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`
 }
 
-function folderSize(path: string): number {
-  let total = 0
-  for (const entry of readdirSync(path, { withFileTypes: true })) {
-    const p = join(path, entry.name)
-    total += entry.isDirectory() ? folderSize(p) : statSync(p).size
-  }
-  return total
-}
+/** In a backup's folder until it's finished, so one cut short (the app closed meanwhile) can be cleared away. */
+const UNFINISHED = 'unfinished'
 
 let backingUp = false
 
-/** Makes a backup now, into `into` (a folder chosen for an export) or the backup folder. */
-export function backupNow(reason: 'nightly' | 'manual' | 'before restore' | 'export', into?: string): BackupInfo {
+/**
+ * Makes a backup now, into `into` (a folder chosen for an export) or the backup folder.
+ * The slow work is done on a thread of its own (copyWorker.ts), so the app stays usable.
+ */
+export async function backupNow(reason: 'nightly' | 'manual' | 'before restore' | 'export', into?: string): Promise<BackupInfo> {
   if (backingUp) throw new Error('A backup is already being made.')
   backingUp = true
   const parent = into || backupDir()
@@ -62,18 +60,20 @@ export function backupNow(reason: 'nightly' | 'manual' | 'before restore' | 'exp
   let dest = base
   for (let n = 2; existsSync(dest); n++) dest = `${base} (${n})`
   try {
+    const cutShort = unfinishedIn(parent)
     mkdirSync(dest, { recursive: true })
-    // A consistent copy of the live database (it's in use, and has a write-ahead log beside it).
-    const target = join(dest, 'memory.db').replace(/'/g, "''")
-    memoryDb().exec(`VACUUM INTO '${target}'`)
+    writeFileSync(join(dest, UNFINISHED), '')
+    // Small, and rewritten whole while the app runs: copied here, so never caught half-written.
     for (const name of FILES) {
       const from = join(userData(), name)
       if (existsSync(from)) cpSync(from, join(dest, name))
     }
-    for (const name of FOLDERS) {
-      const from = join(userData(), name)
-      if (existsSync(from)) cpSync(from, join(dest, name), { recursive: true })
-    }
+    memoryDb() // made, if this is the first use of it
+    const { bytes, parts } = await runCopy([
+      { do: 'database', from: memoryDbPath(), to: join(dest, 'memory.db') },
+      ...FOLDERS.filter((name) => existsSync(join(userData(), name))).map((name) => ({ do: 'copy' as const, name, from: join(userData(), name), to: join(dest, name) })),
+      { do: 'size', path: dest }
+    ])
     // With a backup password, the secrets also go in locked with it, so another computer can open them.
     let secretsLocked = false
     try {
@@ -85,19 +85,22 @@ export function backupNow(reason: 'nightly' | 'manual' | 'before restore' | 'exp
       path: dest,
       createdAt: new Date().toISOString(),
       reason,
-      bytes: folderSize(dest),
+      bytes,
       computer: hostname(),
       appVersion: app.getVersion(),
-      secretsLocked
+      secretsLocked,
+      parts
     }
+    rmSync(join(dest, UNFINISHED), { force: true })
     writeFileSync(join(dest, 'backup.json'), JSON.stringify(info, null, 2), 'utf-8')
-    if (!into) {
-      updateSettings({ backupLastAt: info.createdAt, backupLastError: null })
-      prune(parent)
-    }
+    if (!into) updateSettings({ backupLastAt: info.createdAt, backupLastError: null })
+    // The backup is made: an old one that can't be deleted (a file open somewhere) doesn't undo that.
+    await runCopy([...cutShort, ...(into ? [] : tooMany(parent))].map((path) => ({ do: 'remove', path }))).catch((err: Error) =>
+      console.warn("Old backups couldn't be cleared away:", err.message)
+    )
     return info
   } catch (err) {
-    rmSync(dest, { recursive: true, force: true })
+    await runCopy([{ do: 'remove', path: dest }]).catch(() => undefined)
     if (!into) updateSettings({ backupLastError: `${new Date().toLocaleString()}: ${(err as Error).message}` })
     throw err
   } finally {
@@ -105,11 +108,19 @@ export function backupNow(reason: 'nightly' | 'manual' | 'before restore' | 'exp
   }
 }
 
-/** Keeps the newest backups (the "before restore" ones are kept too, until they're the oldest). */
-function prune(parent: string): void {
-  const keep = Math.max(1, getSettings().backupKeep || 7)
-  const all = listBackups(parent)
-  for (const old of all.slice(keep)) rmSync(old.path, { recursive: true, force: true })
+/** Backups that were cut short, in a folder. */
+function unfinishedIn(parent: string): string[] {
+  if (!existsSync(parent)) return []
+  return readdirSync(parent)
+    .filter((name) => name.startsWith(PREFIX) && existsSync(join(parent, name, UNFINISHED)))
+    .map((name) => join(parent, name))
+}
+
+/** The backups past the number kept, oldest ones (the "before restore" ones are kept too, until they're the oldest). */
+function tooMany(parent: string): string[] {
+  return listBackups(parent)
+    .slice(Math.max(1, getSettings().backupKeep || 7))
+    .map((b) => b.path)
 }
 
 /** The backups in a folder, newest first. */
@@ -147,15 +158,22 @@ export function inspectBackup(path: string): { info: BackupInfo; secrets: Backup
  * The current data is backed up first, so a restore can itself be undone.
  * password: the backup password, for secrets made on another computer (without it they're left out).
  */
-export function stageRestore(path: string, password?: string): BackupInfo {
+export async function stageRestore(path: string, password?: string): Promise<BackupInfo> {
   const info = readManifest(path)
   const secrets = inspectSecrets(path)
   // A wrong password stops here, before anything is changed.
   const unlocked = secrets === 'locked' && password ? unlockBackupSecrets(path, password) : null
-  backupNow('before restore')
-  rmSync(pendingDir(), { recursive: true, force: true })
-  cpSync(path, pendingDir(), { recursive: true })
+  await backupNow('before restore')
+  // backup.json is what says a restore is waiting: gone first and put in last, so closing the app
+  // halfway through never leaves half a backup to be restored.
+  const manifest = join(pendingDir(), 'backup.json')
+  rmSync(manifest, { force: true })
+  await runCopy([
+    { do: 'remove', path: pendingDir() },
+    { do: 'copy', name: 'restore', from: path, to: pendingDir(), skip: ['backup.json'] }
+  ])
   fitSecretsToThisComputer(pendingDir(), unlocked)
+  cpSync(join(path, 'backup.json'), manifest)
   return info
 }
 
@@ -196,11 +214,7 @@ export function scheduleBackups(): void {
     if (!s.backupDaily) return
     const last = s.backupLastAt ? Date.parse(s.backupLastAt) : 0
     if (Date.now() - last < 23 * 60 * 60 * 1000) return
-    try {
-      backupNow('nightly')
-    } catch (err) {
-      console.warn('Nightly backup failed:', (err as Error).message)
-    }
+    backupNow('nightly').catch((err: Error) => console.warn('Nightly backup failed:', err.message))
   }
   setTimeout(check, 2 * 60_000).unref()
   setInterval(check, 60 * 60_000).unref()

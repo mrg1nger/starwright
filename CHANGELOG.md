@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.65.1 (2026-12-30)
+
+- **Fixed: Starwright stopped responding once a day while it backed itself up.** On one computer the whole app, Remote access included, froze for over two minutes each time. Backups are now made in the background, so you can keep working. The same goes for **Back up now**, exports, and the copying before a restore.
+- A backup cut short because Starwright was closed is cleared away by the next one. An old backup that can't be deleted no longer makes the new one count as failed.
+- Each backup notes how long its parts took, so a slow one can be traced.
+
 ## 0.65.0 (2026-12-30)
 
 - **"Plan it first?" now works whoever leads.** It was only offered when Claude led. With Codex, the API model, the local model or one of your team leading, a big request went straight to building, even with "Always plan them first" set.
