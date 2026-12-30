@@ -312,12 +312,19 @@ a{color:var(--ac2)}
 </article>
 
 <article class="step" id="step-8">
-<h3><i>8</i>The leader takes a second look, and Codex reviews Claude</h3>
+<h3><i>8</i>The work is checked against your request, and Codex reviews Claude</h3>
 <div>
 <p>A hand-off that passes comes back to the leader with a summary of up to 1,500 characters, the list of files changed, and the diff itself when it's under 4,000 characters, so it can be reviewed without opening every file. The leader fixes anything that's off, or hands it back.</p>
-<p>When Claude leads, its own work is checked too. When it changed code with its own edit tools, the same checks run on its changes. Codex then reviews the diff between the before and after snapshots. The finished message is held back while that happens. If Codex finds real problems, Claude is asked to fix them in the same turn, so you see one finished result.</p>
+<p>Before a request counts as done, Starwright sends the leader back over it. It lists each thing you asked for (or each step of the plan you approved), looks at it in the project, does what was missed, and ends with a list: ✅ done, 🔧 fixed now, ⚠️ not done and why. This works the same whoever leads.</p>
+<p>When Claude leads, its own work is checked too. When it changed code with its own edit tools, the same checks run on its changes. Codex then reviews the diff between the before and after snapshots. The finished message is held back while that happens. Codex also looks for anything you asked for that's missing. If it finds real problems, Claude is asked to fix them in the same turn, so you see one finished result.</p>
 </div>
-<aside><b>When the review is skipped</b>
+<aside><b>When the look back is skipped</b>
+<ul>
+<li>Quick requests, and ones with a single small thing in them.</li>
+<li>Nothing in the project changed.</li>
+<li>It's switched off in Settings.</li>
+</ul>
+<b>When Codex's review is skipped</b>
 <ul>
 <li>Quick requests.</li>
 <li>Another agent leads.</li>
@@ -325,7 +332,7 @@ a{color:var(--ac2)}
 <li>Codex isn't signed in, or is being updated.</li>
 </ul>
 <p>The usage report says whether each request was reviewed and, if not, why.</p></aside>
-<p class="src">Code: <code>review/reviewFlow.ts</code>, <code>review/codexReview.ts</code>, <code>delegation/diffDigest.ts</code></p>
+<p class="src">Code: <code>review/reviewFlow.ts</code>, <code>review/codexReview.ts</code>, <code>shared/requestCheck.ts</code>, <code>delegation/diffDigest.ts</code></p>
 </article>
 
 <article class="step" id="step-9">
@@ -356,7 +363,7 @@ a{color:var(--ac2)}
 <div class="paths">
 <article><h3>Taking the request</h3><p>Haiku doesn't sort the message. It goes straight to the leader, which plans, builds and answers questions. It does small requests itself and splits bigger ones.</p><p>Claude can be handed pieces like any other helper: first in line for hard work, last for simple work. With its fader at Off, it gets none and does no background jobs.</p><p class="src">Code: <code>shared/leader.ts</code>, <code>delegation/claudeRun.ts</code></p></article>
 <article><h3>Handing out pieces</h3><p>A request is split into 12 pieces at most, one at a time, and an agent given a piece can't pass it on. If you set a spending limit per task, it covers the whole request: the leader and every API model it hands work to.</p><p>If you named an agent and the leader leaves the name out, Starwright asks who the piece is for before anything starts.</p><p class="src">Code: <code>delegation/leading.ts</code>, <code>delegation/handOffServer.ts</code></p></article>
-<article><h3>Checking and reporting</h3><p>Hand-offs are checked as in step 7. The leader's own changes get the same checks, but Codex doesn't review them, and they stay in the project if the checks fail. The chat says so, and Undo takes them back.</p><p>When work was handed out, the report ends with <b>Who did what</b>, taken from Starwright's records and not from the leader's memory.</p><p class="src">Code: <code>orchestrator/takeover.ts</code>, <code>review/checks.ts</code></p></article>
+<article><h3>Checking and reporting</h3><p>Hand-offs are checked as in step 7. The leader goes back over your request as in step 8. Its own changes get the same checks, but Codex doesn't review them, and they stay in the project if the checks fail. The chat says so, and Undo takes them back.</p><p>When work was handed out, the report ends with <b>Who did what</b>, taken from Starwright's records and not from the leader's memory.</p><p class="src">Code: <code>orchestrator/takeover.ts</code>, <code>review/checks.ts</code></p></article>
 <article><h3>If your pick can't lead</h3><p>When it's out of plan, over its spending limit or not running, the agent with the highest fader leads that request and the chat says so. If none of them can, Claude leads, unless its fader is at Off.</p><p class="src">Code: <code>orchestrator/leader.ts</code></p></article>
 </div>
 </div>
@@ -501,7 +508,7 @@ const S=[
 {t:'A piece is handed off',b:'For self-contained work the leader calls run_subtask. The router orders the helpers by your equalizer, what each plan has left and their track records.',n:['router'],e:['e-sub']},
 {t:'A helper does the work',b:'It gets your own words, pasted images, the brief and the key facts. Codex, the API model and the local model each run behind Starwright’s guards.',n:['codex','api','local','guards'],e:['e-f1','e-f2','e-f3']},
 {t:'The result is checked',b:'Syntax, JSON and the project’s tests. On a failure the changes are undone and the next agent tries. If no one is left, the leader does it itself.',n:['checks'],e:['e-h1','e-h2','e-h3']},
-{t:'The leader takes a second look',b:'What passed comes back with the files changed and a short diff, and the leader checks it. When Claude leads, Codex reviews the changes Claude made itself.',n:['claude','codex','checks'],e:['e-ret']},
+{t:'Checked against your request',b:'What passed comes back to the leader with the files changed and a short diff. Before the request counts as done, the leader goes back over what you asked for, point by point. When Claude leads, Codex reviews the changes Claude made itself.',n:['claude','codex','checks'],e:['e-ret']},
 {t:'It lands',b:'The change becomes a checkpoint you can undo. What was learned is saved to memory, the project can back up to GitHub, and your phone is alerted if anything waits for you.',n:['project','memory','guards'],e:['e-prj','e-mem']}
 ];
 const NS='http://www.w3.org/2000/svg';

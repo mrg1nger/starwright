@@ -49,6 +49,8 @@ export interface LocalAgentRun {
   goNutz?: boolean
   /** Leading a whole request (Claude is off): told it works for the user, not Claude. */
   lead?: boolean
+  /** Leading: what it's told, once its work passes the checks, to go back over the request before it's done. */
+  requestCheck?: string
   /** Leading: hands a piece of the request to another agent (the run_subtask tool), and what it's told about when to. */
   handOff?: { note: string; run: (args: SubtaskArgs) => Promise<{ text: string; ok: boolean; files?: string[]; /** Not started: Starwright asked who it's for. */ asked?: boolean }> }
   /** What the whole request has cost so far, hand-offs included: held to the limit for one task together. */
@@ -960,7 +962,17 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   /** The limit it was given, before any allowance for writing slowly. */
   const baseMs = run.deadline! - startedAt
   const maxSteps = run.maxSteps ?? 60
-  const fail = (error: string, steps: number, model?: string, text = ''): LocalAgentResult => ({ ok: false, text, error, model, steps, usage, blocked, ...(api ? { costUsd } : {}) })
+  /** Its report, once accepted, while it goes back over the request (requestCheck). */
+  let accepted: { text: string; note?: string } | undefined
+  /** It has changed files since. */
+  let editedSince = false
+  const fail = (error: string, steps: number, model?: string, text = ''): LocalAgentResult => {
+    // Finished work isn't lost because the look back over it went wrong.
+    if (accepted && !editedSince && !run.signal?.aborted) {
+      return { ok: true, text: `${[accepted.text, accepted.note && `[${accepted.note}]`].filter(Boolean).join('\n')}\n\n(It didn't finish checking this against your request, so look it over: ${error})`, model, steps, usage, blocked, ...(api ? { costUsd } : {}) }
+    }
+    return { ok: false, text, error, model, steps, usage, blocked, ...(api ? { costUsd } : {}) }
+  }
   /** Tokens a second it writes at (this run's steps, or an earlier task's at first). */
   let writeRate: number | undefined
   let toldLonger = false
@@ -1116,7 +1128,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
     if (verdict.ok === false) return fail(`The local model didn't finish (asked for its report because ${why}), and its changes fail the checks: ${verdict.summary.replace(/^checks FAILED: /, '').slice(-600)}`, step, model, said)
     return {
       ok: true,
-      text: `${said}\n[Starwright asked the local model for this report because ${why}: check what it says is left.]`,
+      text: `${accepted ? `${accepted.text}\n\n` : ''}${said}\n[Starwright asked the local model for this report because ${why}: check what it says is left.]`,
       model,
       steps: step,
       usage: { ...usage, model },
@@ -1314,7 +1326,8 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         emit({ step: 'say', text: said.split('\n')[0].slice(0, 160) })
         if (wrapUp) return wrappedUp(said, step)
         // Stopped after repeating itself: its report is taken as it is, for Claude to finish.
-        const work = stuckOn ? { accept: true as const } : await checkWork()
+        // Nothing changed while it went back over the request: the checks still hold.
+        const work = stuckOn ? { accept: true as const } : accepted && !editedSince ? { accept: true as const, note: accepted.note } : await checkWork()
         if (run.signal?.aborted) return fail('The local model run was cancelled.', step, model)
         if (!work.accept) {
           emit({ step: 'run', text: fixes < maxFixes && (!fixes || acted) ? `The checks failed: sent back to the local model (${fixes + 1} of ${maxFixes})` : 'The checks still fail', detail: work.failed, ok: false })
@@ -1331,11 +1344,26 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
           repeats = 0
           // Going back over the files to find what's wrong isn't going round in circles.
           reads = new ReadTracker()
+          if (accepted) accepted.text += `\n\n${said}`
           messages.push({ role: 'assistant', content: said }, { role: 'user', content: fixPrompt(work.failed, testsBefore === 'failed') })
           continue
         }
         const note = 'note' in work ? work.note : undefined
-        const text = stuckOn ? `${said}\n[Starwright stopped the local model repeating ${stuckOn} and asked for this report: check what it says is left.]` : note ? `${said}\n[${note}]` : said
+        if (run.requestCheck && !accepted && !stuckOn && changed.size) {
+          accepted = { text: said, note }
+          editedSince = false
+          acted = false
+          nudged = false
+          lastCall = ''
+          repeats = 0
+          probes = 0
+          reads = new ReadTracker()
+          emit({ step: 'run', text: 'Checking the work against your request, point by point' })
+          messages.push({ role: 'assistant', content: said }, { role: 'user', content: run.requestCheck })
+          continue
+        }
+        const all = accepted ? `${accepted.text}\n\n${said}` : said
+        const text = stuckOn ? `${all}\n[Starwright stopped the local model repeating ${stuckOn} and asked for this report: check what it says is left.]` : note ? `${all}\n[${note}]` : all
         return { ok: true, text, model, steps: step, usage: { ...usage, model }, blocked, fixRounds: fixes, ...(api ? { costUsd } : {}) }
       }
       if (nudged) return fail('The local model stopped without a report.', step, model)
@@ -1420,6 +1448,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
       if (handsOff) {
         for (const file of outcome.files ?? []) {
           changed.add(file)
+          editedSince = true
           reads.changed(file)
         }
         probes = 0
@@ -1432,6 +1461,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
         const full = projectPath(run.cwd, args.path)
         const rel = full ? relative(run.cwd, full).replace(/\\/g, '/') : ''
         if (rel) changed.add(rel)
+        editedSince = true
         if (rel && !looksLeftOver(rel)) probes = 0
         acted = true
       } else if (call.function.name === 'run_command') {

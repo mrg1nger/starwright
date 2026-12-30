@@ -42,6 +42,7 @@ const DEFAULTS: AppSettings = {
   stepUpForComplex: false,
   codexReview: true,
   checkClaude: true,
+  checkRequest: true,
   apiHandoffs: true,
   apiHelpers: false,
   apiProvider: 'openrouter',

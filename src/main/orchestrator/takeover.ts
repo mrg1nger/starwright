@@ -18,6 +18,7 @@ import { agentSecretEnv, helperSecretsNote } from '../secrets/vault'
 import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
 import { chosenLeader, startName } from '@shared/leader'
+import { requestCheckPrompt, worthChecking } from '@shared/requestCheck'
 import { SUBTASK_TOOL_NAME } from '@shared/handoff'
 import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
 import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, whoIsItFor, type HandedPiece, type LeaderHelpers } from '../delegation/leading'
@@ -215,12 +216,12 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
         return undefined
       })
     }
-    const run = (resumeThreadId?: string) =>
+    const run = (resumeThreadId?: string, followUp?: string) =>
       runCodexExec(
         {
           team: team && { url: team.url, key: team.key },
           onClock: (c) => (clock = c),
-          prompt: [prompt, team ? note : undefined, attempt(() => helperSecretsNote(projectId))].filter(Boolean).join('\n\n'),
+          prompt: followUp ?? [prompt, team ? note : undefined, attempt(() => helperSecretsNote(projectId))].filter(Boolean).join('\n\n'),
           env: attempt(() => agentSecretEnv(projectId)),
           taskLabel: "The user's request",
           cwd: projectPath,
@@ -228,7 +229,7 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
           unsandboxed: req.unsandboxed,
           model: getSettings().codexModel ?? undefined,
           effort: getSettings().codexEffort ?? undefined,
-          images: req.images.filter((p) => existsSync(p)),
+          images: followUp ? [] : req.images.filter((p) => existsSync(p)),
           resumeThreadId,
           memory,
           signal
@@ -270,6 +271,27 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
 
     status = result.exitCode === 0 ? 'done' : 'error'
     report = codexReport(result)
+    // Before it counts as done: Codex goes back over the request, point by point, in the same session.
+    if (status === 'done' && result.threadId && before && getSettings().checkRequest !== false && worthChecking(prompt)) {
+      const now = await takeSnapshot(projectPath, 'request check').catch(() => undefined)
+      const touched = now ? await changeStats(projectPath, before, now).catch(() => []) : []
+      if (touched.length) {
+        emit({ type: 'delegation_progress', toolUseId, note: 'Codex is checking the work against your request' })
+        const second = await run(result.threadId, requestCheckPrompt(prompt, true)).catch((err: Error) => {
+          if (signal.aborted) throw err
+          console.warn('Checking against the request failed:', err.message)
+          return undefined
+        })
+        if (second) {
+          const more = countsFromCodexEvents(second.events)
+          recordUsage(projectId, 'takeover', 'codex', more)
+          emit({ type: 'usage', steps: more.steps, fresh: more.fresh, cached: more.cached, output: more.output, model: more.model })
+          const thread = threads.get(projectId)
+          if (thread) thread.tokens += more.fresh + more.cached
+        }
+        report += `\n\n${second && second.exitCode === 0 && second.finalMessage ? second.finalMessage.trim() : "(Codex didn't finish checking this against your request, so look it over.)"}`
+      }
+    }
     const done = whoDidWhat('Codex', delegation.pieces)
     if (done) report += `\n\n${done}`
     const neverStarted = !signal.aborted && codexNeverStarted(result)
@@ -453,6 +475,7 @@ async function runOwnAgentTakeover(
         .join('\n\n'),
       via,
       lead: true,
+      ...(getSettings().checkRequest !== false && worthChecking(prompt) ? { requestCheck: requestCheckPrompt(prompt, false) } : {}),
       commandJob: isCommandJob(prompt),
       extensions,
       ask: req.ask ? (command) => req.ask!(Who, command) : undefined,

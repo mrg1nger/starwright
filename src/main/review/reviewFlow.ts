@@ -3,6 +3,7 @@ import type { ClaudeSession } from '../orchestrator/session'
 import { changeStats, takeSnapshot } from '../git/snapshots'
 import { CODE_FILE, verifyChanges } from './checks'
 import { getSettings } from '../settings/store'
+import { requestCheckPrompt, worthChecking } from '@shared/requestCheck'
 import { peekUsage, percentLeft } from '../usage/usage'
 import { changesBetween, fixPrompt, reviewChanges } from './codexReview'
 import { scanDiff } from '../secrets/leakScan'
@@ -17,6 +18,10 @@ const CODEX_REVIEW_MIN_LEFT = 15
 interface TurnContext {
   projectPath: string
   request: string
+  /** What was asked for in full, when the message alone doesn't say it (an approved plan). */
+  asked?: string
+  /** Claude was asked to check the work against the request. */
+  requestChecked?: boolean
   /** Files as they were before the user's message. */
   snapshot?: string
   /** Why there's no snapshot, when taking it failed. */
@@ -78,7 +83,7 @@ const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 export function beginTurn(
   projectId: string,
-  context: Pick<TurnContext, 'projectPath' | 'request' | 'snapshot' | 'snapshotError' | 'skipReview'>
+  context: Pick<TurnContext, 'projectPath' | 'request' | 'asked' | 'snapshot' | 'snapshotError' | 'skipReview'>
 ): void {
   turns.get(projectId)?.abort?.abort()
   turns.set(projectId, { ...context, phase: 'main', hadError: false, claudeEdited: false, startedAt: new Date().toISOString() })
@@ -166,6 +171,35 @@ export function handleSessionEvent(
     settle(projectId, turn)
     reviewNotes.set(projectId, turn.snapshotError ? `skipped: no snapshot (${turn.snapshotError})` : 'skipped: no snapshot')
     forward(event)
+    return
+  }
+  // Something changed: Claude goes back over the request, point by point, before anything else, so
+  // what it adds is covered by the automatic checks and the review below.
+  const asked = turn.asked ?? turn.request
+  if (
+    turn.phase === 'main' &&
+    !turn.requestChecked &&
+    !turn.skipReview &&
+    !turn.hadError &&
+    !session.isDead() &&
+    getSettings().checkRequest !== false &&
+    worthChecking(asked)
+  ) {
+    turn.requestChecked = true
+    turn.phase = 'checking'
+    void (async () => {
+      const now = await takeSnapshot(turn.projectPath, `request check: ${turn.request}`)
+      return (await changeStats(turn.projectPath, turn.snapshot!, now)).length > 0
+    })()
+      .catch(() => false)
+      .then((changed) => {
+        if (turns.get(projectId) !== turn) return
+        turn.phase = 'main'
+        if (changed && !turn.hadError && !session.isDead()) {
+          forward({ type: 'request_check' })
+          session.send(requestCheckPrompt(asked, true))
+        } else handleSessionEvent(projectId, session, event, forward)
+      })
     return
   }
   // Claude changed code itself: the automatic checks run, as they do after every hand-off. A failure
@@ -279,7 +313,7 @@ export function handleSessionEvent(
 
       reviewStarted = true
       forward({ type: 'review_started' })
-      const review = await reviewChanges(turn.projectPath, diff, turn.request, abort.signal, projectId)
+      const review = await reviewChanges(turn.projectPath, diff, turn.asked ?? turn.request, abort.signal, projectId)
       if (finished || abort.signal.aborted) return
 
       const serious = review.findings.filter((f) => f.severity !== 'low')

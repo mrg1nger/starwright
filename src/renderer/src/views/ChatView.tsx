@@ -679,6 +679,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             return prev
           case 'review_started':
             return [...prev, { kind: 'review', status: 'running' }]
+          case 'request_check':
+            return [...prev, { kind: 'notice', text: '☑️ Checking the work against your request, point by point…' }]
           case 'checks': {
             const running = prev.findLastIndex((item) => item.kind === 'notice' && item.checks && item.text.startsWith('🧪 Checking'))
             const rest = running === -1 ? prev : prev.filter((_, i) => i !== running)

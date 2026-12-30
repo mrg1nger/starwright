@@ -143,6 +143,8 @@ export type VibeEvent =
   /** Codex started reviewing the changes Claude just made. */
   | { type: 'review_started' }
   | { type: 'review_result'; ok: boolean; summary: string; findings: ReviewFinding[]; fixing: boolean }
+  /** The leader was asked to go back over the request, point by point, before it counts as done. */
+  | { type: 'request_check' }
   /** A secret key was written into a project file. */
   | { type: 'secret_leak'; leaks: SecretLeak[] }
   /** Starwright's automatic checks on Claude's own changes: running, then how they went (fixing: Claude was asked to fix them). */
@@ -939,6 +941,8 @@ export interface AppSettings {
   codexReview: boolean
   /** Run the automatic checks (script syntax, JSON, npm test) after Claude changes code itself, and have Claude fix a failure. */
   checkClaude: boolean
+  /** Before a request counts as done, whoever led it checks the work against it, point by point. */
+  checkRequest: boolean
   /** Claude may hand work to Starwright's own agent on the API service (when a key and model are set). */
   apiHandoffs: boolean
   /** VibeApp's background jobs (saving memory, tidy-up, brief, summaries) run on the API model instead of Haiku. Off by default: it costs money. */

@@ -41,12 +41,14 @@ export function reviewPrompt(request: string, diff: string, who = 'Claude'): str
   return `You are reviewing code changes that another AI coding agent (${who}) just made in this project. You're in a read-only sandbox: read any files you need for context, but don't change anything.
 
 What the user asked ${who} for:
-${request.slice(0, 2000)}
+${request.slice(0, 8000)}
 
 The changes${truncated ? ' (diff truncated; read the files for the rest)' : ''}:
 \`\`\`diff
 ${diff.slice(0, MAX_DIFF_CHARS)}
 \`\`\`
+
+Go through what the user asked for point by point: anything asked for that these changes leave out is a finding too (it may already have been there before, so look first). Something a diff can't show (a command run, a deploy, a question answered) isn't missing.
 
 Report only real problems in these changes: bugs, crashes, broken or missing functionality the user asked for, security issues (exposed secrets or API keys, injection, unsafe handling of user input), and data loss. Don't report style preferences, naming, or matters of taste. Severity: high = broken, insecure, or loses data; medium = likely bug or edge case that will bite; low = minor. Use line: null when a problem isn't tied to one line.
 

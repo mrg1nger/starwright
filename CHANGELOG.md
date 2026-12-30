@@ -2,6 +2,13 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.63.0 (2026-12-30)
+
+- **Work is checked against your request before it counts as done.** Whoever led the request, Claude or another agent, goes back over everything you asked for, looks at each point in the project, and does what was missed. You get a short list: ✅ done, 🔧 was missing and fixed now, ⚠️ not done and why.
+- This happens before the automatic checks and Codex's review, so anything added late is checked too. When you approve a plan, the work is checked against the plan.
+- Requests with one small thing in them, quick edits, and requests that changed no files skip it. It uses a little more of the leader's plan or credit; you can switch it off in Settings ("Check the work against your request").
+- **Codex's review also looks for anything you asked for that was left out,** and now sees the whole approved plan instead of only your "Approved" message.
+
 ## 0.62.3 (2026-12-30)
 
 - **Fixed: plans that came up blank, or showed an older version.** Claude often saves its plan and asks to show it in the same step, and Starwright read the plan before it was saved. The card now always shows the plan as it was saved.

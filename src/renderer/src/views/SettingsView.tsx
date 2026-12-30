@@ -271,6 +271,22 @@ function GeneralSettings({ settings, themes, onSettingsChange, onThemesChange, o
             </small>
           </span>
         </label>
+
+        <label className="settings-toggle">
+          <input
+            type="checkbox"
+            checked={settings.checkRequest !== false}
+            onChange={(e) => onSettingsChange({ checkRequest: e.target.checked }).catch(() => undefined)}
+          />
+          <span>
+            Check the work against your request
+            <small>
+              Before a request counts as done, whoever led it goes back over what you asked for, point by point, does
+              anything that was missed, and lists the result. Requests with one small thing in them skip it. Uses a
+              little more of the leader's plan (or credit) each time.
+            </small>
+          </span>
+        </label>
       </section>
 
       <section className="settings-section">

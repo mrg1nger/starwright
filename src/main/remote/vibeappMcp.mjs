@@ -264,6 +264,9 @@ To build it call approve_plan; to change it call send_message with mode "plan" a
       case 'review_result':
         lines.push(`(Codex review: ${event.summary})`)
         break
+      case 'request_check':
+        lines.push('(Starwright asked for the work to be checked against the request, point by point.)')
+        break
       case 'checks':
         if (event.phase === 'done' && event.ok !== null && event.ok !== undefined)
           lines.push(`(Starwright's checks on Claude's changes: ${event.summary}${event.fixing ? '; Claude is fixing it' : ''})`)

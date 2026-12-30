@@ -656,7 +656,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         }
       }
       resetDeployTries(projectId)
-      beginTurn(projectId, { projectPath, request: text, snapshot, snapshotError, skipReview: route.skipReview || planning })
+      beginTurn(projectId, { projectPath, request: text, asked: extra?.approvedPlan ? `Build this approved plan:\n${extra.approvedPlan}` : undefined, snapshot, snapshotError, skipReview: route.skipReview || planning })
       startRequestLog({
         snapshot,
         projectId,
