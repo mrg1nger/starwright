@@ -27,7 +27,7 @@ export interface PreparedImage {
   thumbnail: string
 }
 
-function attachmentsDir(projectId: string): string {
+export function attachmentsDir(projectId: string): string {
   if (!/^[A-Za-z0-9_-]+$/.test(projectId)) throw new Error('Invalid project id.')
   const dir = join(app.getPath('userData'), 'attachments', projectId)
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })

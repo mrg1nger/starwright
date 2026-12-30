@@ -1708,6 +1708,99 @@ try {
     if (!/red/i.test(await lastReply())) throw new Error(`reply: ${await lastReply()}`)
   })
 
+  /** A one-page PDF with these lines, as a file outside the project. */
+  const makePdf = (name, lines, drawing) => {
+    const draw = drawing ?? `BT /F1 12 Tf 14 TL 20 280 Td ${lines.map((l) => `(${l}) Tj T*`).join(' ')} ET`
+    const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [4 0 R] /Count 1 >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>', `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`]
+    let out = '%PDF-1.4\n'
+    const at = objects.map((o, i) => {
+      const start = out.length
+      out += `${i + 1} 0 obj\n${o}\nendobj\n`
+      return start
+    })
+    const xref = out.length
+    out += `xref\n0 6\n0000000000 65535 f \n${at.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+    const file = join(data, name)
+    writeFileSync(file, out, 'latin1')
+    return file
+  }
+  const attach = async (files, shown) => {
+    const { root: doc } = (await cdp('DOM.getDocument', { depth: -1 })).result
+    const { nodeId } = (await cdp('DOM.querySelector', { nodeId: doc.nodeId, selector: '.chat-input-row input[type=file]' })).result
+    await cdp('DOM.setFileInputFiles', { nodeId, files })
+    await waitFor(`document.querySelectorAll('.pending-document').length === ${shown}`, 'the documents above the chat box', 10_000)
+  }
+
+  await step('a document that cannot be read is turned away, with the message back in the box', async () => {
+    const bad = join(data, 'program.bin')
+    writeFileSync(bad, Buffer.from([1, 0, 2, 0, 3]))
+    await attach([bad], 1)
+    // Not send(): it's turned away before the request could be seen running.
+    await fill('textarea.chat-input', 'What does this say?')
+    await evaluate(`document.querySelector('textarea.chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)
+    await waitFor(`/can't read program\\.bin/.test(document.body.innerText)`, 'why it was turned away', 20_000)
+    await waitFor(`document.querySelectorAll('.pending-document').length === 1 && /What does this say/.test(document.querySelector('textarea.chat-input').value)`, 'the message and its file back in the box', 5000)
+    await evaluate(`document.querySelector('.pending-document button').click()`)
+    await fill('textarea.chat-input', '')
+  })
+
+  await step('Ask reads an attached document, right to the end of a long one', async () => {
+    const long = join(data, 'handbook.txt')
+    writeFileSync(long, Array.from({ length: 1500 }, (_, i) => (i === 1400 ? 'The night guard is called Marigold.' : `Rule ${i + 1}: keep the shop tidy and count the coins twice.`)).join('\n'))
+    await click('Ask', '.chat-mode-switch button')
+    try {
+      await attach([long], 1)
+      await shot('document-attached')
+      await send('In the attached handbook, what is the night guard called?')
+      await idle(180_000)
+      if (!/marigold/i.test(await lastReply())) throw new Error(`reply: ${await lastReply()}`)
+      if (!(await evaluate(`[...document.querySelectorAll('.chat-document')].some((d) => /handbook\\.txt/.test(d.textContent))`))) throw new Error('the chat does not show the document')
+    } finally {
+      await click('Build', '.chat-mode-switch button')
+    }
+  })
+
+  const spec = makePdf('shop-spec.pdf', ['Shop changes', 'The potion costs 35 gold.', 'Add a shield that costs 85 gold.'])
+  const specDone = () => {
+    const shop = readFileSync(join(project, 'shop.js'), 'utf-8')
+    if (!/potion\W+35/.test(shop) || !/shield\W+85/.test(shop)) throw new Error(`shop.js: ${shop}`)
+  }
+
+  await step('Build does what an attached PDF says', async () => {
+    try {
+      await attach([spec], 1)
+      await send('Make the changes in the attached PDF, in shop.js.')
+      await idle(300_000)
+      specDone()
+      await shot('document-built')
+    } finally {
+      writeFileSync(join(project, 'shop.js'), originalShop)
+    }
+  })
+
+  await step('Claude looks at the pages of a scanned PDF (no text in it)', async () => {
+    // A big 47, drawn with lines.
+    const scan = makePdf('scan.pdf', [], '12 w 100 250 m 60 130 l 160 130 l S 130 180 m 130 60 l S 220 250 m 320 250 l 250 60 l S')
+    await attach([scan], 1)
+    await send('Which two-digit number is drawn on the attached page? Answer with just the number, and change nothing.')
+    await idle(180_000)
+    if (!/\b47\b/.test(await lastReply())) throw new Error(`reply: ${await lastReply()}`)
+  })
+
+  await step('Codex gets an attached PDF too, when it leads', async () => {
+    const before = await evaluate(`window.vibe.settings.get().then((s) => ({ workMode: s.workMode, workFaders: s.workFaders }))`)
+    await evaluate(`window.vibe.settings.update({ workMode: 'manual', workFaders: { claude: 0, codex: 4, api: 0, local: 0 } })`)
+    try {
+      await attach([spec], 1)
+      await send('Make the changes in the attached PDF, in shop.js.')
+      await idle(400_000)
+      specDone()
+    } finally {
+      await evaluate(`window.vibe.settings.update(${JSON.stringify(before)})`)
+      writeFileSync(join(project, 'shop.js'), originalShop)
+    }
+  })
+
   // -- prompts and questions --
 
   await step('Claude can ask a question with options and gets the answer', async () => {

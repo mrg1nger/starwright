@@ -30,6 +30,7 @@ import { getSettings } from '../settings/store'
 import { WEB_RULE } from '../memory/context'
 import { agentSecretEnv, listSecrets } from '../secrets/vault'
 import type { PreparedImage } from '../attachments/images'
+import type { PreparedDocument } from '../attachments/documents'
 import type { CodexThread, RequestContext } from '../delegation/codexTool'
 import { claudeTrouble } from '../usage/claudeTrouble'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
@@ -1014,8 +1015,8 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
     }
   }
 
-  /** Sends a message; images (Claude image content blocks) go ahead of the text. */
-  send(text: string, images: PreparedImage['block'][] = []): void {
+  /** Sends a message; images and scanned PDFs (Claude content blocks) go ahead of the text. */
+  send(text: string, images: (PreparedImage['block'] | NonNullable<PreparedDocument['block']>)[] = []): void {
     // A tool was installed (a folder added to PATH) since Claude Code started: start it again,
     // keeping the conversation, so its commands find the tool by name.
     if (this.turnsInFlight === 0 && (process.env.PATH ?? '') !== this.queryPath) this.reload()

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { DOCUMENT_ACCEPT, isPicture, PICTURE_TYPES } from '@shared/attachments'
 import type { PlanStep } from '@shared/plan'
 import { teamOf } from '@shared/team'
 import { elapsedText, liveSummary } from '@shared/live'
@@ -55,7 +56,7 @@ interface ChatViewProps {
 }
 
 type ChatItem =
-  | { kind: 'user_text'; text: string; snapshot?: string; attachment?: string; images?: string[] }
+  | { kind: 'user_text'; text: string; snapshot?: string; attachment?: string; images?: string[]; documents?: string[] }
   | { kind: 'assistant_text'; text: string }
   | {
       kind: 'tool'
@@ -186,16 +187,20 @@ interface PendingImage {
 }
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
+/** All of a message's files together: a browser over Remote can send about this much at once. */
+const MAX_TOGETHER_BYTES = 17 * 1024 * 1024
 
 function readImageFile(file: File): Promise<PendingImage> {
   return new Promise((resolve, reject) => {
-    if (file.size > MAX_IMAGE_BYTES) {
-      reject(new Error(`${file.name || 'That image'} is over 20 MB.`))
+    const limit = isPicture({ mediaType: file.type }) ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES
+    if (file.size > limit) {
+      reject(new Error(`${file.name || 'That image'} is over ${limit / 1024 / 1024} MB.`))
       return
     }
     const reader = new FileReader()
     reader.onload = () =>
-      resolve({ name: file.name || 'pasted-image', mediaType: file.type, dataUrl: String(reader.result) })
+      resolve({ name: file.name || 'pasted-image', mediaType: file.type || 'application/octet-stream', dataUrl: String(reader.result) })
     reader.onerror = () => reject(new Error(`Couldn't read ${file.name || 'that image'}.`))
     reader.readAsDataURL(file)
   })
@@ -812,7 +817,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               {
                 kind: 'user_text',
                 text: event.text,
-                attachment: event.pointedAt ? 'the part you pointed at' : undefined
+                attachment: event.pointedAt ? 'the part you pointed at' : undefined,
+                documents: event.documents
               }
             ]
           case 'ask_rerouted':
@@ -988,7 +994,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             text: entry.text,
             snapshot: entry.snapshot,
             attachment: entry.attachment,
-            images: entry.images
+            images: entry.images,
+            documents: entry.documents
           }
           setItems((prev) => [...prev, item])
         } else if (entry.direction === 'event' && entry.event) {
@@ -1073,6 +1080,11 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [items])
 
+  /** The last message sent, to send again whole when "Plan it first?" is answered (the question only has its text). */
+  const lastSent = useRef<{ text: string; element?: PickedElement; images: PendingImage[] } | null>(null)
+  const resend = (text: string): [string, PickedElement | undefined, PendingImage[]] =>
+    lastSent.current?.text === text ? [text, lastSent.current.element, lastSent.current.images] : [text, undefined, []]
+
   const sendMessage = useCallback(
     async (
       text: string,
@@ -1092,18 +1104,28 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             kind: 'user_text',
             text,
             attachment: element ? describePicked(element) : undefined,
-            images: images.length ? images.map((img) => img.dataUrl) : undefined
+            images: images.some(isPicture) ? images.filter(isPicture).map((img) => img.dataUrl) : undefined,
+            documents: images.filter((f) => !isPicture(f)).map((f) => f.name)
           }
         ]
       })
+      lastSent.current = { text, element, images }
       setBusy(true)
       setProblem(null)
-      if (askMode && !forceBuild && !extra && !element && images.length === 0) {
+      // Turned away (a document that can't be read, say): the message and its files go back in the box.
+      const putBack = (): void => {
+        if (!images.length) return
+        setItems((prev) => prev.filter((item, i) => !(i === index.value && item.kind === 'user_text')))
+        setInput((now) => now || text)
+        setPendingImages((now) => (now.length ? now : images))
+      }
+      if (askMode && !forceBuild && !extra && !element && !images.some(isPicture)) {
         try {
-          await window.vibe.chat.ask(project.id, project.path, text)
+          await window.vibe.chat.ask(project.id, project.path, text, images.map(toAttachment))
         } catch (err) {
           setBusy(false)
-          onError(`Couldn't ask that: ${(err as Error).message}`)
+          onError(`Couldn't ask that: ${(err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+          putBack()
         }
         return
       }
@@ -1128,6 +1150,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
       } catch (err) {
         setBusy(false)
         onError(`Failed to send message: ${(err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+        putBack()
       }
     },
     [project, onError, askMode, mode]
@@ -1204,13 +1227,14 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
   /** Puts a message in line behind the request that's running (as Build, Plan or Ask, as chosen now). */
   const queueMessage = useCallback(
     async (text: string, element?: PickedElement, images: PendingImage[] = []) => {
-      const queuedMode = askMode && !element && images.length === 0 ? 'ask' : mode === 'plan' ? 'plan' : 'build'
+      const queuedMode = askMode && !element && !images.some(isPicture) ? 'ask' : mode === 'plan' ? 'plan' : 'build'
       try {
         await window.vibe.queue.add(project.id, { text, mode: queuedMode, images: images.map(toAttachment), picked: element })
       } catch (err) {
         onError(`Couldn't queue that: ${(err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
         // Nothing lost: it goes back in the box.
         setInput((now) => now || text)
+        setPendingImages((now) => (now.length ? now : images))
       }
     },
     [project.id, askMode, mode, onError]
@@ -1279,18 +1303,21 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
     else sendMessage(text, element, images)
   }, [input, busy, picked, pendingImages, sendMessage, queueMessage])
 
-  const addImageFiles = useCallback(
+  const addFiles = useCallback(
     async (files: File[]) => {
-      const images = files.filter((f) => f.type.startsWith('image/'))
-      if (images.length === 0) return
+      if (files.length === 0) return
       try {
-        const read = await Promise.all(images.map(readImageFile))
+        const read = await Promise.all(files.map(readImageFile))
+        // Base64 is a third bigger than the file.
+        const size = (list: PendingImage[]): number => list.reduce((n, f) => n + f.dataUrl.length * 0.75, 0)
+        if (read.some((f) => !isPicture(f)) && size([...pendingImages, ...read]) > MAX_TOGETHER_BYTES) throw new Error('Together those files are over 17 MB. Send them in separate messages.')
+        if (pendingImages.length + read.length > 10) onError('A message can take 10 files, so the rest were left out.')
         setPendingImages((prev) => [...prev, ...read].slice(0, 10))
       } catch (err) {
         onError((err as Error).message)
       }
     },
-    [onError]
+    [onError, pendingImages]
   )
 
   const handleStop = useCallback(async () => {
@@ -1612,7 +1639,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             if (!e.dataTransfer.files.length) return
             e.preventDefault()
             setDragging(false)
-            addImageFiles([...e.dataTransfer.files])
+            addFiles([...e.dataTransfer.files])
           }}
         >
           <div className="chat-log" ref={scrollRef}>
@@ -1626,6 +1653,13 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                         {item.images.map((src, j) =>
                           src ? <img key={j} src={src} alt="" /> : <span key={j} className="chat-image-missing">🖼</span>
                         )}
+                      </div>
+                    )}
+                    {item.documents && item.documents.length > 0 && (
+                      <div className="chat-documents">
+                        {item.documents.map((name, j) => (
+                          <span key={j} className="chat-document" title={name}>📄 {name}</span>
+                        ))}
                       </div>
                     )}
                     <p>{item.text}</p>
@@ -1721,7 +1755,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                         disabled={busy || item.used}
                         onClick={() => {
                           setItems((prev) => prev.map((it, idx) => (idx === i && it.kind === 'plan_suggestion' ? { ...it, used: true } : it)))
-                          sendMessage(item.text, undefined, [], true, { mode: 'plan' })
+                          sendMessage(...resend(item.text), true, { mode: 'plan' })
                         }}
                       >
                         📋 Plan it
@@ -1730,7 +1764,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                         disabled={busy || item.used}
                         onClick={() => {
                           setItems((prev) => prev.map((it, idx) => (idx === i && it.kind === 'plan_suggestion' ? { ...it, used: true } : it)))
-                          sendMessage(item.text, undefined, [], true)
+                          sendMessage(...resend(item.text), true)
                         }}
                       >
                         🔨 Just build
@@ -2028,8 +2062,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
           {pendingImages.length > 0 && (
             <div className="pending-images">
               {pendingImages.map((img, i) => (
-                <div key={i} className="pending-image" title={img.name}>
-                  <img src={img.dataUrl} alt={img.name} />
+                <div key={i} className={`pending-image${isPicture(img) ? '' : ' pending-document'}`} title={img.name}>
+                  {isPicture(img) ? <img src={img.dataUrl} alt={img.name} /> : <span>📄 {img.name}</span>}
                   <button onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))} title="Remove">
                     ✕
                   </button>
@@ -2149,18 +2183,18 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
             <button
               className="chat-attach"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach images (you can also paste or drag them in)"
+              title="Attach images or documents: PDF, Word, Excel, PowerPoint, text (you can also paste or drag them in)"
             >
               📎
             </button>
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
+              accept={[...PICTURE_TYPES, DOCUMENT_ACCEPT].join(',')}
               multiple
               hidden
               onChange={(e) => {
-                addImageFiles([...(e.target.files ?? [])])
+                addFiles([...(e.target.files ?? [])])
                 e.target.value = ''
               }}
             />
@@ -2171,10 +2205,10 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onPaste={(e) => {
-                const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+                const files = [...e.clipboardData.files]
                 if (files.length) {
                   e.preventDefault()
-                  addImageFiles(files)
+                  addFiles(files)
                 }
               }}
               onKeyDown={(e) => {
@@ -2201,7 +2235,7 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
               title={
                 busy
                   ? 'Enter to put it in line (it goes when this request is done) · Shift+Enter for a new line'
-                  : 'Enter to send · Shift+Enter for a new line · paste or drop images · drag the edge to resize'
+                  : 'Enter to send · Shift+Enter for a new line · paste or drop images and documents · drag the edge to resize'
               }
             />
             {busy ? (

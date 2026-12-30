@@ -48,6 +48,7 @@ import {
   outdatedSuffix
 } from './store'
 import { askApp } from './searchClient'
+import { documentsAnswer } from './documents'
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { dirname } from 'path'
 import { checkPluginFolder, pluginWarnings, PROJECT_PLUGINS_DIR } from '../plugins/check'
@@ -282,6 +283,20 @@ server.registerTool(
     if (!items.length) return text('No approved plans yet in this project.')
     return text(items.map((p) => `#${p.id} approved ${p.approvedAt.slice(0, 10)}: ${p.title}`).join('\n'))
   }
+)
+
+server.registerTool(
+  'documents',
+  {
+    description:
+      'The documents the user attached in this project (PDF, Word, Excel, PowerPoint, text), as text. Without arguments, lists them (number, name, date). Pass id to read one, a part at a time; pass search (with or without id) to find the lines that have those words, and which part they are in. A message only carries the start of a long document: read the rest here.',
+    inputSchema: {
+      id: z.number().int().optional().describe('A document number.'),
+      part: z.number().int().min(1).optional().describe('Which part to read (default 1).'),
+      search: z.string().optional().describe('Words that must all be in the line.')
+    }
+  },
+  async (query) => text(documentsAnswer(db, projectId, query))
 )
 
 /** The user's other projects on this computer (id → name), from the app's project list next to the database. */

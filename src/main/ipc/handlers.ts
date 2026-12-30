@@ -230,13 +230,15 @@ import { fadersOf, fadersText, workModeOf, type HelperRoute, type ProjectWork } 
 import { chosenLeader } from '@shared/leader'
 import { chooseLeader, claudeStandsIn, LEADER_NAMES } from '../orchestrator/leader'
 import { runLocalAgent } from '../local/localAgent'
-import { localRecall } from '../delegation/codexTool'
+import { localDocuments, localRecall } from '../delegation/codexTool'
 import { ownWorkMark, workSettingsFor } from '../projects/work'
 import { runTakeover, takeCatchUpNote, type TakeoverRequest } from '../orchestrator/takeover'
 import { getPreview, findPreview, previewEvents } from '../preview/preview'
 import { beginTurn, handleSessionEvent, skipReview, takeReviewNote } from '../review/reviewFlow'
 import { isPlanFile } from '../orchestrator/planGuard'
 import { prepareImages, imagesNote } from '../attachments/images'
+import { documentsNote, prepareDocuments, withDocuments, type PreparedDocument } from '../attachments/documents'
+import { isPicture } from '@shared/attachments'
 import { listSecrets, setSecret, deleteSecret, maskProjectSecrets } from '../secrets/vault'
 import { trackSummary } from '../delegation/trackReport'
 import { refreshPath } from '../env/freshPath'
@@ -476,7 +478,12 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       wireSessionEvents(session, projectId, getSender)
 
       // Before anything else, so a bad file fails the send cleanly.
-      const prepared = images?.length ? prepareImages(projectId, images) : []
+      const pictures = (images ?? []).filter(isPicture)
+      const prepared = pictures.length ? prepareImages(projectId, pictures) : []
+      const documents = await prepareDocuments(projectId, (images ?? []).filter((f) => !isPicture(f)))
+      const documentNames = documents.length ? documents.map((d) => d.name) : undefined
+      /** For every agent but Claude, which can look at a scan's pages as well. */
+      const documentText = documents.length ? documentsNote(documents) : undefined
 
       // Claude's plan is already used up: don't send it to Claude just to be
       // rejected; Codex takes the request (or the user is asked).
@@ -499,7 +506,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         // Claude is out: whoever leads (Codex, the API model or the local model) makes the plan instead, read-only.
         // Nothing is built until it's approved.
         const choice = await chooseLeader(projectId)
-        appendUserMessage(projectId, text)
+        appendUserMessage(projectId, text, { documents: documentNames })
         recordUserMessage(projectId, text, `plan (by ${'leader' in choice ? (choice.member?.name ?? LEADER_NAMES[choice.leader]) : 'nobody'})`)
         if ('problem' in choice) {
           session.emit('event', { type: 'error', message: choice.problem } satisfies VibeEvent)
@@ -507,7 +514,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
           return { snapshot: undefined, thumbnails: [] as string[] }
         }
         // A question answered just before goes along, as it does for Claude.
-        const planText = [takeAskNote(projectId), text].filter(Boolean).join('\n\n')
+        const planText = [takeAskNote(projectId), documentText, text].filter(Boolean).join('\n\n')
         if (choice.leader === 'codex') void runCodexPlan(session, projectId, projectPath, planText)
         else void runHelperPlan(choice.leader, choice.member, session, projectId, projectPath, planText)
         return { snapshot: undefined, thumbnails: [] as string[] }
@@ -515,21 +522,22 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       if (standDown || (blockedUntil !== null && takeoverMode !== 'off' && !process.env.VIBEAPP_SKIP_PREEMPTIVE)) {
         const snapshot = await takeSnapshot(projectPath, text).catch(() => undefined)
         const thumbnails = prepared.map((p) => p.thumbnail)
-        const element = picked ? pickedNote(picked) : undefined
+        const element = [picked ? pickedNote(picked) : '', documentText].filter(Boolean).join('\n\n') || undefined
         appendUserMessage(projectId, text, {
           snapshot,
           attachment: picked ? describePicked(picked) : undefined,
-          images: thumbnails.length ? thumbnails : undefined
+          images: thumbnails.length ? thumbnails : undefined,
+          documents: documentNames
         })
         recordUserMessage(
           projectId,
           text,
-          [picked ? describePicked(picked) : '', ...prepared.map((p) => `image: ${p.savedPath}`)]
+          [picked ? describePicked(picked) : '', ...prepared.map((p) => `image: ${p.savedPath}`), ...documents.map((d) => `document #${d.id}: ${d.name}`)]
             .filter(Boolean)
             .join('; ')
         )
         const request: LastRequest = {
-          text: [takeAskNote(projectId), extra?.approvedPlan ? codexPlanBuildNote(extra.approvedPlan) : text].filter(Boolean).join('\n\n'),
+          text: [takeAskNote(projectId), extra?.approvedPlan ? codexPlanBuildNote(extra.approvedPlan) : withDocuments(text, documents)].filter(Boolean).join('\n\n'),
           element,
           images: prepared.map((p) => p.savedPath),
           snapshot
@@ -562,11 +570,11 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         // "OK, fix it" after a question is judged together with that question.
         routeMessage(
           // Building an approved plan is judged by the plan, not by the "go ahead" line.
-          [peekAskQuestions(projectId), extra?.approvedPlan ? `Build this approved plan:\n${extra.approvedPlan.slice(0, 4000)}` : text]
+          [peekAskQuestions(projectId), extra?.approvedPlan ? `Build this approved plan:\n${extra.approvedPlan.slice(0, 4000)}` : text, documents.length ? `(Attached documents, part of what is asked: ${documents.map((d) => `${d.name}, ${d.text.length} characters, starting "${d.text.slice(0, 600)}"`).join('; ')})` : '']
             .filter(Boolean)
             .join('\n'),
           getSettings(),
-          { images: prepared.length, pointedAt: !!picked, projectId, notQuick: planning || !!extra?.approvedPlan, planning }
+          { images: prepared.length, pointedAt: !!picked, projectId, notQuick: planning || !!extra?.approvedPlan || documents.length > 0, planning }
         )
       ])
 
@@ -656,7 +664,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         }
       }
       resetDeployTries(projectId)
-      beginTurn(projectId, { projectPath, request: text, asked: extra?.approvedPlan ? `Build this approved plan:\n${extra.approvedPlan}` : undefined, snapshot, snapshotError, skipReview: route.skipReview || planning })
+      beginTurn(projectId, { projectPath, request: text, asked: extra?.approvedPlan ? `Build this approved plan:\n${extra.approvedPlan}` : documents.length ? withDocuments(text, documents) : undefined, snapshot, snapshotError, skipReview: route.skipReview || planning })
       startRequestLog({
         snapshot,
         projectId,
@@ -670,7 +678,8 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       appendUserMessage(projectId, text, {
         snapshot,
         attachment: picked ? describePicked(picked) : undefined,
-        images: thumbnails.length ? thumbnails : undefined
+        images: thumbnails.length ? thumbnails : undefined,
+        documents: documentNames
       })
       if (standIn) session.emit('event', { type: 'note', text: standIn } satisfies VibeEvent)
       // No snapshot means no Undo for this message (and no Codex review): say so, and why.
@@ -686,12 +695,12 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         } satisfies VibeEvent)
       }
       // The user's own words, for Codex hand-offs and for searching later.
-      const element = picked ? pickedNote(picked) : undefined
+      const element = [picked ? pickedNote(picked) : '', documentText].filter(Boolean).join('\n\n') || undefined
       session.setRequestContext({ text, element, images: prepared.map((p) => p.savedPath), startedAt: new Date().toISOString() })
       recordUserMessage(
         projectId,
         text,
-        [picked ? describePicked(picked) : '', ...prepared.map((p) => `image: ${p.savedPath}`)]
+        [picked ? describePicked(picked) : '', ...prepared.map((p) => `image: ${p.savedPath}`), ...documents.map((d) => `document #${d.id}: ${d.name}`)]
           .filter(Boolean)
           .join('; ')
       )
@@ -703,7 +712,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       // First request in a project: start mapping the code now, in the background.
       maybeRefreshCodeMap(projectId, projectPath)
       turnRecords.set(projectId, { request: text, replies: [], actions: [], commands: [], stopped: false, hadError: false, startedAt: new Date().toISOString() })
-      lastRequests.set(projectId, { text, element, images: prepared.map((p) => p.savedPath), snapshot })
+      lastRequests.set(projectId, { text: withDocuments(text, documents), element, images: prepared.map((p) => p.savedPath), snapshot })
       const message = [
         carried,
         asideNote,
@@ -719,6 +728,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         relevant,
         picked ? pickedNote(picked) : undefined,
         prepared.length ? imagesNote(prepared) : undefined,
+        documents.length ? documentsNote(documents, true) : undefined,
         text
       ]
         .filter(Boolean)
@@ -734,7 +744,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       }
       session.send(
         message,
-        prepared.map((p) => p.block)
+        [...prepared.map((p) => p.block), ...documents.flatMap((d) => (d.block ? [d.block] : []))]
       )
       return { snapshot, thumbnails }
     })
@@ -842,8 +852,9 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
   })
 
   // Ask mode: answer a question about the project without changing anything.
-  ipc.handle('vibe:chat:ask', (_event, projectId: string, projectPath: string, text: string) => {
-    runAsk(projectId, projectPath, text, getSender, false)
+  ipc.handle('vibe:chat:ask', async (_event, projectId: string, projectPath: string, text: string, files?: ImageAttachment[]) => {
+    const attached = (files ?? []).filter((f) => !isPicture(f))
+    runAsk(projectId, projectPath, text, getSender, false, await prepareDocuments(projectId, attached))
   })
 
   ipc.handle('vibe:memory:brief', (_event, projectId: string) => getBrief(projectId) ?? null)
@@ -1191,7 +1202,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       const path = getProject(projectId)?.path
       if (!path) throw new Error("This project isn't in Starwright any more.")
       if (message.mode === 'ask') {
-        await invoke('vibe:chat:ask', [projectId, path, message.text])
+        await invoke('vibe:chat:ask', [projectId, path, message.text, message.images])
         return
       }
       // As if typed now: Plan goes as a plan; Build may still be answered as a quick question or offered a plan first.
@@ -1949,6 +1960,8 @@ async function runCodexPlan(
         prompt,
         cwd: projectPath,
         readOnly: true,
+        // To read the whole of a long document the user attached.
+        ...(localDocuments(projectId) ? { readOnlyMemory: { scriptPath: memoryServerScriptPath(), dbPath: memoryDbPath(), projectId, projectPath, tools: ['documents'] } } : {}),
         ephemeral: true,
         model: getSettings().codexModel ?? undefined,
         effort: getSettings().codexEffort ?? undefined,
@@ -2010,6 +2023,7 @@ async function lookOnly(agent: 'api' | 'local', member: TeamAgent | undefined, p
     timeoutMs: 10 * 60_000,
     scaleToSpeed: agent === 'local',
     recall: (query) => localRecall(projectId, query),
+    documents: localDocuments(projectId),
     onActivity: (activity) => emit({ type: 'delegation_activity', activity })
   })
   recordUsage(projectId, 'takeover', agent === 'api' ? 'api' : 'lmstudio', result.usage)
@@ -2201,7 +2215,8 @@ function runAsk(
   projectPath: string,
   text: string,
   getSender: () => WebContents | undefined,
-  auto: boolean
+  auto: boolean,
+  documents: PreparedDocument[] = []
 ): void {
   const emit = (event: VibeEvent): void => {
     postChatEvent(projectId, event, getSender)
@@ -2214,8 +2229,8 @@ function runAsk(
   }
   const abort = new AbortController()
   asks.set(projectId, abort)
-  appendUserMessage(projectId, text)
-  recordUserMessage(projectId, text, 'asked as a question')
+  appendUserMessage(projectId, text, documents.length ? { documents: documents.map((d) => d.name) } : undefined)
+  recordUserMessage(projectId, text, ['asked as a question', ...documents.map((d) => `document #${d.id}: ${d.name}`)].join('; '))
   emit(
     auto
       ? { type: 'route', label: 'Answered as a question', reason: 'cheaper than a build request; no files changed' }
@@ -2230,7 +2245,7 @@ function runAsk(
       const chosen = getSettings().claudeModel
       const web = getSettings().webSearch
       const system = `You are answering a question about the user's software project inside Starwright. You can't change the project's files: you can only read and search them and look things up in the project's memory.${web ? ` ${WEB_RULE}` : ''} You can look at and update the user's to-do list for this project (add items, tick them off) and read their notes, when they ask. Answer directly in plain, friendly language and keep it short unless asked for depth. If the question turns out to need changes to the project, say so and suggest they switch to Build mode.\n\n${liveQuestionRule(auto)}\n\n## Key facts\n${keyFacts}`
-      const prompt = [relevant, text].filter(Boolean).join('\n\n')
+      const prompt = [relevant, documents.length ? documentsNote(documents) : '', text].filter(Boolean).join('\n\n')
       let answer
       const blocked = claudeBlockedUntil() !== null || (claudeStandsDown(projectId) && !(await claudeStandsIn(projectId)))
       if (!blocked) {

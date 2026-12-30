@@ -169,7 +169,7 @@ a{color:var(--ac2)}
 <article class="step" id="step-1">
 <h3><i>1</i>You send a request</h3>
 <div>
-<p>Most requests start in the chat box. Each message goes in one of three modes: <b>Build</b> makes the change, <b>Plan</b> only looks and comes back with a numbered plan, and <b>Ask</b> answers without touching anything. The message carries your words, any pasted images, and anything you picked with <b>Point</b> or sent with <b>Something broke</b> in the preview.</p>
+<p>Most requests start in the chat box. Each message goes in one of three modes: <b>Build</b> makes the change, <b>Plan</b> only looks and comes back with a numbered plan, and <b>Ask</b> answers without touching anything. The message carries your words, any images or documents you attached, and anything you picked with <b>Point</b> or sent with <b>Something broke</b> in the preview.</p>
 <p>A request can also come from a paired phone or browser, from Claude Code through Starwright's MCP server (on this PC, or another one over Tailscale), or from a schedule that fires on its own. They all end up in the same place.</p>
 <p>Before anything runs, Starwright takes a <b>snapshot</b> of the project: a git commit that isn't on any branch, built from a throwaway index so your own git state is never touched. Dependency folders such as <code>node_modules</code> are left out. That snapshot is what Undo goes back to.</p>
 </div>
@@ -269,7 +269,7 @@ a{color:var(--ac2)}
 <ul>
 <li>your own words</li>
 <li>anything you pointed at</li>
-<li>pasted images (by file path)</li>
+<li>images (by file path) and documents you attached</li>
 <li>the project brief and the facts that fit</li>
 <li>recent hand-offs</li>
 </ul>
@@ -506,7 +506,7 @@ const S=[
 {t:'Haiku sorts the message',b:'Haiku labels the size and how much suits a helper. The router turns that into the model to use and a short note for Claude. A plain question goes to Ask instead. With another leader, this step is skipped.',n:['sorter'],e:['e-bus']},
 {t:'The leader takes it',b:'Claude, or the agent you picked, reads the project brief and the facts that fit, then plans or builds. In Plan mode it only looks, and Starwright blocks any write.',n:['claude','memory'],e:['e-sort','e-mem']},
 {t:'A piece is handed off',b:'For self-contained work the leader calls run_subtask. The router orders the helpers by your equalizer, what each plan has left and their track records.',n:['router'],e:['e-sub']},
-{t:'A helper does the work',b:'It gets your own words, pasted images, the brief and the key facts. Codex, the API model and the local model each run behind Starwright’s guards.',n:['codex','api','local','guards'],e:['e-f1','e-f2','e-f3']},
+{t:'A helper does the work',b:'It gets your own words, what you attached, the brief and the key facts. Codex, the API model and the local model each run behind Starwright’s guards.',n:['codex','api','local','guards'],e:['e-f1','e-f2','e-f3']},
 {t:'The result is checked',b:'Syntax, JSON and the project’s tests. On a failure the changes are undone and the next agent tries. If no one is left, the leader does it itself.',n:['checks'],e:['e-h1','e-h2','e-h3']},
 {t:'Checked against your request',b:'What passed comes back to the leader with the files changed and a short diff. Before the request counts as done, the leader goes back over what you asked for, point by point. When Claude leads, Codex reviews the changes Claude made itself.',n:['claude','codex','checks'],e:['e-ret']},
 {t:'It lands',b:'The change becomes a checkpoint you can undo. What was learned is saved to memory, the project can back up to GitHub, and your phone is alerted if anything waits for you.',n:['project','memory','guards'],e:['e-prj','e-mem']}

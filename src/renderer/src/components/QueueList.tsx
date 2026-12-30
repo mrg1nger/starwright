@@ -82,6 +82,7 @@ export default function QueueList({ queue, busy, onEdit, onRemove, onMove, onRes
                   <span className="queue-text" title={m.text}>
                     {MODE_LABEL[m.mode] && <span className="queue-mode">{MODE_LABEL[m.mode]}</span>}
                     {m.text}
+                    {m.documents?.map((name, i) => <span key={i} className="queue-extra"> · 📄 {name}</span>)}
                     {(m.pictures ?? 0) > 0 && <span className="queue-extra"> · 📎 {m.pictures}</span>}
                     {m.pointedAt && <span className="queue-extra"> · 📍</span>}
                   </span>

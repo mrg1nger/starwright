@@ -90,6 +90,17 @@ CREATE TABLE IF NOT EXISTS plans (
 );
 CREATE INDEX IF NOT EXISTS plans_project ON plans(project_id, id);
 
+-- The text of documents the user attached in the chat (see documents.ts).
+CREATE TABLE IF NOT EXISTS documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  added_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS documents_project ON documents(project_id, id);
+
 -- A one-line summary of each source file, so agents can find where things live.
 CREATE TABLE IF NOT EXISTS code_files (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2450,6 +2461,7 @@ export function eraseProjectFromMemory(
     const facts = count('DELETE FROM facts WHERE scope = ?')
     const handoffs = count('DELETE FROM handoffs WHERE project_id = ?')
     count('DELETE FROM plans WHERE project_id = ?')
+    count('DELETE FROM documents WHERE project_id = ?')
     const files = count('DELETE FROM code_files WHERE project_id = ?')
     count('DELETE FROM usage_log WHERE project_id = ?')
     count('DELETE FROM request_log WHERE project_id = ?')

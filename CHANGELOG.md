@@ -2,6 +2,16 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.64.0 (2026-12-30)
+
+- **Attach documents to a message.** Use the 📎 button, or paste or drop them into the chat: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and text files such as .txt, .md and .csv. Up to 15 MB each. It works in Build, Plan and Ask, and in messages waiting in line.
+- **Every agent can read them,** whoever leads: Starwright takes the text out and keeps it with the project. Agents get the start of a long document and look up the rest, so you can also ask about it days later without attaching it again. Deleting the project's data deletes its documents too.
+- **Scanned PDFs** (pictures of pages) can only be read by Claude, in Build and Plan. The other agents are told they can't read them.
+- When you build from a document, the check against your request goes by what's in the document too.
+- A document that can't be read (a password, an old .doc or .xls) says why, and your message goes back in the box.
+- **Fixed: the ✅ / 🔧 / ⚠️ list ran together.** Each point now has its own line.
+- **Fixed: "Plan it first?" dropped attached images.** Whatever you attached now goes along with either answer.
+
 ## 0.63.0 (2026-12-30)
 
 - **Work is checked against your request before it counts as done.** Whoever led the request, Claude or another agent, goes back over everything you asked for, looks at each point in the project, and does what was missed. You get a short list: ✅ done, 🔧 was missing and fixed now, ⚠️ not done and why.

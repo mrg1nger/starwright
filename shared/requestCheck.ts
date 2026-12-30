@@ -8,7 +8,8 @@ const AGREES = /^\W*(yes|yep|yeah|ok(ay)?|sure|do (it|that|them|all)|go ahead|go
 /** Whether a request has enough in it for something to be missed. One small thing isn't worth the extra pass. */
 export function worthChecking(request: string): boolean {
   const text = request.trim()
-  if (text.length > 200 || AGREES.test(text)) return true
+  // A document came with it (withDocuments): what's asked for is in there.
+  if (text.length > 200 || AGREES.test(text) || text.includes('\n(Attached with it: ')) return true
   const parts = text
     .split(/\n+|[.;!?]\s+|,\s+|\s+(?:and|also|then|plus)\s+/i)
     .filter((p) => (p.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3)
@@ -31,9 +32,9 @@ ${shown}
 2. Check each one in the project as it is now: look at the file or run the check, rather than going by memory or by a report (yours or another agent's).
 3. Do what is missing or wrong. Change nothing else, and don't repeat anything that already went out (a commit, push, release, deploy or message). If something needs the user's answer or OK, leave it and say so.
 
-Then reply with only the list, in plain words, one line for each thing asked for:
-✅ done
-🔧 was missing or wrong, fixed now (say what)
-⚠️ not done (say why)
+Then reply with only a Markdown list, in plain words, one item for each thing asked for, starting with its mark:
+- ✅ done
+- 🔧 was missing or wrong, fixed now (say what)
+- ⚠️ not done (say why)
 The user has already seen your report, so don't repeat it. If you couldn't check something, say so on its line.]`
 }

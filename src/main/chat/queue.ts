@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
+import { isPicture } from '@shared/attachments'
 import type { ImageAttachment, PickedElement, QueuedMessage, QueuePause, QueueState, VibeEvent } from '@shared/types'
 
 // Messages typed while a request is running wait in line here and go, one at a time, once the project is
@@ -106,8 +107,10 @@ export function getQueue(projectId: string): QueueState {
   return { items: state.items.map(view), paused: state.paused }
 }
 
+const documentNames = (files: ImageAttachment[] | undefined): string[] => (files ?? []).filter((f) => !isPicture(f)).map((f) => f.name || 'document')
+
 function view({ images, picked, ...message }: QueuedMessage): QueuedMessage {
-  return { ...message, pictures: images?.length ?? 0, pointedAt: !!picked }
+  return { ...message, pictures: images?.filter(isPicture).length ?? 0, ...(documentNames(images).length ? { documents: documentNames(images) } : {}), pointedAt: !!picked }
 }
 
 function stateOf(projectId: string): QueueState {
@@ -138,8 +141,8 @@ export function addToQueue(projectId: string, input: QueueInput): QueuedMessage 
   const message: QueuedMessage = {
     id: randomUUID(),
     text: text || 'Take a look at this.',
-    // A picture or a pointed-at part needs the full request: Ask can't take them.
-    mode: mode === 'ask' && (images.length || input?.picked) ? 'build' : mode,
+    // A picture or a pointed-at part needs the full request: Ask can't take them (it can take documents).
+    mode: mode === 'ask' && (images.some(isPicture) || input?.picked) ? 'build' : mode,
     ...(mode === 'build' && input?.forceBuild === true ? { forceBuild: true } : {}),
     addedAt: new Date().toISOString(),
     ...(images.length ? { images } : {}),
@@ -293,7 +296,8 @@ async function startNext(projectId: string): Promise<void> {
     id: message.id,
     text: message.text,
     mode: message.mode,
-    images: message.images?.length ?? 0,
+    images: message.images?.filter(isPicture).length ?? 0,
+    ...(documentNames(message.images).length ? { documents: documentNames(message.images) } : {}),
     pointedAt: !!message.picked,
     left
   })

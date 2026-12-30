@@ -23,7 +23,7 @@ import { SUBTASK_TOOL_NAME } from '@shared/handoff'
 import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
 import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, whoIsItFor, type HandedPiece, type LeaderHelpers } from '../delegation/leading'
 import { friendlyToolLabel } from './eventSchema'
-import { createDelegation, localRecall, type CodexThread, type LeadingAgent } from '../delegation/codexTool'
+import { createDelegation, localDocuments, localRecall, type CodexThread, type LeadingAgent } from '../delegation/codexTool'
 import { helperTempEnv } from '../delegation/helperTemp'
 import { helperExtensionNote } from '../delegation/helperTools'
 import { helperExtensions } from '../extensions/store'
@@ -272,12 +272,12 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
     status = result.exitCode === 0 ? 'done' : 'error'
     report = codexReport(result)
     // Before it counts as done: Codex goes back over the request, point by point, in the same session.
-    if (status === 'done' && result.threadId && before && getSettings().checkRequest !== false && worthChecking(prompt)) {
+    if (status === 'done' && result.threadId && before && getSettings().checkRequest !== false && worthChecking(req.text)) {
       const now = await takeSnapshot(projectPath, 'request check').catch(() => undefined)
       const touched = now ? await changeStats(projectPath, before, now).catch(() => []) : []
       if (touched.length) {
         emit({ type: 'delegation_progress', toolUseId, note: 'Codex is checking the work against your request' })
-        const second = await run(result.threadId, requestCheckPrompt(prompt, true)).catch((err: Error) => {
+        const second = await run(result.threadId, requestCheckPrompt(req.text, true)).catch((err: Error) => {
           if (signal.aborted) throw err
           console.warn('Checking against the request failed:', err.message)
           return undefined
@@ -475,7 +475,7 @@ async function runOwnAgentTakeover(
         .join('\n\n'),
       via,
       lead: true,
-      ...(getSettings().checkRequest !== false && worthChecking(prompt) ? { requestCheck: requestCheckPrompt(prompt, false) } : {}),
+      ...(getSettings().checkRequest !== false && worthChecking(req.text) ? { requestCheck: requestCheckPrompt(req.text, false) } : {}),
       commandJob: isCommandJob(prompt),
       extensions,
       ask: req.ask ? (command) => req.ask!(Who, command) : undefined,
@@ -488,6 +488,7 @@ async function runOwnAgentTakeover(
       // Only the local model's speed depends on this computer.
       scaleToSpeed: via === 'local',
       recall: (query) => localRecall(projectId, query),
+      documents: localDocuments(projectId),
       onActivity: (activity) => emit({ type: 'delegation_activity', activity })
     })
     recordUsage(projectId, 'takeover', via === 'api' ? 'api' : 'lmstudio', result.usage)

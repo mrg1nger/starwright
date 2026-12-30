@@ -1,4 +1,5 @@
 import { codexTokenReader, pollTokens } from './liveTokens'
+import { documentsAnswer, hasDocuments, type DocumentQuery } from '../memory/documents'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { app } from 'electron'
 import { existsSync } from 'fs'
@@ -86,6 +87,12 @@ export async function localRecall(projectId: string, query: string): Promise<str
   if (!found.length) return `Nothing remembered matches "${query}".`
   return `Remembered about "${query}":\n${found.map((f) => `- [${f.category}] ${f.text}`).join('\n')}`
 }
+
+/** The documents tool for Starwright's own agent, when the project has any: smaller parts, as its context can be small. */
+export function localDocuments(projectId: string): ((query: DocumentQuery) => string) | undefined {
+  return attempt(() => hasDocuments(memoryDb(), projectId)) ? (query) => documentsAnswer(memoryDb(), projectId, query, LOCAL_DOCUMENT_CHARS) : undefined
+}
+const LOCAL_DOCUMENT_CHARS = 8000
 
 /** Below this share of a Claude plan window left, Claude is the last to be handed work. */
 const CLAUDE_LOW = 15
@@ -455,6 +462,7 @@ export function createDelegation(
       scaleToSpeed: via === 'local',
       // Read-only memory search, for what turns out to matter part-way (how things run here, where a tool is installed).
       recall: memory ? (query) => localRecall(memory.projectId, query) : undefined,
+      documents: memory ? localDocuments(memory.projectId) : undefined,
       ask: askAboutCommand ? (command) => askAboutCommand(Who, command) : undefined,
       onTokens,
       onActivity: (activity) => {

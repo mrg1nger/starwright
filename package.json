@@ -1,6 +1,6 @@
 {
   "name": "vibeapp",
-  "version": "0.63.0",
+  "version": "0.64.0",
   "description": "Starwright: a coding control center for Claude Code, Codex, an API model and a local model working together",
   "main": "./out/main/index.js",
   "author": "Chris",
@@ -44,6 +44,7 @@
     "selfsigned": "^5.5.0",
     "simple-git": "^4.0.2",
     "sqlite-vec": "0.1.9",
+    "unpdf": "^3.1.1",
     "ws": "^8.22.0",
     "zod": "^4.6.5",
     "zustand": "^5.0.15"

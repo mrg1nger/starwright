@@ -65,6 +65,8 @@ export interface LocalAgentRun {
   scaleToSpeed?: boolean
   /** Searches Starwright's memory (this project and the global facts): offered as the recall tool when given. Read-only. */
   recall?: (query: string) => Promise<string>
+  /** Reads the documents the user attached (the documents tool), when the project has any. */
+  documents?: (query: { id?: number; part?: number; search?: string }) => string
   /** The task is commands rather than edits (isCommandJob): running many without changing the project is the work, not a loop. */
   commandJob?: boolean
   /** Most model turns before it's stopped. */
@@ -149,7 +151,7 @@ const LEAD_START = `You are a coding agent inside Starwright, doing the user's r
 const READ_ONLY_SYSTEM = `You are a coding agent inside Starwright, looking at the user's project in the current folder to answer them. You can only look: list_files, read_file and search (and recall, if offered). You can't change files or run commands. Find what you need, then reply WITHOUT calling a tool, with exactly what the user asked for (an answer, or a plan in the form asked). Paths are relative to the project folder. Don't guess about code you haven't read; say what you looked at.`
 
 /** The tools that can only look. */
-const LOOK_TOOLS = new Set(['list_files', 'read_file', 'search', 'recall'])
+const LOOK_TOOLS = new Set(['list_files', 'read_file', 'search', 'recall', 'documents'])
 
 function systemFor(run: LocalAgentRun): string {
   if (run.readOnly) return run.recall ? READ_ONLY_SYSTEM + RECALL_NOTE : READ_ONLY_SYSTEM
@@ -254,6 +256,16 @@ const RECALL_TOOL = {
     description:
       "Search Starwright's memory of this project, and what's kept for the whole computer (where tools are installed and how to run them): how things are done here, decisions, pitfalls. Use it before working something out from scratch or installing a tool. A few words, e.g. \"run tests\", \"platformio\".",
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
+  }
+}
+
+const DOCUMENTS_TOOL = {
+  type: 'function' as const,
+  function: {
+    name: 'documents',
+    description:
+      'Read the documents the user attached (PDF, Word, Excel...), as text. No arguments: lists them. id: reads that one, a part at a time. search: finds the lines with those words and which part they are in. A long document is only started in the request: read the rest here.',
+    parameters: { type: 'object', properties: { id: { type: 'integer' }, part: { type: 'integer' }, search: { type: 'string' } } }
   }
 }
 
@@ -561,6 +573,12 @@ async function runTool(name: string, args: Record<string, unknown>, run: LocalAg
       }
       const text = maskText(found, Object.entries(run.env ?? {}).map(([n, value]) => ({ name: n, value })))
       return { text: clip(text, 6000), activity: { step: 'tool', text: `Recalled "${query.slice(0, 60)}"`, detail: clip(text, 2000), ok: true } }
+    }
+    case 'documents': {
+      if (!run.documents) return { text: 'The user has not attached any documents.', activity: { step: 'tool', text: 'Documents (none)', ok: false } }
+      const whole = (v: unknown): number | undefined => (Number.isFinite(Number(v)) && Number(v) >= 1 ? Math.floor(Number(v)) : undefined)
+      const query = { id: whole(args.id), part: whole(args.part), search: typeof args.search === 'string' ? args.search : undefined }
+      return { text: run.documents(query), activity: { step: 'tool', text: query.search?.trim() ? `Searched the attached documents: ${query.search.trim().slice(0, 60)}` : query.id ? `Read attached document #${query.id}${query.part ? ` (part ${query.part})` : ''}` : 'Checked the attached documents', ok: true } }
     }
     case 'list_files': {
       const dir = projectPath(cwd, args.path ?? '.')
@@ -947,7 +965,7 @@ interface Endpoint {
 /** Tries after the service says "too many requests" (429), waiting longer each time. */
 const RATE_LIMIT_TRIES = 3
 
-type OwnTool = (typeof TOOLS)[number] | typeof RECALL_TOOL | typeof SUBTASK_TOOL
+type OwnTool = (typeof TOOLS)[number] | typeof RECALL_TOOL | typeof DOCUMENTS_TOOL | typeof SUBTASK_TOOL
 
 async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const settings = run.settings ?? getSettings()
@@ -1049,7 +1067,7 @@ async function runModel(run: LocalAgentRun): Promise<LocalAgentResult> {
   const monthLeft = api && settings.apiMonthlyLimit > 0 ? settings.apiMonthlyLimit - apiStatus(settings).spent : Infinity
 
   // The user's extensions for the local model: started now, their tools offered next to its own.
-  const all: OwnTool[] = [...TOOLS, ...(run.recall ? [RECALL_TOOL] : []), ...(run.handOff ? [SUBTASK_TOOL] : [])]
+  const all: OwnTool[] = [...TOOLS, ...(run.recall ? [RECALL_TOOL] : []), ...(run.documents ? [DOCUMENTS_TOOL] : []), ...(run.handOff ? [SUBTASK_TOOL] : [])]
   const own = run.readOnly ? all.filter((t) => LOOK_TOOLS.has(t.function.name)) : all
   let tools: (OwnTool | BridgeTool)[] = own
   let task = run.task

@@ -7,7 +7,7 @@ import { dollars } from '@shared/apiProviders'
 import { briefBlock } from '../memory/brief'
 import { NO_BROWSER_RULE } from '../memory/context'
 import { helperTempEnv } from '../delegation/helperTemp'
-import { localRecall } from '../delegation/codexTool'
+import { localDocuments, localRecall } from '../delegation/codexTool'
 import { runLocalAgent } from '../local/localAgent'
 import { agentSecretEnv, helperSecretsNote, maskProjectSecrets } from '../secrets/vault'
 import { apiReadyForHandoffs } from '../api/apiService'
@@ -93,7 +93,8 @@ export async function runBackgroundHelper(job: HelperRun): Promise<{ ok: boolean
     cwd: folder,
     timeoutMs: BACKGROUND_TIMEOUT_MS,
     signal,
-    recall: (query) => localRecall(projectId, query)
+    recall: (query) => localRecall(projectId, query),
+    documents: localDocuments(projectId)
   })
   recordUsage(projectId, 'handoff', 'api', result.usage)
   const said = !result.ok && result.text && result.error ? `${result.error}\nIts last report: ${result.text}` : result.text || result.error || '(The API model finished with no report.)'

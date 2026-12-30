@@ -120,7 +120,7 @@ export type VibeEvent =
       clash?: string[]
       message?: string
     }
-  | { type: 'queued_run'; id?: string; text: string; mode: QueuedMessage['mode']; images: number; pointedAt: boolean; left: number }
+  | { type: 'queued_run'; id?: string; text: string; mode: QueuedMessage['mode']; images: number; documents?: string[]; pointedAt: boolean; left: number }
   /** A message sent the cheap question way turned out to need a command run (a server's state, say): it goes on as a build request. */
   | { type: 'ask_rerouted'; text: string }
   /** A schedule ran something with no AI (Deploy, a site check) or was skipped: a line in the chat. */
@@ -299,7 +299,7 @@ export interface ReviewFinding {
   detail: string
 }
 
-/** An image the user pasted, dropped, or picked for a message. */
+/** An image or a document the user pasted, dropped, or picked for a message (told apart by mediaType). */
 export interface ImageAttachment {
   name?: string
   mediaType: string
@@ -318,8 +318,9 @@ export interface QueuedMessage {
   addedAt: string
   images?: ImageAttachment[]
   picked?: PickedElement
-  /** For the screens, which get the counts and not the pictures themselves. */
+  /** For the screens, which get the counts and names, not the files themselves. */
   pictures?: number
+  documents?: string[]
   pointedAt?: boolean
 }
 
@@ -504,6 +505,8 @@ export interface TranscriptEntry {
   attachment?: string
   /** Thumbnails (data: URLs) of images attached to the message. */
   images?: string[]
+  /** Names of documents attached to the message. */
+  documents?: string[]
 }
 
 export const MEMORY_CATEGORIES = ['about', 'setup', 'decision', 'preference', 'gotcha', 'other'] as const

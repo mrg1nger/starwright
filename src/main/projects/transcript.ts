@@ -50,7 +50,7 @@ export function slimEvent(event: VibeEvent): VibeEvent {
 export function appendUserMessage(
   projectId: string,
   text: string,
-  extras: { snapshot?: string; attachment?: string; images?: string[] } = {}
+  extras: { snapshot?: string; attachment?: string; images?: string[]; documents?: string[] } = {}
 ): void {
   const entry: TranscriptEntry = { direction: 'user', text, ...extras }
   appendFileSync(transcriptPath(projectId), `${JSON.stringify(entry)}\n`, 'utf-8')

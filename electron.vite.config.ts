@@ -74,7 +74,9 @@ function bundleMemoryServerPlugin() {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), bundleMemoryServerPlugin()],
+    // unpdf is ES modules only, which can't be looked up from inside app.asar when the install path
+    // has a space in it (see above): it's built in.
+    plugins: [externalizeDepsPlugin({ exclude: ['unpdf'] }), bundleMemoryServerPlugin()],
     resolve: {
       alias: {
         '@shared': resolve('shared')
