@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { HelperRoute } from '@shared/balance'
+import type { WorkRoute } from '@shared/types'
 import {
   codexHandoffsWithoutModel,
   fillHandoffModelsFromUsage,
@@ -34,9 +34,9 @@ export function trackSummary(db: DatabaseSync, projectId?: string): TrackSummary
   const team = teamOf(getSettings()).filter((a) => a.on && a.model)
   for (const { agent, kind } of trackKindsSince(db, since)) {
     const route = routeOf(agent)
-    if (!route || route === 'claude') continue
+    if (!route) continue
     const model = latestHandoffModel(db, agent)
-    const tracks = [assess(route as HelperRoute, kind, trackRows(db, agent, kind, since, model ?? undefined), model)]
+    const tracks = [assess(route as WorkRoute, kind, trackRows(db, agent, kind, since, model ?? undefined), model)]
     // The team's agents on this route, each on its own model.
     for (const a of team) if (a.via === route) tracks.push({ ...assess(a.via, kind, trackRows(db, agent, kind, since, a.model!), a.model), name: a.name })
     for (const t of tracks) {

@@ -601,6 +601,10 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
                   message: "The user skipped these questions. Continue with your best judgment, or ask in plain text if you're blocked."
                 }
           }
+          // MCP tools were let through (or, in Plan mode, turned away) by the PreToolUse gate above.
+          // In Plan mode Claude Code asks here all the same, which put a raw "Claude wants to use
+          // mcp__..." prompt in front of Starwright's own leave-Plan-mode one.
+          if (toolName.startsWith('mcp__')) return { behavior: 'allow', updatedInput: input }
           // Go Nutz: no prompts. Claude Code normally doesn't ask then (bypassPermissions), but
           // in plan mode, or on the way out of it into an approved plan's build, it still asked
           // for PowerShell commands it couldn't place, and Starwright passed that on as a prompt.

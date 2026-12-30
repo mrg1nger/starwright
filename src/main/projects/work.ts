@@ -8,7 +8,7 @@ import { projectWork } from './store'
 /**
  * The settings with this project's own equalizer laid over them (mode and faders), or the
  * global settings when it follows the global equalizer (or no project is given). Without Claude
- * signed in, or with another agent chosen to lead, Claude counts as Off.
+ * signed in, Claude counts as Off.
  */
 export function workSettingsFor(projectId?: string | null): AppSettings {
   const settings = withLeader(withProjectWork(getSettings(), projectWork(projectId)))

@@ -1,4 +1,4 @@
-import { leaderIdOf, type LeaderId } from './leader'
+import { claudeOffAsBefore, leaderIdOf, type LeaderId } from './leader'
 import type { TaskDifficulty, TaskKind, WorkRoute } from './types'
 
 // How work is split between Claude (leads, plans, reviews) and the helpers (Codex, the API model,
@@ -84,7 +84,7 @@ export const FADER_MAX = 4
 export const FADER_LABELS = ['Off', 'Rarely', 'Sometimes', 'Often', 'First choice'] as const
 
 export const FADER_HELP: Record<WorkRoute, string> = {
-  claude: 'How much Claude builds itself. It always plans, leads and reviews; at Off, whichever of Codex, the API model and the local model is highest takes every request instead (no Claude usage at all).',
+  claude: 'How much Claude builds. When it leads, it plans and reviews too; with another agent leading, this is how much of the work it\'s handed. At Off, no request or background job uses Claude, and the leader is whoever you picked, or else the highest of the others.',
   codex: 'Hand-offs to Codex: any difficulty, and it reviews Claude\'s work.',
   api: 'Hand-offs to the API model: Starwright\'s own agent on the AI service you gave a key for (Settings → Models). Costs money per use, within your spending limits.',
   local: 'Hand-offs to the local model (free, on LM Studio or llama.cpp): simple, clearly specified parts only, never hard work.'
@@ -187,21 +187,24 @@ export function leanFromFaders(f: WorkFaders, available: Record<HelperRoute, boo
  * there too keeps the usual order for this difficulty (which put Codex first every time at 3/3/3).
  * The local model never moves ahead of the others for work above simple (it's a last resort there).
  */
-export function orderByFaders(
-  order: HelperRoute[],
+export function orderByFaders<R extends WorkRoute>(
+  order: R[],
   f: WorkFaders,
   difficulty: TaskDifficulty,
-  used: Partial<Record<HelperRoute, number>> = {}
-): HelperRoute[] {
+  used: Partial<Record<WorkRoute, number>> = {}
+): R[] {
   const on = order.filter((r) => f[r] > 0)
   // Equal faders share the work by who was used least, except hard work: that goes in the usual
   // order (Codex first). On Lazarus, hard features shared out to Cline (the API slot's old agent) ran out of time; Codex
   // finished every hand-off it was given.
   const share = difficulty !== 'hard'
-  const ranked = (list: HelperRoute[]): HelperRoute[] =>
+  // Claude, when another agent leads, comes after its equals for anything but hard work: its plan is
+  // for the pieces the others can't do, and it would nearly always be the one used least.
+  const last = (r: R): number => (share && r === 'claude' ? 1 : 0)
+  const ranked = (list: R[]): R[] =>
     list
       .map((r, i) => ({ r, i }))
-      .sort((a, b) => f[b.r] - f[a.r] || (share ? (used[a.r] ?? 0) - (used[b.r] ?? 0) : 0) || a.i - b.i)
+      .sort((a, b) => f[b.r] - f[a.r] || last(a.r) - last(b.r) || (share ? (used[a.r] ?? 0) - (used[b.r] ?? 0) : 0) || a.i - b.i)
       .map((x) => x.r)
   if (difficulty === 'simple') return ranked(on)
   return [...ranked(on.filter((r) => r !== 'local')), ...on.filter((r) => r === 'local')]
@@ -234,24 +237,30 @@ export interface ProjectWork {
   faders: WorkFaders
   /** Who leads in this project (shared/leader.ts); without it, whoever leads everywhere. */
   leader?: LeaderId
+  /** Saved since 0.62.0, when picking a leader stopped switching Claude off (claudeOffAsBefore). */
+  shares?: true
 }
 
 /** A saved project setting tidied up, or null when there is none (or it's unusable). */
 export function projectWorkOf(raw: unknown): ProjectWork | null {
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { mode?: unknown; faders?: unknown; leader?: unknown }
+  const r = raw as { mode?: unknown; faders?: unknown; leader?: unknown; shares?: unknown }
   if (r.mode !== 'auto' && r.mode !== 'manual') return null
   if (!r.faders || typeof r.faders !== 'object') return null
   const faders = fadersOf({ workFaders: r.faders as Partial<WorkFaders> })
   if (faderProblem(faders)) return null
   const leader = leaderIdOf(r.leader)
-  return { mode: r.mode, faders, ...(leader ? { leader } : {}) }
+  if (r.shares === true) return { mode: r.mode, faders, ...(leader ? { leader } : {}), shares: true }
+  return { ...(claudeOffAsBefore({ workMode: r.mode, workFaders: faders, leader }) ?? { mode: r.mode, faders }), ...(leader ? { leader } : {}) }
 }
 
 /** The settings with a project's own equalizer laid over them (unchanged when it has none). */
 export function withProjectWork<T extends object>(settings: T, work?: ProjectWork | null): T {
-  const own = projectWorkOf(work)
+  let own = projectWorkOf(work)
   if (!own) return settings
+  // Saved before 0.62.0 and following the global leader: Claude was off here too.
+  const { leader } = settings as { leader?: LeaderId }
+  if (!own.shares && !own.leader) own = { ...own, ...claudeOffAsBefore({ workMode: own.mode, workFaders: own.faders, leader }) }
   // agentBalance 'auto': an old global slider position must not lean a project set to Auto.
   return { ...settings, workMode: own.mode, workFaders: own.faders, agentBalance: 'auto', ...(own.leader ? { leader: own.leader } : {}) }
 }
@@ -269,28 +278,35 @@ export function fadersText(f: WorkFaders): string {
  * agent the user asked for goes first. Only agents that can take work right now are included.
  * With the equalizer on Manual, the faders reorder that (higher first, off dropped; see orderByFaders).
  */
-export function chooseRoutes(input: {
-  difficulty: TaskDifficulty
-  kind: TaskKind
-  available: Record<HelperRoute, boolean>
-  codexLow: boolean
-  /** The API model's monthly spending nearly used up: it only gets work nobody else can take. */
-  apiLow?: boolean
-  asked?: HelperRoute
-  /** The user's faders, when the equalizer is on Manual. */
-  faders?: WorkFaders
-  /** Hand-offs each agent took lately: equal faders go to the one used least. */
-  used?: Partial<Record<HelperRoute, number>>
-}): HelperRoute[] {
+export function chooseRoutes(input: RouteChoice & { available: Record<WorkRoute, boolean> }): WorkRoute[]
+export function chooseRoutes(input: RouteChoice & { available: Record<HelperRoute, boolean>; asked?: HelperRoute }): HelperRoute[]
+export function chooseRoutes(input: RouteChoice & { available: Record<HelperRoute, boolean> & { claude?: boolean } }): WorkRoute[] {
   const plain = input.kind === 'tests' || input.kind === 'boilerplate' || input.kind === 'docs'
   const level = input.difficulty === 'moderate' && plain ? 'simple' : input.difficulty
-  let order: HelperRoute[] = level === 'simple' ? ['local', 'api', 'codex'] : level === 'moderate' ? ['codex', 'api', 'local'] : ['codex', 'api']
+  // Claude only takes hand-offs from another leader: the hard ones first of all, the rest when nobody cheaper can.
+  let order: WorkRoute[] = level === 'simple' ? ['local', 'api', 'codex', 'claude'] : level === 'moderate' ? ['codex', 'api', 'claude', 'local'] : ['claude', 'codex', 'api']
   if (input.faders) order = orderByFaders(order, input.faders, level, input.used)
   if (input.codexLow && order.includes('codex')) order = [...order.filter((r) => r !== 'codex'), 'codex']
+  if (input.claudeLow && order.includes('claude')) order = [...order.filter((r) => r !== 'claude'), 'claude']
   if (input.apiLow && order.includes('api')) order = [...order.filter((r) => r !== 'api'), 'api']
   // An agent asked for by name goes first, unless the user switched it off on the faders.
   if (input.asked && (!input.faders || input.faders[input.asked] > 0)) order = [input.asked, ...order.filter((r) => r !== input.asked)]
   return order.filter((r) => input.available[r])
+}
+
+interface RouteChoice {
+  difficulty: TaskDifficulty
+  kind: TaskKind
+  codexLow: boolean
+  /** Claude's plan nearly used up: it goes last. */
+  claudeLow?: boolean
+  /** The API model's monthly spending nearly used up: it only gets work nobody else can take. */
+  apiLow?: boolean
+  asked?: WorkRoute
+  /** The user's faders, when the equalizer is on Manual. */
+  faders?: WorkFaders
+  /** Hand-offs each agent took lately: equal faders go to the one used least. */
+  used?: Partial<Record<WorkRoute, number>>
 }
 
 /** The helper a hand-off of this difficulty would most likely go to now (the plan card's "→ API model"), or null. */

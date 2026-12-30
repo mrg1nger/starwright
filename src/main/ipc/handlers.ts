@@ -228,7 +228,7 @@ import {
 import type { ScheduleInput } from '@shared/schedule'
 import { fadersOf, fadersText, workModeOf, type HelperRoute, type ProjectWork } from '@shared/balance'
 import { chosenLeader } from '@shared/leader'
-import { chooseLeader, LEADER_NAMES } from '../orchestrator/leader'
+import { chooseLeader, claudeStandsIn, LEADER_NAMES } from '../orchestrator/leader'
 import { runLocalAgent } from '../local/localAgent'
 import { localRecall } from '../delegation/codexTool'
 import { ownWorkMark, workSettingsFor } from '../projects/work'
@@ -485,7 +485,16 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
       // Claude's fader at Off: Codex plans and builds every request, without asking.
       // Claude not signed in counts as Off. Looked at again first, so signing in counts at once.
       if (claudeMissing()) await checkClaudeStatus().catch(() => undefined)
-      const standDown = claudeStandsDown(projectId)
+      let standDown = claudeStandsDown(projectId)
+      // Neither the user's pick nor any other agent can lead now: Claude does, if it isn't at Off.
+      let standIn: string | undefined
+      if (standDown) {
+        const choice = await chooseLeader(projectId)
+        if ('problem' in choice && choice.claudeCan) {
+          standDown = false
+          standIn = choice.problem
+        }
+      }
       if (planning && (blockedUntil !== null || standDown)) {
         // Claude is out: whoever leads (Codex, the API model or the local model) makes the plan instead, read-only.
         // Nothing is built until it's approved.
@@ -663,6 +672,7 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         attachment: picked ? describePicked(picked) : undefined,
         images: thumbnails.length ? thumbnails : undefined
       })
+      if (standIn) session.emit('event', { type: 'note', text: standIn } satisfies VibeEvent)
       // No snapshot means no Undo for this message (and no Codex review): say so, and why.
       if (snapshotError) {
         session.emit('event', { type: 'note', text: `⚠ Undo isn't available for this message: saving a copy of the files failed (${snapshotError}).` } satisfies VibeEvent)
@@ -2223,7 +2233,7 @@ function runAsk(
       const system = `You are answering a question about the user's software project inside Starwright. You can't change the project's files: you can only read and search them and look things up in the project's memory.${web ? ` ${WEB_RULE}` : ''} You can look at and update the user's to-do list for this project (add items, tick them off) and read their notes, when they ask. Answer directly in plain, friendly language and keep it short unless asked for depth. If the question turns out to need changes to the project, say so and suggest they switch to Build mode.\n\n${liveQuestionRule(auto)}\n\n## Key facts\n${keyFacts}`
       const prompt = [relevant, text].filter(Boolean).join('\n\n')
       let answer
-      const blocked = claudeBlockedUntil() !== null || claudeStandsDown(projectId)
+      const blocked = claudeBlockedUntil() !== null || (claudeStandsDown(projectId) && !(await claudeStandsIn(projectId)))
       if (!blocked) {
         try {
           answer = await askClaude({

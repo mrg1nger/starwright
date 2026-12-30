@@ -7,7 +7,7 @@ import { LOCAL_SERVER_NAMES, localServerOf } from '@shared/localServer'
 import { lmStudioAvailable } from '../cli/lmStudio'
 import { claudeMissing, claudeOffReason, codexMissing } from '../cli/signedIn'
 import { workSettingsFor } from '../projects/work'
-import { peekUsage, percentLeft } from '../usage/usage'
+import { claudeBlockedUntil, peekUsage, percentLeft } from '../usage/usage'
 import { apiReady } from './routing'
 
 // Who leads a request Claude isn't doing (it builds, plans and answers it itself).
@@ -44,19 +44,25 @@ export function localMayStepIn(settings: AppSettings): boolean {
   return settings.localHandoffs && !(workModeOf(settings) === 'manual' && fadersOf(settings).local === 0)
 }
 
+/** The user picked another leader, but only Claude can take the request now (and isn't at Off). */
+export async function claudeStandsIn(projectId?: string): Promise<boolean> {
+  const choice = await chooseLeader(projectId)
+  return 'problem' in choice && !!choice.claudeCan
+}
+
 /**
  * Who leads this project's request, or why nobody can. `available` stands in for the live checks in tests.
  */
 export async function chooseLeader(
   projectId?: string,
   available: (route: HelperRoute, member?: TeamAgent) => Promise<boolean> = (r, member) => leaderAvailable(r, projectId, member)
-): Promise<LeaderChoice | { problem: string }> {
+): Promise<LeaderChoice | { problem: string; claudeCan?: boolean }> {
   const settings = workSettingsFor(projectId)
   // The agent the user picked; when it can't, the others by their faders.
   const chosen = chosenLeader(settings)
   if (chosen && (await available(chosen.route, chosen.member))) return { leader: chosen.route, ...(chosen.member ? { member: chosen.member } : {}) }
   const instead = chosen ? { insteadOf: chosen.name } : {}
-  if (!claudeAtZero(settings)) {
+  if (!chosen && !claudeAtZero(settings)) {
     // Claude's plan is used up or its service is down: Codex, else the API model, else the local model.
     if (await available('codex')) return { leader: 'codex' }
     if (await available('api')) return { leader: 'api' }
@@ -70,6 +76,10 @@ export async function chooseLeader(
   if (localOnly(settings)) {
     const server = LOCAL_SERVER_NAMES[localServerOf(settings)]
     return { problem: `Local only is on, and the local model can't be reached (start ${server}'s server with a model, or check Settings → Models). Nothing else is used in Local only, so nothing ran.` }
+  }
+  // The user's pick can't lead, nor can anyone else: Claude, if it isn't at Off or out itself.
+  if (chosen && !claudeAtZero(settings) && claudeBlockedUntil() === null) {
+    return { problem: `${startName(chosen.name)} is set to lead but can't right now, and no other agent can either, so Claude is leading this request.`, claudeCan: true }
   }
   // Codex can still try (it says itself when its plan is used up).
   if (order.includes('codex') && !codexMissing()) return { leader: 'codex', ...instead }

@@ -1,9 +1,9 @@
-import { DEFAULT_FADERS, fadersOf, withoutClaude, workModeOf, type AgentBalance, type HelperRoute, type WorkFaders, type WorkMode } from './balance'
+import { DEFAULT_FADERS, fadersOf, workModeOf, type AgentBalance, type HelperRoute, type WorkFaders, type WorkMode } from './balance'
 import { teamOf, type TeamAgent } from './team'
 
 // Who leads: takes the user's request, does it or splits it between the other agents, and reports
 // back. Claude unless the user picks another agent (the equalizer's "Who leads", for every project or
-// one). With another leader Claude isn't used at all, as with its fader at Off.
+// one). With another leader, Claude's own fader says how much of the work it's handed: at Off, none.
 
 /** A helper route (Codex, the API model, the local model from Settings) or a team agent on one ("api:id"). */
 export type LeaderId = 'claude' | HelperRoute | `api:${string}` | `local:${string}`
@@ -49,10 +49,23 @@ export function chosenLeader(settings: LeaderSettings): Leader | null {
   return workModeOf(settings) === 'manual' && fadersOf(settings)[leader.route] === 0 ? null : leader
 }
 
-/** The settings with a chosen leader laid over them: Claude at Off, and on Auto the other faders level. */
+/** The settings with a chosen leader: on Auto, faders left from an earlier Manual don't count. Claude's stays as the user set it. */
 export function withLeader<T extends LeaderSettings>(settings: T): T {
-  if (!chosenLeader(settings)) return settings
-  return workModeOf(settings) === 'manual' ? withoutClaude(settings) : { ...settings, workMode: 'manual' as const, workFaders: { ...DEFAULT_FADERS, claude: 0 } }
+  if (!chosenLeader(settings) || workModeOf(settings) === 'manual') return settings
+  return { ...settings, workMode: 'auto' as const, workFaders: { ...DEFAULT_FADERS } }
+}
+
+/**
+ * Up to 0.61.0 picking another leader switched Claude off. For a choice saved then, the settings that say
+ * so (Manual, Claude at Off), so an update doesn't start using the user's Claude plan. Null: nothing to
+ * change (Claude leads, or the pick didn't count because its fader is at Off).
+ */
+export function claudeOffAsBefore(saved: Omit<LeaderSettings, 'team' | 'leader'> & { leader?: unknown }): { mode: 'manual'; faders: WorkFaders } | null {
+  const leader = leaderIdOf(saved.leader)
+  if (!leader || leader === 'claude') return null
+  if (workModeOf(saved) !== 'manual') return { mode: 'manual', faders: { ...DEFAULT_FADERS, claude: 0 } }
+  const faders = fadersOf(saved)
+  return faders[leader.split(':')[0] as HelperRoute] === 0 ? null : { mode: 'manual', faders: { ...faders, claude: 0 } }
 }
 
 /** Everyone who can be picked: Claude, Codex, the two models from Settings and the team (switched on). */

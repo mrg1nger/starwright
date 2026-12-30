@@ -7,6 +7,9 @@ import * as z from 'zod/v4'
 import { codexReport, runCodexExec, type CodexExecArgs, type CodexExecResult } from '../cli/codexExec'
 import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
+import { claudeHelper } from './claudeRun'
+import { claudeMissing } from '../cli/signedIn'
+import { claudeBlockedUntil, claudeOutage, noteClaudeLimit, noteClaudeOutage, peekUsage, percentLeft } from '../usage/usage'
 import type { LeaderHelpers } from './leading'
 import { progressNote } from '../cli/codexActivity'
 import { getSettings } from '../settings/store'
@@ -25,20 +28,20 @@ import { digestDiff } from './diffDigest'
 import { leftoverNote } from './leftovers'
 import { aboutOtherAgent } from './agentNotes'
 import { briefBlock } from '../memory/brief'
-import { HANDOFF_ENDING, NO_BROWSER_RULE, handoffContext } from '../memory/context'
+import { HANDOFF_ENDING, NO_BROWSER_RULE, WEB_RULE, handoffContext } from '../memory/context'
 import { currentHelperTools, helperExtensionNote, helperToolsNote } from './helperTools'
-import { helperExtensions } from '../extensions/store'
+import { activeExtensions, extensionInstructions, helperExtensions } from '../extensions/store'
 import { helperTempEnv } from './helperTemp'
 import { addedFiles, changeStats, diffSnapshots, restoreSnapshot, takeSnapshot, type FileChange } from '../git/snapshots'
 import { estimateReadTokens, fitsLocalContext } from './taskSize'
 import { DEFAULT_LOAD_CONTEXT } from '../cli/lmStudio'
 import { verifyChanges } from '../review/checks'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
-import type { AppSettings, DelegationActivity, LiveTokens, TaskDifficulty, TaskKind } from '@shared/types'
+import type { AppSettings, DelegationActivity, LiveTokens, TaskDifficulty, TaskKind, WorkRoute } from '@shared/types'
 import { agentId, agentName, routedNote, type HandoffAgent } from '@shared/handoff'
 import { dollars } from '@shared/apiProviders'
 import { chooseRoutes, helperAvailability, recentHandoffUse, type HelperRoute } from '../orchestrator/routing'
-import { fadersOf, fadersText, workModeOf } from '@shared/balance'
+import { claudeAtZero, fadersOf, fadersText, workModeOf } from '@shared/balance'
 import type { AgentInstallRequest } from '../extensions/install'
 import { saveRecipe } from '../deploy/deploy'
 import { listSchedules, saveSchedule, summarize as summarizeSchedule } from '../schedule/scheduler'
@@ -68,11 +71,11 @@ export interface CodexThread {
 export const HANDOFF_TIMEOUT_MS = 15 * 60_000
 /** A routed hand-off to the API model or the local model with another agent behind it gets this long before it's passed on. */
 const FALLBACK_TIMEOUT_MS = 10 * 60_000
-const ROUTE_AGENT: Record<HelperRoute, HandoffAgent> = { codex: 'Codex', api: 'API model', local: 'Local model' }
+const ROUTE_AGENT: Record<WorkRoute, HandoffAgent> = { claude: 'Claude', codex: 'Codex', api: 'API model', local: 'Local model' }
 
-/** Who can be tried: Codex, the API model or local model from Settings, or a team agent ("api:id"). */
-export type Candidate = HelperRoute | `api:${string}` | `local:${string}`
-const routeOfCandidate = (c: Candidate): HelperRoute => c.split(':')[0] as HelperRoute
+/** Who can be tried: Claude (when it isn't the one leading), Codex, the API model or local model from Settings, or a team agent ("api:id"). */
+export type Candidate = WorkRoute | `api:${string}` | `local:${string}`
+const routeOfCandidate = (c: Candidate): WorkRoute => c.split(':')[0] as WorkRoute
 const defaultName = (c: Candidate): string => agentName(ROUTE_AGENT[routeOfCandidate(c)])
 
 /** The local model's recall tool: this project's and the global facts that match, listed as Claude's recall lists them. */
@@ -83,6 +86,9 @@ export async function localRecall(projectId: string, query: string): Promise<str
   if (!found.length) return `Nothing remembered matches "${query}".`
   return `Remembered about "${query}":\n${found.map((f) => `- [${f.category}] ${f.text}`).join('\n')}`
 }
+
+/** Below this share of a Claude plan window left, Claude is the last to be handed work. */
+const CLAUDE_LOW = 15
 
 /** Most memory context sent with a local-model hand-off (its room is limited). */
 const LOCAL_CONTEXT_CHARS = 6000
@@ -473,6 +479,65 @@ export function createDelegation(
     }
     }
 
+  /** Why Claude can't be handed a piece of this request, or null. When it leads itself, it isn't its own helper. */
+  const whyNoClaude = (settings: AppSettings): string | null => {
+    if (!lead) return 'it is the one leading this request'
+    if (claudeMissing()) return "it isn't signed in"
+    if (claudeAtZero(settings)) return 'its fader in the equalizer is at Off'
+    if (claudeBlockedUntil() !== null) return claudeOutage() ? "its service isn't answering" : 'its plan is used up for now'
+    return null
+  }
+
+  /** A piece for Claude from another leader: a run of its own, apart from the project's Claude conversation. */
+  const claudeWork =
+    (prompt: string, timeoutMs?: number) =>
+    async (): Promise<WorkResult> => {
+      const signal = getStopSignal?.()
+      const request = getRequestContext?.()
+      const images = (request?.images ?? []).filter((p) => existsSync(p))
+      const extensions = attempt(() => activeExtensions()) ?? []
+      const context = memory ? await attemptLater(() => handoffContext(memory.projectId, prompt, request, 'claude')) : undefined
+      const web = getSettings().webSearch
+      const task = [
+        `You are doing one piece of a bigger request that ${lead?.name ?? 'another agent'} leads for the user, in the project in this folder. Do just this piece, check it, and finish with a short report: what you changed, file by file, how you checked it, and anything left. Nobody can answer questions while you work. Don't commit or push anything.`,
+        memory ? `Key facts:\n${currentKeyFacts(memory.projectId) ?? '(none yet)'}` : undefined,
+        memory ? attempt(() => briefBlock(memory.projectId)) : undefined,
+        context,
+        secretsNote(),
+        attempt(() => extensionInstructions(extensions)) || undefined,
+        web ? WEB_RULE : undefined,
+        images.length ? `Images the user attached (read them if the piece depends on them): ${images.join(', ')}` : undefined,
+        `Task from ${lead?.name ?? 'the leader'}:\n${prompt}`,
+        memory ? HANDOFF_ENDING : undefined
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+      const result = await claudeHelper.run({
+        prompt: task,
+        cwd: projectPath,
+        timeoutMs: timeoutMs ?? HANDOFF_TIMEOUT_MS,
+        signal,
+        goNutz: isGoNutzMode(),
+        env: { ...secrets(), ...helperTempEnv(memory?.projectId ?? projectPath) },
+        model: getSettings().claudeModel ?? undefined,
+        web,
+        images,
+        extensions,
+        memory: memory ? { scriptPath: memory.scriptPath, dbPath: memory.dbPath, projectId: memory.projectId, projectPath: memory.projectPath } : undefined,
+        ask: askAboutCommand ? (command) => askAboutCommand('Claude', command) : undefined,
+        onTokens,
+        onActivity: (activity) => {
+          onActivity?.(activity)
+          const note = progressNote(activity)
+          if (note) onProgress(note)
+        }
+      })
+      if (result.counts.steps) recordUsage(memory?.projectId, 'handoff', 'claude', result.counts)
+      if (result.trouble === 'limit') noteClaudeLimit(null)
+      else if (result.trouble === 'outage') noteClaudeOutage()
+      return { report: result.report, ok: result.ok, model: result.model }
+    }
+
   /**
    * A hand-off Starwright routes: Claude says what the task is and how hard; the agents are tried
    * in the order chooseRoutes gives, the next one taking over when one fails without changing anything.
@@ -481,7 +546,7 @@ export function createDelegation(
     prompt: string
     kind: TaskKind
     difficulty: TaskDifficulty
-    agent?: HelperRoute
+    agent?: WorkRoute
     member?: string
     files?: string[]
     timeoutMs?: number
@@ -502,12 +567,29 @@ export function createDelegation(
       return { content: [{ type: 'text' as const, text: `There is no agent called "${args.member}" on the user's team${on.length ? ` (there is: ${on.join(', ')})` : ''}. Leave member out and Starwright picks someone, or ask the user.` }], isError: true }
     }
     const asked = named?.via ?? args.agent
-    const order1 = chooseRoutes({ difficulty: args.difficulty, kind: args.kind, available, codexLow, apiLow, asked, faders, used })
+    const claudeAway = whyNoClaude(settings)
+    if (args.agent === 'claude' && claudeAway) skipped.push(`skipping Claude (${claudeAway})`)
+    const claudeLeft = percentLeft(peekUsage('claude'))
+    const order1 = chooseRoutes({
+      difficulty: args.difficulty,
+      kind: args.kind,
+      available: { ...available, claude: !claudeAway },
+      codexLow,
+      claudeLow: claudeLeft !== undefined && claudeLeft < CLAUDE_LOW,
+      apiLow,
+      asked,
+      faders,
+      used
+    })
     // The API route is the API model from Settings and the team's API agents, and so with the local one: the
     // ones that can take work now and take this kind of task, best first (shared/team.ts).
     const counts = attempt(() => memberCountsSince(memoryDb(), new Date(Date.now() - 7 * 86_400_000).toISOString())) ?? {}
     let routes: Candidate[] = []
     for (const route of order1) {
+      if (route === 'claude') {
+        routes.push(route)
+        continue
+      }
       if (route === 'codex') {
         if (!isLeader('codex', undefined, settings)) routes.push(route)
         continue
@@ -560,7 +642,7 @@ export function createDelegation(
             const route = routeOfCandidate(r)
             const own = settingsForAgent(settings, memberOf(r))
             // The model it would run now; one not chosen in Settings (Codex's, or the one loaded) is the last one recorded.
-            const model = (route === 'api' ? own.apiModel : route === 'local' ? localServerModel(own) : null) ?? latestHandoffModel(db, route)
+            const model = (route === 'api' ? own.apiModel : route === 'local' ? localServerModel(own) : route === 'claude' ? own.claudeModel : null) ?? latestHandoffModel(db, route)
             return [r, { ...assess(route, args.kind, trackRows(db, route, args.kind, since, model ?? undefined), model), name: memberOf(r)?.name }]
           })
         ) as Partial<Record<Candidate, Track>>
@@ -576,7 +658,7 @@ export function createDelegation(
       }
     }
     // A task nobody manages shouldn't visit the whole team: the best two of each route.
-    const tried: Partial<Record<HelperRoute, number>> = {}
+    const tried: Partial<Record<WorkRoute, number>> = {}
     routes = routes.filter((r) => {
       const route = routeOfCandidate(r)
       return (tried[route] = (tried[route] ?? 0) + 1) <= TRIES_PER_ROUTE
@@ -618,11 +700,11 @@ export function createDelegation(
       // A cheaper agent with another behind it gets less time on simple work: a stall shouldn't hold
       // the request up. Moderate and hard work gets the full time (Cline's 10 minutes ran out on
       // every big feature it was given on Lazarus).
-      const capped = !last && route !== 'codex' && !carryOn && args.difficulty === 'simple'
+      const capped = !last && (route === 'api' || route === 'local') && !carryOn && args.difficulty === 'simple'
       const timeoutMs = capped ? Math.min(args.timeoutMs ?? HANDOFF_TIMEOUT_MS, FALLBACK_TIMEOUT_MS) : args.timeoutMs
       const task = note ? `${args.prompt}\n\n${note}` : args.prompt
       const prompt = carryOn ? carryOnPrompt(task) : task
-      const work = route === 'codex' ? codexWork(prompt, timeoutMs) : ownWork(route, prompt, timeoutMs, member)
+      const work = route === 'claude' ? claudeWork(prompt, timeoutMs) : route === 'codex' ? codexWork(prompt, timeoutMs) : ownWork(route, prompt, timeoutMs, member)
       // The moves are put on the first try's record: the hand-off they changed.
       return handOff(agent, prompt, work, { kind: args.kind, difficulty: args.difficulty, order, movedDown: tries++ === 0 ? movedDown : undefined, member: member?.name }, since)
     }, `${args.difficulty} ${args.kind}`, {
@@ -645,6 +727,7 @@ export function createDelegation(
     const team = teamOf(settings).filter((a) => on(a.via))
     const ready = await Promise.all(team.map((a) => readyNow(settings, a.via, a)))
     return {
+      claude: !whyNoClaude(settings),
       codex: on('codex'),
       api: on('api') && (await readyNow(settings, 'api')),
       local: on('local') && (await readyNow(settings, 'local')),

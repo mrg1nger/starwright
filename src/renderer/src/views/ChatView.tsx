@@ -65,7 +65,7 @@ type ChatItem =
       summary?: string
       isDelegation: boolean
       /** Which agent a hand-off went to. */
-      agent?: 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper'
+      agent?: 'Claude' | 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper'
       /** The team agent doing it, by name. */
       member?: string
       progressNote?: string
@@ -129,14 +129,14 @@ const LOCAL_TOOL_NAME = 'mcp__vibe_tools__run_local_subtask'
 const HANDOFF_TOOLS = new Set([DELEGATION_TOOL_NAME, CLINE_TOOL_NAME, API_TOOL_NAME, LOCAL_TOOL_NAME, SUBTASK_TOOL_NAME])
 
 /** Who a hand-off card is for: the named tools say; a routed one says when the user asked, else "Helper" until Starwright picks. */
-function handoffAgent(name: string, input: unknown): 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper' {
+function handoffAgent(name: string, input: unknown): 'Claude' | 'Codex' | 'API model' | 'Cline' | 'Local model' | 'Helper' {
   // Cline's tool: chats from before 0.52.
   if (name === CLINE_TOOL_NAME) return 'Cline'
   if (name === API_TOOL_NAME) return 'API model'
   if (name === LOCAL_TOOL_NAME) return 'Local model'
   if (name === SUBTASK_TOOL_NAME) {
     const asked = (input as { agent?: string } | undefined)?.agent
-    return asked === 'codex' ? 'Codex' : asked === 'api' ? 'API model' : asked === 'local' ? 'Local model' : 'Helper'
+    return asked === 'claude' ? 'Claude' : asked === 'codex' ? 'Codex' : asked === 'api' ? 'API model' : asked === 'local' ? 'Local model' : 'Helper'
   }
   return 'Codex'
 }

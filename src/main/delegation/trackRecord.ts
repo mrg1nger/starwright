@@ -1,4 +1,4 @@
-import type { HelperRoute } from '@shared/balance'
+import type { WorkRoute } from '@shared/types'
 
 // How each agent (and the model it runs) has done on each kind of task lately, so one that keeps
 // failing at a kind of task is tried later for it. A light touch: it moves behind the next agent
@@ -21,7 +21,7 @@ export const TRACK_DAYS = 30
  * - API model, 0.53.1: all its failures so far were server jobs stopped for changing no project files,
  *   and a run that used all its steps without being asked for a report.
  */
-export const FIXED_SINCE: Partial<Record<HelperRoute, string>> = { local: '0.20.1', api: '0.53.1' }
+export const FIXED_SINCE: Partial<Record<WorkRoute, string>> = { local: '0.20.1', api: '0.53.1' }
 
 export interface TrackRow {
   status: string
@@ -33,7 +33,7 @@ export interface TrackRow {
 }
 
 export interface Track {
-  route: HelperRoute
+  route: WorkRoute
   /** The team agent's name, when it's one. */
   name?: string
   kind: string
@@ -68,7 +68,7 @@ export function verdictOf(row: TrackRow): 'good' | 'bad' | null {
 }
 
 /** An agent's record on one kind of task, from its hand-offs of that kind (newest first). */
-export function assess(route: HelperRoute, kind: string, rows: TrackRow[], model?: string | null): Track {
+export function assess(route: WorkRoute, kind: string, rows: TrackRow[], model?: string | null): Track {
   const since = FIXED_SINCE[route]
   const counted = rows
     .filter((r) => !since || versionAtLeast(r.version, since))
@@ -104,7 +104,7 @@ export function applyTrackRecord<K extends string>(
   return { routes: order, moved }
 }
 
-const NAMES: Record<HelperRoute, string> = { codex: 'Codex', api: 'the API model', local: 'the local model' }
+const NAMES: Record<WorkRoute, string> = { claude: 'Claude', codex: 'Codex', api: 'the API model', local: 'the local model' }
 
 /** "The API model (model-x)". */
 export function whoOf(t: Pick<Track, 'route' | 'model' | 'name'>, capital = true): string {

@@ -13,10 +13,11 @@ import { workSettingsFor } from '../projects/work'
 import { countsFromCodexEvents, recordUsage } from '../usage/tokens'
 import { apiReady } from './routing'
 import { claudeAtZero, fadersOf, localOnly } from '@shared/balance'
+import { startHandOffServer, type HandOffServer } from '../delegation/handOffServer'
 import { agentSecretEnv, helperSecretsNote } from '../secrets/vault'
 import { isCommandJob } from '../local/commandJob'
 import { runLocalAgent, type SubtaskArgs } from '../local/localAgent'
-import { startName } from '@shared/leader'
+import { chosenLeader, startName } from '@shared/leader'
 import { SUBTASK_TOOL_NAME } from '@shared/handoff'
 import { settingsForAgent, teamOf, type TeamAgent } from '@shared/team'
 import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat, type HandedPiece, type LeaderHelpers } from '../delegation/leading'
@@ -160,7 +161,7 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
   if (choice.leader !== 'codex') return runOwnAgentTakeover(req, choice.leader, { member: choice.member, insteadOf: choice.insteadOf })
   // Codex turned away mid-request: the API model carries on, unless the faders keep it out.
   const settings = workSettingsFor(projectId)
-  const apiAllowed = !localOnly(settings) && (!claudeAtZero(settings) || fadersOf(settings).api > 0)
+  const apiAllowed = !localOnly(settings) && ((!claudeAtZero(settings) && !chosenLeader(settings)) || fadersOf(settings).api > 0)
   const apiOk = apiAllowed && (await apiReady(settings))
 
   emit({ type: 'takeover_started', resetsAt: req.resetsAt, why: req.why, by: 'codex', insteadOf: choice.insteadOf })
@@ -181,6 +182,7 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
   /** Whether the automatic checks passed (null: none ran), for the hand-off record. */
   let checksResult: boolean | null = null
   let passOn: 'api' | 'local' | null = null
+  let team: HandOffServer | undefined
 
   try {
     const memory = {
@@ -194,10 +196,31 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
       // Claude's note-taker is out too, so Codex saves what it learns itself.
       autoMemory: false
     }
+    // Pieces of it can go to the other agents, as with any leader: Codex calls back for each one.
+    let clock: { pause: () => void; resume: () => void } | undefined
+    const delegation = leaderDelegation(req, { name: 'Codex', route: 'codex', spend: { usd: 0 }, limit: settings.apiTaskLimit })
+    const note = leadingNote(await delegation.helpers().catch(() => ({ codex: false, api: false, local: false, team: [] })))
+    if (note) {
+      let busy = 0
+      team = await startHandOffServer(async (args) => {
+        // Another agent's time isn't Codex's.
+        if (busy++ === 0) clock?.pause()
+        try {
+          return await delegation.run(args)
+        } finally {
+          if (--busy === 0) clock?.resume()
+        }
+      }).catch((err: Error) => {
+        console.warn('Codex leads without hand-offs:', err.message)
+        return undefined
+      })
+    }
     const run = (resumeThreadId?: string) =>
       runCodexExec(
         {
-          prompt: [prompt, attempt(() => helperSecretsNote(projectId))].filter(Boolean).join('\n\n'),
+          team: team && { url: team.url, key: team.key },
+          onClock: (c) => (clock = c),
+          prompt: [prompt, team ? note : undefined, attempt(() => helperSecretsNote(projectId))].filter(Boolean).join('\n\n'),
           env: attempt(() => agentSecretEnv(projectId)),
           taskLabel: "The user's request",
           cwd: projectPath,
@@ -247,6 +270,8 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
 
     status = result.exitCode === 0 ? 'done' : 'error'
     report = codexReport(result)
+    const done = whoDidWhat('Codex', delegation.pieces)
+    if (done) report += `\n\n${done}`
     const neverStarted = !signal.aborted && codexNeverStarted(result)
     if (before) {
       const after = await takeSnapshot(projectPath, 'after takeover').catch(() => undefined)
@@ -286,6 +311,7 @@ export async function runTakeover(req: TakeoverRequest): Promise<void> {
       emit({ type: 'error', message: `Codex couldn't finish this: ${report}` })
     }
   } finally {
+    team?.close()
     if (handoffId !== undefined) {
       attempt(() =>
         finishHandoff(memoryDb(), handoffId, {

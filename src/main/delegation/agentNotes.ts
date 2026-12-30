@@ -5,7 +5,7 @@ import type { HandoffAgent } from '@shared/handoff'
 // pass produces mojibake…"): on Lazarus (2026-12-02) those came with the local model's hand-offs,
 // where they don't apply.
 
-const MENTIONS: Record<HandoffAgent, RegExp> = {
+const MENTIONS: Partial<Record<HandoffAgent, RegExp>> = {
   Codex: /\bcodex\b/i,
   'API model': /\bapi model\b/i,
   Cline: /\bcline\b/i,
@@ -14,6 +14,6 @@ const MENTIONS: Record<HandoffAgent, RegExp> = {
 
 /** Whether a remembered note is about a different agent than the one that did the hand-off (and not about this one too). */
 export function aboutOtherAgent(text: string, agent: HandoffAgent): boolean {
-  if (MENTIONS[agent].test(text)) return false
-  return (Object.keys(MENTIONS) as HandoffAgent[]).some((other) => other !== agent && MENTIONS[other].test(text))
+  if (MENTIONS[agent]?.test(text)) return false
+  return (Object.keys(MENTIONS) as HandoffAgent[]).some((other) => other !== agent && MENTIONS[other]!.test(text))
 }

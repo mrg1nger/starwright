@@ -1,13 +1,16 @@
 import { after, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { app } from 'electron'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import type { VibeEvent } from '@shared/types'
 import type { TeamAgent } from '@shared/team'
 import { claudeAtZero, fadersOf, localOnly, projectWorkOf, withProjectWork } from '@shared/balance'
-import { chosenLeader, leaderChoices, leaderIdOf, withLeader } from '@shared/leader'
+import { chosenLeader, claudeOffAsBefore, leaderChoices, leaderIdOf, withLeader } from '@shared/leader'
+import { claudeHelper, claudeToolDanger, type ClaudeRunArgs, type ClaudeRunResult } from '../../src/main/delegation/claudeRun'
+import { startHandOffServer } from '../../src/main/delegation/handOffServer'
 import { setApiKey } from '../../src/main/api/apiKey'
 import { noteStatus } from '../../src/main/cli/signedIn'
 import { MAX_HAND_OFFS, leadingNote, namedInTask, whoDidWhat } from '../../src/main/delegation/leading'
@@ -17,10 +20,10 @@ import { chooseLeader } from '../../src/main/orchestrator/leader'
 import { runTakeover } from '../../src/main/orchestrator/takeover'
 import { workSettingsFor } from '../../src/main/projects/work'
 import { getSettings, updateSettings } from '../../src/main/settings/store'
-import { claudeAwayReason, claudeStandsDown } from '../../src/main/usage/usage'
+import { claudeAwayReason, claudeOff, claudeStandsDown, clearClaudeLimit } from '../../src/main/usage/usage'
 import { makeProject } from '../support/fixtures'
 
-// The user picks who leads: that agent takes the request, splits it between the others, and nothing uses Claude.
+// The user picks who leads: that agent takes the request and splits it between the others, Claude too unless its fader is at Off.
 
 const agent = (name: string, extra: Partial<TeamAgent> = {}): TeamAgent => ({
   id: name.toLowerCase(), name, on: true, via: 'api', provider: 'custom', model: `m/${name.toLowerCase()}`, url: null, server: 'lmstudio',
@@ -51,6 +54,18 @@ const service = createServer((req, res) => {
   })
 })
 
+// Never the real Claude (it would use the user's plan): a stand-in that writes what the test says.
+const claudeAsked: ClaudeRunArgs[] = []
+let claudePlay: (args: ClaudeRunArgs) => ClaudeRunResult = () => ({ ok: true, report: 'Claude did it.', counts: { fresh: 5, cached: 0, output: 1, steps: 1 }, model: 'claude-test' })
+claudeHelper.run = async (args) => {
+  claudeAsked.push(args)
+  return claudePlay(args)
+}
+const claudeWrites = (file: string, text: string): typeof claudePlay => (args) => {
+  writeFileSync(join(args.cwd, file), text)
+  return { ok: true, report: `Wrote ${file}.`, counts: { fresh: 5, cached: 0, output: 1, steps: 1 }, model: 'claude-test' }
+}
+
 const original = getSettings()
 before(async () => {
   await new Promise<void>((r) => service.listen(0, '127.0.0.1', r))
@@ -61,6 +76,7 @@ after(() => {
   setApiKey('custom', null)
   updateSettings({ ...original, leader: 'claude' })
   noteStatus({ cli: 'codex', status: 'logged_in' })
+  noteStatus({ cli: 'claude', status: 'logged_in' })
 })
 beforeEach(() => {
   for (const k of Object.keys(plays)) delete plays[k]
@@ -68,6 +84,10 @@ beforeEach(() => {
   cost = 0.01
   // Codex stays out of it: nothing here may run the real one.
   noteStatus({ cli: 'codex', status: 'logged_out' })
+  // Claude out of the way too, unless a test brings it in.
+  noteStatus({ cli: 'claude', status: 'logged_out' })
+  clearClaudeLimit()
+  claudeAsked.length = 0
   updateSettings({
     apiProvider: 'custom', apiUrl: `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1`, apiModel: 'm/main', apiHandoffs: true, apiTaskLimit: 0, apiMonthlyLimit: 0,
     localHandoffs: false, workMode: 'auto', workFaders: { claude: 3, codex: 3, api: 3, local: 3 },
@@ -95,10 +115,14 @@ test('the choice: who can be picked, and what counts as one', () => {
   assert.equal(chosenLeader({ ...s, workMode: 'manual', workFaders: { claude: 3, codex: 3, api: 0, local: 3 } }), null, 'its fader at Off')
 })
 
-test('with another leader Claude counts as Off; Local only is never led by a paid model', () => {
-  assert.equal(claudeAtZero(getSettings()), false)
-  assert.equal(claudeStandsDown('lead-test'), true)
-  assert.deepEqual(fadersOf(workSettingsFor()), { claude: 0, codex: 3, api: 3, local: 3 })
+test("another leader takes the requests, and Claude's fader stays as it was; Local only is never led by a paid model", () => {
+  noteStatus({ cli: 'claude', status: 'logged_in' })
+  assert.equal(claudeStandsDown('lead-test'), true, 'Boss takes the requests')
+  assert.equal(claudeOff('lead-test'), false, 'but Claude may be used')
+  assert.deepEqual(fadersOf(workSettingsFor()), { claude: 3, codex: 3, api: 3, local: 3 })
+  updateSettings({ workMode: 'manual', workFaders: { claude: 0, codex: 3, api: 3, local: 3 } })
+  assert.equal(claudeOff('lead-test'), true, 'its fader at Off')
+  updateSettings({ workMode: 'auto' })
   assert.equal(claudeAwayReason(), 'Boss is set to lead')
   // On Auto, faders left from an earlier Manual don't count.
   assert.equal(fadersOf(withLeader({ ...getSettings(), workFaders: { claude: 4, codex: 0, api: 0, local: 0 } })).api, 3)
@@ -209,7 +233,7 @@ test("work handed out is checked before the leader's report counts", async () =>
 
 test("the model's arguments are made usable, and the note lists who is there", () => {
   assert.match(String(subtaskArgs({})), /Give the piece of work/)
-  assert.deepEqual(subtaskArgs({ prompt: 'Write the tests.', kind: 'stuff', difficulty: 'max', agent: 'claude', files: ['a.js', 3] }), { prompt: 'Write the tests.', kind: 'other', difficulty: 'moderate', files: ['a.js'] })
+  assert.deepEqual(subtaskArgs({ prompt: 'Write the tests.', kind: 'stuff', difficulty: 'max', agent: 'gpt', files: ['a.js', 3] }), { prompt: 'Write the tests.', kind: 'other', difficulty: 'moderate', files: ['a.js'] })
   assert.equal(leadingNote({ codex: false, api: false, local: false, team: [] }), null)
   assert.match(leadingNote({ codex: true, api: false, local: true, team: [agent('Worker', { kinds: ['tests'], hardest: 'simple' })] })!, /Codex \(strong; harder work\), the local model \(free; simple work only\), Worker \(tests · simple work only\)/)
 })
@@ -249,4 +273,123 @@ test('the remote connection says who is really leading, and why', () => {
   assert.equal(takeoverText({ why: 'chosen', by: 'codex', insteadOf: 'Builder' }), "(Builder is set to lead but can't right now: Codex is leading this request.)")
   assert.equal(takeoverText({ why: 'limit', by: 'local' }), '(Claude is out of plan: the local model is handling this directly.)')
   assert.equal(takeoverText({}), '(Claude is out of plan: Codex is handling this directly.)')
+})
+
+test('a leader picked before 0.62.0 keeps Claude at Off until the user turns it up', () => {
+  const file = join(app.getPath('userData'), 'settings.json')
+  const kept = readFileSync(file, 'utf8')
+  try {
+    const old = (extra: object): void => {
+      const { leaderShares: _, ...rest } = { ...JSON.parse(kept), ...extra }
+      writeFileSync(file, JSON.stringify(rest))
+    }
+    old({ leader: 'api', workMode: 'auto' })
+    assert.deepEqual([getSettings().workMode, fadersOf(getSettings())], ['manual', { claude: 0, codex: 3, api: 3, local: 3 }])
+    old({ leader: 'codex', workMode: 'manual', workFaders: { claude: 4, codex: 2, api: 1, local: 0 } })
+    assert.deepEqual(fadersOf(getSettings()), { claude: 0, codex: 2, api: 1, local: 0 })
+    // Turned up afterwards, it stays up.
+    updateSettings({ workFaders: { claude: 2, codex: 2, api: 1, local: 0 } })
+    assert.equal(fadersOf(getSettings()).claude, 2)
+    old({ leader: 'claude', workMode: 'auto' })
+    assert.equal(getSettings().workMode, 'auto', 'Claude led: nothing to change')
+  } finally {
+    writeFileSync(file, kept)
+  }
+  assert.equal(claudeOffAsBefore({ leader: 'api', workMode: 'manual', workFaders: { claude: 3, codex: 3, api: 0, local: 3 } }), null, "a pick at Off didn't count: Claude led")
+  // A project's own settings: with their own leader, or following the global one.
+  const faders = { claude: 3, codex: 3, api: 3, local: 3 }
+  assert.equal(projectWorkOf({ mode: 'auto', faders, leader: 'codex' })!.faders.claude, 0)
+  assert.equal(projectWorkOf({ mode: 'auto', faders, leader: 'codex', shares: true })!.faders.claude, 3)
+  assert.equal(fadersOf(withProjectWork(getSettings(), { mode: 'manual', faders })).claude, 0)
+  assert.equal(fadersOf(withProjectWork(getSettings(), { mode: 'manual', faders, shares: true })).claude, 3)
+})
+
+test('Claude is handed the hard pieces by another leader, on its own card', async () => {
+  noteStatus({ cli: 'claude', status: 'logged_in' })
+  claudePlay = claudeWrites('engine.js', 'module.exports = 1\n')
+  plays['m/boss'] = [{ calls: [piece('Write the tricky engine in engine.js.', { difficulty: 'hard' })] }, { say: 'All done.' }]
+  const { dir, said, events } = await lead('Build the engine.', 'lead-claude')
+  assert.equal(readFileSync(join(dir, 'engine.js'), 'utf8'), 'module.exports = 1\n')
+  assert.match(said[0], /- Claude, feature: engine\.js/)
+  assert.match(asked[0].text, /Claude \(strongest/)
+  assert.match(claudeAsked[0].prompt, /Task from Boss:\nWrite the tricky engine/)
+  assert.ok(events.some((e) => e.type === 'delegation_progress' && /^Handed to Claude \(hard feature\)/.test(e.note)))
+  const rows = memoryDb().prepare("SELECT agent, model, status FROM handoffs WHERE project_id = 'lead-claude' ORDER BY id").all() as { agent: string; model: string; status: string }[]
+  assert.deepEqual(rows.map((r) => `${r.agent} ${r.status}`), ['api done', 'claude done'])
+
+  // Simple work goes to the cheaper ones first.
+  claudeAsked.length = 0
+  plays['m/boss'] = [{ calls: [piece('Write a line in the notes file.', { kind: 'docs', difficulty: 'simple' })] }, { say: 'Done.' }]
+  await lead('Add a note.', 'lead-simple')
+  assert.equal(claudeAsked.length, 0)
+})
+
+test('Claude at Off, or out of plan, is handed nothing, asked for or not', async () => {
+  noteStatus({ cli: 'claude', status: 'logged_in' })
+  updateSettings({ workMode: 'manual', workFaders: { claude: 0, codex: 3, api: 3, local: 3 } })
+  plays['m/boss'] = [{ calls: [piece('Write the tricky engine.', { difficulty: 'hard', agent: 'claude' })] }, { say: 'Done.' }]
+  await lead('Build it with Claude.', 'lead-claude-off')
+  assert.equal(claudeAsked.length, 0)
+  assert.doesNotMatch(asked[0].text, /Claude \(strongest/)
+  assert.match(asked.at(-1)!.text, /skipping Claude \(its fader in the equalizer is at Off\)/)
+
+  // It runs into its plan limit: the piece goes to the next agent, and the next piece doesn't try it.
+  updateSettings({ workMode: 'auto' })
+  claudePlay = () => ({ ok: false, report: "You've hit your session limit", counts: { fresh: 0, cached: 0, output: 0, steps: 0 }, trouble: 'limit' })
+  plays['m/boss'] = [{ calls: [piece('Write the tricky engine.', { difficulty: 'hard' })] }, { calls: [piece('Write the other tricky engine.', { difficulty: 'hard' })] }, { say: 'Done.' }]
+  await lead('Build it.', 'lead-claude-limit')
+  assert.equal(claudeAsked.length, 1)
+  assert.match(asked.at(-1)!.text, /after Claude couldn't do it/)
+  clearClaudeLimit()
+})
+
+test('nobody else can lead: Claude does, unless it is at Off or out', async () => {
+  noteStatus({ cli: 'claude', status: 'logged_in' })
+  const nobody = await chooseLeader(undefined, async () => false)
+  assert.ok('problem' in nobody && nobody.claudeCan && /so Claude is leading/.test(nobody.problem))
+  updateSettings({ workMode: 'manual', workFaders: { claude: 0, codex: 3, api: 3, local: 3 } })
+  const off = await chooseLeader(undefined, async () => false)
+  assert.ok(!('problem' in off && off.claudeCan))
+})
+
+test('what Claude may do as a helper: the project, not the rest of the computer', async () => {
+  const cwd = makeProject({ 'a.txt': 'a\n' })
+  const data = app.getPath('userData')
+  const run = { cwd, goNutz: false, images: ['C:/pics/shot.png'] }
+  const why = (tool: string, input: Record<string, unknown>, extra: object = {}): Promise<string | null> => claudeToolDanger(tool, input, { ...run, ...extra }, data)
+  assert.equal(await why('Write', { file_path: join(cwd, 'a.js') }), null)
+  assert.equal(await why('Bash', { command: 'npm test' }), null)
+  assert.equal(await why('Read', { file_path: 'C:/pics/shot.png' }), null, 'an image the user attached')
+  assert.match((await why('Write', { file_path: 'C:/pics/shot.png' }))!, /outside the project/)
+  assert.match((await why('Read', { file_path: join(data, 'settings.json') }, { goNutz: true }))!, /Starwright's own data/)
+  assert.equal(await why('Read', { file_path: 'C:/other/x.txt' }, { goNutz: true }), null)
+  assert.match((await why('Bash', { command: 'cat C:/other/x.txt' }))!, /outside the project/)
+  assert.equal(await why('Bash', { command: 'cat C:/other/x.txt' }, { ask: async () => true }), null, 'the user allowed it')
+  assert.notEqual(await why('Bash', { command: 'rm -rf src' }), null)
+})
+
+test("Codex's hand-off server: the tool, one call, and nobody without the key", async () => {
+  const got: unknown[] = []
+  const server = await startHandOffServer(async (args) => {
+    got.push(args)
+    return { text: 'Worker did it.', ok: true }
+  })
+  const call = async (body: object, headers: Record<string, string> = { Authorization: `Bearer ${server.key}` }): Promise<{ status: number; reply?: { result?: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean } } }> => {
+    const res = await fetch(server.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', ...body }) })
+    const data = /^data: (.*)$/m.exec(await res.text())
+    return { status: res.status, reply: data ? JSON.parse(data[1]) : undefined }
+  }
+  try {
+    assert.equal((await call({ id: 1, method: 'tools/list' }, {})).status, 401)
+    assert.equal((await call({ id: 1, method: 'tools/list' }, { Authorization: 'Bearer nope' })).status, 401)
+    assert.equal((await call({ method: 'notifications/initialized' })).status, 202)
+    assert.deepEqual((await call({ id: 2, method: 'tools/list' })).reply?.result?.tools?.map((t) => t.name), ['run_subtask'])
+    const done = await call({ id: 3, method: 'tools/call', params: { name: 'run_subtask', arguments: { prompt: 'Write the tests.', kind: 'tests', difficulty: 'simple', agent: 'claude' } } })
+    assert.equal(done.reply?.result?.content?.[0].text, 'Worker did it.')
+    assert.deepEqual(got, [{ prompt: 'Write the tests.', kind: 'tests', difficulty: 'simple', agent: 'claude' }])
+    assert.equal((await call({ id: 4, method: 'tools/call', params: { name: 'run_subtask', arguments: {} } })).reply?.result?.isError, true)
+  } finally {
+    server.close()
+  }
+  await assert.rejects(call({ id: 5, method: 'ping' }), 'gone with the request')
 })

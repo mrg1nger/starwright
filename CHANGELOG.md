@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.62.0 (2026-12-29)
+
+- **Who leads is now separate from how much Claude is used.** Picking another leader no longer turns Claude off: its fader stays where you set it, and the leader can hand it pieces of the work. To keep everything off your Claude plan, background jobs included, turn Claude's fader to Off. If you had already picked another leader, Claude stays at Off until you turn it up.
+- **Any agent can hand work to any other.** Codex can now split up a request when it leads, which it couldn't before, and Claude can be given pieces by the others. Claude follows the same rules as the other helpers: it stays in the project, and can't pass its piece on.
+- **If nobody else can lead, Claude does,** unless its fader is at Off, and the chat says why.
+- **Fixed: errors in the preview page went unreported after using Run view.** Back on the page, the "Something broke in your app" message no longer appeared.
+- **Fixed: a confusing prompt in Plan mode.** When Claude asked to leave Plan mode, a raw "Claude wants to use mcp__vibe_tools…" prompt came before the one that says what and why.
+
 ## 0.61.0 (2026-12-29)
 
 - **A reply that gets cut off no longer counts as finished work.** When the local or API model ran into a length limit part-way through a reply, Starwright could take the half reply as its final report, even with nothing changed. The model is now told what happened and asked to go on in smaller steps. After three cut-off replies in a row the task stops, and the reason is given.

@@ -189,6 +189,10 @@ export interface CodexExecArgs {
   outputSchema?: object
   /** Aborting kills the Codex process and rejects. */
   signal?: AbortSignal
+  /** Codex leads: the server its run_subtask is on (handOffServer.ts). */
+  team?: { url: string; key: string }
+  /** Gets a switch for the time limit: off while other agents work for it, which isn't its own time. */
+  onClock?: (clock: { pause: () => void; resume: () => void }) => void
   /** Codex's thread id, as soon as it starts (its session file has the tokens as it goes). */
   onThread?: (threadId: string) => void
   /** The shared memory MCP server's script and database, if memory access should be wired in. */
@@ -371,6 +375,23 @@ ${args.prompt}`
     )
   }
 
+  if (args.team) {
+    // The key goes through the environment, not the command line. A hand-off may take as long as it's
+    // allowed to (two agents, with a second go each), so Codex's own limit on a tool call is out of the way.
+    extensionEnv.STARWRIGHT_TEAM_KEY = args.team.key
+    cliArgs.push(
+      '-c',
+      `mcp_servers.starwright_team.url="${args.team.url}"`,
+      '-c',
+      'mcp_servers.starwright_team.bearer_token_env_var="STARWRIGHT_TEAM_KEY"',
+      '-c',
+      'mcp_servers.starwright_team.tool_timeout_sec=14400',
+      '-c',
+      'mcp_servers.starwright_team.default_tools_approval_mode="approve"'
+    )
+    if (!extensions.length) cliArgs.push('-c', 'mcp_optional_startup_grace_ms=20000')
+  }
+
   // Resuming: the shared flags go before the subcommand (verified against the CLI).
   if (args.resumeThreadId) cliArgs.push('resume', args.resumeThreadId, '-')
 
@@ -382,19 +403,34 @@ ${args.prompt}`
     const child = trackChild(
       spawn(launch.file, [...launch.prefixArgs, ...cliArgs], {
         windowsHide: true,
-        env: { ...launch.env, ...(args.env ?? {}), ...extensionEnv }
+        env: { ...(launch.env ?? process.env), ...(args.env ?? {}), ...extensionEnv }
       }),
       'codex'
     )
     let stdoutBuffer = ''
     let stderrOutput = ''
 
-    const timeout = args.timeoutMs
-      ? setTimeout(() => {
-          killTree(child)
-          reject(new Error(`Codex subtask timed out after ${args.timeoutMs}ms`))
-        }, args.timeoutMs)
-      : undefined
+    let timeout: NodeJS.Timeout | undefined
+    let left = args.timeoutMs ?? 0
+    let since = 0
+    const startClock = (): void => {
+      if (!args.timeoutMs || timeout || child.exitCode !== null) return
+      since = Date.now()
+      timeout = setTimeout(() => {
+        killTree(child)
+        reject(new Error(`Codex subtask timed out after ${args.timeoutMs}ms`))
+      }, left)
+    }
+    startClock()
+    args.onClock?.({
+      pause: () => {
+        if (!timeout) return
+        clearTimeout(timeout)
+        timeout = undefined
+        left = Math.max(1000, left - (Date.now() - since))
+      },
+      resume: startClock
+    })
 
     const onAbort = (): void => {
       if (timeout) clearTimeout(timeout)

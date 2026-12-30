@@ -40,7 +40,7 @@ test("setting a project's own faders, going back to the global ones, and keeping
   assert.equal(getProject(p.id)?.work, undefined, 'nothing saved when refused')
 
   const saved = setProjectWork(p.id, { mode: 'manual', faders: { claude: 1, codex: 3, api: 4, local: 0 } })
-  assert.deepEqual(saved, { mode: 'manual', faders: { claude: 1, codex: 3, api: 4, local: 0 } })
+  assert.deepEqual(saved, { mode: 'manual', faders: { claude: 1, codex: 3, api: 4, local: 0 }, shares: true })
   assert.deepEqual(listProjects().find((x) => x.id === p.id)?.work, saved, 'the list carries it, for the badge')
 
   removeProject(p.id, true)

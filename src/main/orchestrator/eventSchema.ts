@@ -33,7 +33,7 @@ export function friendlyToolLabel(name: string, input: unknown): string {
     }
     case 'mcp__vibe_tools__run_subtask': {
       const i = input as { prompt?: string; agent?: string }
-      const to = i?.agent === 'codex' ? 'Codex' : i?.agent === 'api' ? 'the API model' : i?.agent === 'local' ? 'the local model' : 'another agent'
+      const to = i?.agent === 'claude' ? 'Claude' : i?.agent === 'codex' ? 'Codex' : i?.agent === 'api' ? 'the API model' : i?.agent === 'local' ? 'the local model' : 'another agent'
       return `Handed off to ${to}: ${i?.prompt ?? 'a subtask'}`
     }
     case 'mcp__vibe_tools__run_codex_subtask':

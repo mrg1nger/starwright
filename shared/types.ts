@@ -875,6 +875,8 @@ export interface AppSettings {
   workFaders?: WorkFaders
   /** Who leads requests (shared/leader.ts). Not set: Claude. */
   leader?: LeaderId
+  /** Saved since 0.62.0, when picking a leader stopped switching Claude off (claudeOffAsBefore in shared/leader.ts). */
+  leaderShares?: boolean
   /** When Claude's plan limit is reached: let Codex take the request, ask first, or just report it. */
   limitTakeover: 'auto' | 'ask' | 'off'
   /** Send plain questions typed in Build mode to the cheaper Ask path. */

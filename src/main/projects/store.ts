@@ -176,7 +176,8 @@ export function setProjectWork(projectId: string, work: ProjectWork | null): Pro
     writeStore(data)
     return null
   }
-  const clean = projectWorkOf(work)
+  // Chosen now, so Claude's fader means what it says (projectWorkOf).
+  const clean = projectWorkOf({ ...work, shares: true })
   if (!clean) throw new Error("With Claude off, Codex, the API model or the local model leads every request, so they can't all be off too.")
   project.work = clean
   writeStore(data)

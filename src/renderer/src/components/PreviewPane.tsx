@@ -249,6 +249,9 @@ function PreviewPane({
     }
   }, [refreshToken, start])
 
+  // The Run view takes the page off the screen; coming back makes a new one, to listen to afresh.
+  const showRun = mode === 'run' || (mode === 'auto' && state.status === 'none')
+
   // Page errors, straight from the preview's console.
   const running = state.status === 'running'
   const runningUrl = state.status === 'running' ? state.url : ''
@@ -279,7 +282,7 @@ function PreviewPane({
     }
     webview.addEventListener('console-message', onConsole)
     return () => webview.removeEventListener('console-message', onConsole)
-  }, [running, frameUrl])
+  }, [running, frameUrl, showRun])
 
   // Point-and-ask.
   useEffect(() => {
@@ -317,7 +320,6 @@ function PreviewPane({
             ? 'No preview'
             : 'Stopped'
 
-  const showRun = mode === 'run' || (mode === 'auto' && state.status === 'none')
   if (showRun) {
     return (
       <div className="preview-pane">

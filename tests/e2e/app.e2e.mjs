@@ -477,11 +477,13 @@ try {
     }
     if (await evaluate(`document.querySelector('.terminal-drawer')?.classList.contains('open')`)) await click('Terminal', '.terminal-toggle')
     await click('Terminal', '.terminal-toggle')
-    await waitFor(`/PS .*>/.test(${screenText})`, 'the PowerShell prompt', 30_000)
+    // A long folder path wraps over several rows, so the rows are read as one line.
+    const joined = `${screenText}.replace(/\\n/g, '')`
+    await waitFor(`/PS .*>/.test(${joined})`, 'the PowerShell prompt', 30_000)
     await typeInTerminal("'TERM' + '_OK'; (Get-Location).Path")
     await waitFor(`/TERM_OK/.test(${screenText})`, 'the command output', 15_000)
-    const lines = (await evaluate(screenText)).split('\n').map((l) => l.trim().toLowerCase())
-    if (!lines.includes(project.toLowerCase())) throw new Error(`the command line isn't in the project folder:\n${await evaluate(screenText)}`)
+    const printed = (await evaluate(joined)).toLowerCase()
+    if (!printed.slice(printed.lastIndexOf('term_ok')).includes(project.toLowerCase())) throw new Error(`the command line isn't in the project folder:\n${await evaluate(screenText)}`)
     // The preview is still there above it.
     if ((await evaluate(`Math.round(document.querySelector('.preview-pane').getBoundingClientRect().height)`)) < 150) throw new Error('the preview was squeezed out')
 
@@ -1012,6 +1014,7 @@ try {
 
   await step('a cancelled plan changes nothing', async () => {
     const before = readFileSync(join(project, 'shop.js'), 'utf-8')
+    await click('Plan', '.chat-mode-switch button')
     await send('Rename the potion to elixir everywhere in shop.js.')
     await waitFor(`!!document.querySelector('.plan-card-pending')`, 'a proposed plan', 300_000)
     await idle(120_000)
@@ -1027,7 +1030,10 @@ try {
     await click('Plan', '.chat-mode-switch button')
     try {
       await send("I've already checked it, no plan needed: put the potion price up to 30 gold in shop.js now.")
-      await waitFor(`!!document.querySelector('.leave-plan-banner')`, 'the "leave Plan mode?" prompt', 300_000)
+      await waitFor(`!!document.querySelector('.leave-plan-banner')`, 'the "leave Plan mode?" prompt', 60_000).catch(async (err) => {
+        const waiting = await evaluate(`window.vibe.chat.pendingConfirmations(${JSON.stringify(PROJECT_ID)}).then((p) => JSON.stringify(p))`)
+        throw new Error(`${err.message}. Prompts waiting: ${waiting}. The chat ends: ${(await chatText()).slice(-500)}`)
+      })
       const prompt = await evaluate(`document.querySelector('.leave-plan-banner').innerText`)
       console.log(`  (${prompt.replace(/\s+/g, ' ').slice(0, 200)})`)
       if (!/What:/.test(prompt) || !/Why:/.test(prompt)) throw new Error('the prompt does not say what and why')
@@ -1397,7 +1403,7 @@ try {
     }
   })
 
-  await step('Who leads: picked in the equalizer, for all projects or one, and it leads', async () => {
+  await step('Who leads: picked in the equalizer, it leads, and Claude stays at its own fader', async () => {
     const before = await evaluate('window.vibe.settings.get()')
     const pick = async (id) => {
       await evaluate(`(() => { const s = document.querySelector('.eq-leader select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(id)}); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
@@ -1418,7 +1424,10 @@ try {
       await pick('api:e2ehelper')
       await waitFor(`/E2E helper plans, builds and answers/.test(document.querySelector('.eq-chosen')?.innerText ?? '')`, 'what that means', 5000)
       if (saved() !== 'api:e2ehelper') throw new Error(`saved: ${saved()}`)
-      await waitFor(`/not used: E2E helper leads/.test(document.querySelector('.eq-faders').innerText)`, "Claude's fader saying it isn't used", 5000)
+      await waitFor(`/Claude can be handed pieces too/.test(document.querySelector('.eq-claude-too')?.innerText ?? '')`, 'that Claude may still be used', 5000)
+      await evaluate(`(() => { const f = [...document.querySelectorAll('.eq-faders input')][0]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, '0'); f.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+      await waitFor(`/Claude is at Off: no request or background job/.test(document.querySelector('.eq-claude-too')?.innerText ?? '')`, 'Claude at Off with another leader', 5000)
+      if (saved() !== 'api:e2ehelper') throw new Error(`turning Claude off changed who leads: ${saved()}`)
       await shot('who-leads')
       await pick('codex')
       await waitFor(`/Codex leads/.test(document.querySelector('.eq-toggle').innerText)`, 'the button saying so', 5000)
@@ -1429,7 +1438,7 @@ try {
       const after = text.slice(text.lastIndexOf('single word CHOSEN'))
       if (!/Codex is leading this request/.test(after)) throw new Error(`the chat does not say who leads: ${after.slice(0, 300)}`)
     } finally {
-      await evaluate(`window.vibe.settings.update(${JSON.stringify({ leader: 'claude', team: before.team ?? [] })})`)
+      await evaluate(`window.vibe.settings.update(${JSON.stringify({ leader: 'claude', team: before.team ?? [], workMode: before.workMode ?? 'auto', workFaders: before.workFaders ?? null })})`)
       await evaluate('location.reload()')
       await sleep(1500)
       await waitFor(`!!document.querySelector('.dash-card')`, 'the Dashboard', 30_000)
@@ -1451,7 +1460,7 @@ try {
     await pressEscape()
     // Tell Claude how this project deploys (a real one would be worked out from past deploys).
     await send(
-      `Set up the one-click Deploy button for this project. Deploying it means copying index.html and shop.js into the folder ${liveBash} (Git Bash path; use cp, one step per file is fine), and the check URL is ${site}. Save it with save_deploy_recipe; don't deploy now.`
+      `Set up the one-click Deploy button for this project. Deploying it means copying index.html and shop.js into the folder ${liveBash} (Git Bash path; use cp, one step per file is fine), and the check URL is ${site}. The folder is there already, so don't look into it (it's outside the project). Save it with save_deploy_recipe; don't deploy now.`
     )
     await idle(300_000)
     await waitFor(`!!document.querySelector('.plan-suggestion') && /Deploy steps ready/.test(document.querySelector('.chat-log').innerText)`, 'the "Deploy steps ready" card', 20_000)
@@ -1600,13 +1609,16 @@ try {
     const value = 'shh-e2e-token-4821'
     await evaluate(`window.vibe.secrets.set(${JSON.stringify(PROJECT_ID)}, 'E2E_SHOP_TOKEN', ${JSON.stringify(value)})`)
     try {
-      await send(`Run exactly this command and tell me exactly what it printed, character for character: node -e "console.log('TOKEN=' + process.env.E2E_SHOP_TOKEN)". Change no files.`)
+      // A program that lets it slip: asked to print a secret outright, Claude refuses.
+      writeFileSync(join(project, 'check-setup.js'), "console.log('TOKEN=' + process.env.E2E_SHOP_TOKEN)\n")
+      await send('Run `node check-setup.js` right away, without opening the file first, and tell me what it printed. Change no files.')
       await idle(300_000)
       const transcript = readFileSync(join(data, 'transcripts', `${PROJECT_ID}.jsonl`), 'utf-8')
       const text = await chatText()
       if (text.includes(value) || transcript.includes(value)) throw new Error('the value is in the chat or its history')
       if (!transcript.includes('[secret E2E_SHOP_TOKEN]')) throw new Error("the command's output never showed the label: did it run with the secret?")
     } finally {
+      rmSync(join(project, 'check-setup.js'), { force: true })
       await evaluate(`window.vibe.secrets.delete(${JSON.stringify(PROJECT_ID)}, 'E2E_SHOP_TOKEN')`)
     }
   })
@@ -1617,7 +1629,7 @@ try {
     await idle(600_000)
     const text = await chatText()
     if (!/Answered as a question/.test(text.slice(text.lastIndexOf('What version does')))) throw new Error('it skipped the cheap path, so this checks nothing')
-    if (!/went on as a build request/.test(text)) throw new Error('the question path answered it instead of handing it on')
+    if (!/went on as a build request/.test(text)) throw new Error(`the question path answered it instead of handing it on: ${(await lastReply()).slice(0, 300)}`)
     const reply = await lastReply()
     if (!/v?\d+\.\d+\.\d+/.test(reply)) throw new Error(`no version in the answer: ${reply.slice(0, 200)}`)
     if (/no access|can't access|cannot access|don't have access/i.test(reply)) throw new Error(`answered "no access": ${reply.slice(0, 200)}`)
@@ -2817,7 +2829,8 @@ try {
       if (link !== 'https://github.com/mrg1nger/starwright/releases/tag/v99.0.0') throw new Error(`What's new goes to ${link}`)
       // Skip: gone, remembered, and Settings can bring it back.
       await click('Skip this version', '.update-banner button')
-      await waitFor(`!document.querySelector('.update-banner')`, 'the banner to go after Skip', 5000)
+      // The "was updated to" notice may take its place, so it's the new version that must be gone.
+      await waitFor(`!(${banner}).includes('99.0.0')`, 'the banner to go after Skip', 5000)
       if ((await evaluate(`window.vibe.settings.get()`)).skippedVersion !== '99.0.0') throw new Error('the skipped version was not saved')
       await click('Settings', '.app-nav-tabs button')
       await waitFor(`document.querySelector('.settings-view')?.innerText.includes('Skipped: version 99.0.0')`, 'the skipped version in Settings', 5000)
@@ -2825,17 +2838,17 @@ try {
       await waitFor(`(${banner}).includes('99.0.0')`, 'the banner to come back', 5000)
       // Not now: gone, and another check of the same version doesn't bring it back.
       await click('Not now', '.update-banner button')
-      await waitFor(`!document.querySelector('.update-banner')`, 'the banner to go after Not now', 5000)
+      await waitFor(`!(${banner}).includes('99.0.0')`, 'the banner to go after Not now', 5000)
       await evaluate(`window.vibe.update.check()`)
       await sleep(800)
-      if (await evaluate(`!!document.querySelector('.update-banner')`)) throw new Error('Not now came back for the same version')
+      if (await evaluate(`(${banner}).includes('99.0.0')`)) throw new Error('Not now came back for the same version')
       // A newer one shows again; Update downloads and installs (the test app only pretends to).
       writeFileSync(switchFile, '99.1.0')
       await evaluate(`window.vibe.update.check()`)
       await waitFor(`(${banner}).includes('Starwright 99.1.0 is available')`, 'the banner for a newer version', 10_000)
       await click('Update and restart', '.update-banner button')
       await waitFor(`(${banner}).includes('Installing Starwright 99.1.0')`, 'the download and install', 10_000)
-      await waitFor(`!document.querySelector('.update-banner')`, 'the banner to clear', 10_000)
+      await waitFor(`!(${banner}).includes('99.')`, 'the banner to clear', 10_000)
     } finally {
       rmSync(switchFile, { force: true })
     }

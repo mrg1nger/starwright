@@ -216,10 +216,14 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
                 ? `${startName(chosen.name)} can't lead yet: ${leaderMissing}. Another agent leads until then.`
                 : localOnly(withLeader(effective))
                   ? `${startName(chosen.name)} plans, builds and answers every request by itself.`
-                  : chosen.route === 'codex'
-                    ? "Codex plans, builds and answers every request. It does all of it itself: it can't hand work to the other agents yet."
-                    : `${startName(chosen.name)} plans, builds and answers every request, and hands pieces of bigger ones to the agents turned up below. The spending limit for one task covers them all together.`}
-              {' Nothing uses your Claude plan. If it can\'t lead, the highest fader below does.'}
+                  : `${startName(chosen.name)} plans, builds and answers every request, and hands pieces of bigger ones to the agents turned up below. The API spending limit for one task covers them all together. If it can't lead, another agent does, Claude last.`}
+            </p>
+          )}
+          {chosen && !noClaude && (
+            <p className="eq-hint eq-claude-too">
+              {mode === 'manual' && faders.claude === 0
+                ? 'Claude is at Off: no request or background job uses your Claude plan.'
+                : 'Claude can be handed pieces too, the hard ones first, and may do small background jobs, so your Claude plan is still used. To use none, turn its fader to Off.'}
             </p>
           )}
           <p className="eq-hint">
@@ -231,7 +235,7 @@ function Equalizer({ settings, statuses, onChange, project, onProjectChange }: E
           <div className={`eq-faders${mode === 'auto' ? ' eq-faders-auto' : ''}`}>
             {ROUTES.map(({ id, label: name }) => {
               const level = faders[id]
-              const missing = chosen && id === 'claude' ? `not used: ${chosen.name} leads` : notReady(id, settings, statuses)
+              const missing = notReady(id, settings, statuses)
               const share = work && builds ? work[id].build / builds : 0
               return (
                 <div key={id} className={`eq-channel${missing ? ' eq-channel-missing' : ''}`} title={`${FADER_HELP[id]}${missing ? `\n(${name}: ${missing})` : ''}`}>

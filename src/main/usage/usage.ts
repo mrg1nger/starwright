@@ -312,10 +312,20 @@ export function claudeBlockedUntil(): number | null {
   return until > now ? until : null
 }
 
-/** The user set Claude's fader to Off (the project's own, when it has them): Codex, the API model or the local model leads every request (as when Claude's plan is used up). */
-export function claudeStandsDown(projectId?: string | null): boolean {
+/** Claude's fader is at Off (the project's own, when it has them), or it isn't signed in: nothing uses Claude at all. */
+export function claudeOff(projectId?: string | null): boolean {
   try {
     return claudeAtZero(workSettingsFor(projectId))
+  } catch {
+    return false
+  }
+}
+
+/** Another agent takes the requests: Claude is off, or the user picked someone else to lead (Claude may still be handed work, and do the small jobs). */
+export function claudeStandsDown(projectId?: string | null): boolean {
+  try {
+    const settings = workSettingsFor(projectId)
+    return claudeAtZero(settings) || chosenLeader(settings) !== null
   } catch {
     return false
   }
@@ -325,7 +335,7 @@ export function claudeStandsDown(projectId?: string | null): boolean {
 export function claudeHelpersAllowed(projectId?: string | null): boolean {
   if (claudeBlockedUntil() !== null) return false
   // Claude's fader at Off: nothing uses Claude, the small jobs included.
-  if (claudeStandsDown(projectId)) return false
+  if (claudeOff(projectId)) return false
   const left = percentLeft(peekUsage('claude'))
   return left === undefined || left >= HELPERS_STAND_DOWN_BELOW
 }

@@ -3,6 +3,7 @@ import { takesText, type TeamAgent } from '@shared/team'
 
 /** Who can take a hand-off from an agent leading a request. */
 export interface LeaderHelpers {
+  claude?: boolean
   codex: boolean
   /** The API model and the local model from Settings. */
   api: boolean
@@ -19,6 +20,7 @@ export const MAX_HAND_OFFS = 12
  */
 export function leadingNote(helpers: LeaderHelpers): string | null {
   const who = [
+    helpers.claude ? "Claude (strongest; for the hard pieces: it uses the user's Claude plan)" : '',
     helpers.codex ? 'Codex (strong; harder work)' : '',
     helpers.api ? 'the API model' : '',
     helpers.local ? 'the local model (free; simple work only)' : '',

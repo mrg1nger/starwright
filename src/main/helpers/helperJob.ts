@@ -10,7 +10,8 @@ import { localOnly } from '@shared/balance'
 import { workSettingsFor } from '../projects/work'
 import { getSettings } from '../settings/store'
 import { countsFromSdkResult, recordUsage } from '../usage/tokens'
-import { claudeAwayReason, claudeHelpersAllowed, claudeStandsDown } from '../usage/usage'
+import { claudeHelpersAllowed, claudeOff } from '../usage/usage'
+import { claudeOffReason } from '../cli/signedIn'
 import type { UsageKind } from '../memory/store'
 
 // VibeApp's background jobs (saving memory, the tidy-up, the project brief,
@@ -98,8 +99,8 @@ export async function runHelperJob(job: HelperJob): Promise<HelperResult> {
     }
   }
   // Claude's fader at Off (here, or in the project's own equalizer): nothing uses Claude, this included.
-  if (claudeStandsDown(job.projectId)) {
-    throw new Error(`${claudeAwayReason(job.projectId)}, and neither the local model nor the API model can do background jobs right now, so this ${job.kind} job was skipped.`)
+  if (claudeOff(job.projectId)) {
+    throw new Error(`${claudeOffReason()}, and neither the local model nor the API model can do background jobs right now, so this ${job.kind} job was skipped.`)
   }
   return onHaiku(job)
 }

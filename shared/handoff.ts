@@ -2,7 +2,7 @@
 // The chat card learns who got it from the progress note, written and read here.
 
 /** 'Cline' only in hand-offs made up to 0.51, before the API model took its place. */
-export type HandoffAgent = 'Codex' | 'API model' | 'Local model' | 'Cline'
+export type HandoffAgent = 'Claude' | 'Codex' | 'API model' | 'Local model' | 'Cline'
 
 /** The routed hand-off tool, as the chat sees it. */
 export const SUBTASK_TOOL_NAME = 'mcp__vibe_tools__run_subtask'
@@ -29,7 +29,7 @@ export function memberOfRoutedNote(note: string): string | undefined {
 export function agentOfRoutedNote(note: string): HandoffAgent | null {
   const team = TEAM_NOTE.exec(note)
   if (team) return team[2] as HandoffAgent
-  const m = /^Handed to (Codex|Cline|the API model|the local model) \(/.exec(note)
+  const m = /^Handed to (Claude|Codex|Cline|the API model|the local model) \(/.exec(note)
   if (!m) return null
   return m[1] === 'the local model' ? 'Local model' : m[1] === 'the API model' ? 'API model' : (m[1] as HandoffAgent)
 }

@@ -2,10 +2,12 @@ import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AppSettings } from '@shared/types'
+import { claudeOffAsBefore } from '@shared/leader'
 
 const DEFAULTS: AppSettings = {
   dashboard: null,
   agentBalance: 'auto',
+  leaderShares: true,
   limitTakeover: 'auto',
   autoAsk: true,
   rotateAtTokens: 120_000,
@@ -73,7 +75,9 @@ export function getSettings(): AppSettings {
   const file = settingsPath()
   if (!existsSync(file)) return { ...DEFAULTS }
   try {
-    return { ...DEFAULTS, ...(JSON.parse(readFileSync(file, 'utf-8')) as Partial<AppSettings>) }
+    const saved = JSON.parse(readFileSync(file, 'utf-8')) as Partial<AppSettings>
+    const before = saved.leaderShares ? null : claudeOffAsBefore(saved)
+    return { ...DEFAULTS, ...saved, ...(before ? { workMode: before.mode, workFaders: before.faders } : {}), leaderShares: true }
   } catch {
     return { ...DEFAULTS }
   }

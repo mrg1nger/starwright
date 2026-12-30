@@ -112,7 +112,7 @@ export interface SubtaskArgs {
   prompt: string
   kind: TaskKind
   difficulty: TaskDifficulty
-  agent?: 'codex' | 'api' | 'local'
+  agent?: 'claude' | 'codex' | 'api' | 'local'
   member?: string
   files?: string[]
 }
@@ -258,7 +258,7 @@ const RECALL_TOOL = {
 const LEVELS: TaskDifficulty[] = ['simple', 'moderate', 'hard']
 
 /** Offered to an agent leading a request, when another agent can take work. */
-const SUBTASK_TOOL = {
+export const SUBTASK_TOOL = {
   type: 'function' as const,
   function: {
     name: 'run_subtask',
@@ -270,7 +270,7 @@ const SUBTASK_TOOL = {
         prompt: { type: 'string', description: 'What to do, which files, what "done" looks like and how to check it (the tests to run).' },
         kind: { type: 'string', enum: TASK_KINDS.map((k) => k.id) },
         difficulty: { type: 'string', enum: LEVELS, description: 'simple: a clear change in named files, boilerplate, docs, tests for existing code. moderate: a typical feature or fix across a few files. hard: tricky, vague or wide-reaching.' },
-        agent: { type: 'string', enum: ['codex', 'api', 'local'], description: 'Only when the user asked for that agent.' },
+        agent: { type: 'string', enum: ['claude', 'codex', 'api', 'local'], description: 'Only when the user asked for that agent.' },
         member: { type: 'string', description: 'The name of one of the user\'s own agents, when they asked for it. Naming it in prompt does nothing.' },
         files: { type: 'array', items: { type: 'string' }, description: 'The files it will need to read.' }
       },
@@ -289,7 +289,7 @@ export function subtaskArgs(args: Record<string, unknown>): SubtaskArgs | string
     prompt,
     kind,
     difficulty,
-    ...(args.agent === 'codex' || args.agent === 'api' || args.agent === 'local' ? { agent: args.agent } : {}),
+    ...(args.agent === 'claude' || args.agent === 'codex' || args.agent === 'api' || args.agent === 'local' ? { agent: args.agent } : {}),
     ...(typeof args.member === 'string' && args.member.trim() ? { member: args.member } : {}),
     ...(Array.isArray(args.files) ? { files: args.files.filter((f): f is string => typeof f === 'string') } : {})
   }
