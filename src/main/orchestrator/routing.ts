@@ -2,6 +2,7 @@ import type { AppSettings } from '@shared/types'
 import { claudeHelpersAllowed, peekUsage, percentLeft } from '../usage/usage'
 import { projectWork } from '../projects/store'
 import { requestClassifier, type Classification } from './classifier'
+import { judgeSize } from './sizeSorter'
 import { BALANCE_LABELS, applyBalance, chooseRoutes, fadersOf, fadersText, leanFor, leanFromFaders, stepOfLean, withProjectWork, workModeOf, type HelperRoute, type WorkFaders } from '@shared/balance'
 import { settingsForAgent, takesText, teamOf } from '@shared/team'
 import { anyApiReadyForHandoffs, apiLowNow, apiReadyForHandoffs } from '../api/apiService'
@@ -46,7 +47,7 @@ const CLAUDE_LOW = 25
 const CODEX_LOW = 15
 
 
-// Fallback when Haiku can't answer in time: small, self-contained tweaks
+// Without Haiku's label: small, self-contained tweaks
 // (styling, wording, sizes). Deliberately narrow.
 const QUICK_EDIT =
   /\b(colou?rs?|fonts?|text|wording|words?|typos?|spelling|rename|labels?|titles?|headings?|padding|margins?|spacing|bigger|smaller|larger|wider|narrower|taller|shorter|sizes?|align(ed)?|cent(er|re)(ed)?|bold|italic|underline|icons?|emojis?|borders?|rounded|corners?|shadows?|background|copy|placeholder|capitali[sz]e)\b/i
@@ -65,9 +66,14 @@ export function isQuickEdit(text: string): boolean {
   return text.length <= 160 && !text.includes('\n') && QUICK_EDIT.test(text) && !NOT_QUICK.test(text)
 }
 
-function keywordClassification(text: string, images: number): Classification {
+/** A request's label when Haiku didn't give one: quick by its words, big by the models on this computer. */
+async function classifyHere(text: string, images: number, settings: AppSettings): Promise<Classification> {
   // A screenshot usually means "make it look like this": rarely a quick edit.
-  return { size: isQuickEdit(text) && images === 0 ? 'quick' : 'normal', codex: 'none', reason: '' }
+  if (isQuickEdit(text) && images === 0) return { size: 'quick', codex: 'none', reason: '' }
+  const judged = await judgeSize(text, settings)
+  if (!judged) return { size: 'normal', codex: 'none', reason: '' }
+  // A big request has parts other agents can take.
+  return { size: judged.big ? 'complex' : 'normal', codex: judged.big ? 'some' : 'none', reason: `judged ${judged.by}` }
 }
 
 const CHEAP_MODELS = /haiku|sonnet/i
@@ -194,7 +200,7 @@ export async function routeMessage(
   const labelled = smart && settings.aiRouting && claudeHelpersAllowed(context.projectId)
     ? await requestClassifier.classify(text, { images, pointedAt: context.pointedAt, projectId: context.projectId })
     : null
-  let request: Classification = labelled ?? (smart ? keywordClassification(text, images) : { size: 'normal', codex: 'none', reason: '' })
+  let request: Classification = labelled ?? (smart ? await classifyHere(text, images, settings) : { size: 'normal', codex: 'none', reason: '' })
   // A quick edit skips Codex, the review and memory, and goes to Haiku: right
   // for "make the title blue", wrong for a plan (a 7-step deploy plan was
   // judged quick and planned and built by Haiku, ignoring the slider).
@@ -336,9 +342,7 @@ export async function routeMessage(
         ? `Haiku: ${request.size}${request.reason ? ` (${request.reason})` : ''}`
         : !smart
           ? 'Smart switching off'
-          : settings.aiRouting
-          ? 'Keyword rules (Haiku was unavailable)'
-          : 'Keyword rules'
+          : `${request.reason ? `${request.size}, ${request.reason}` : 'Keyword rules'}${settings.aiRouting ? ' (Haiku was unavailable)' : ''}`
     }${manual ? ` · faders: ${fadersText(faders)}${own ? ' (this project)' : ''}` : own ? ' · equalizer: Auto (this project)' : ''}${!manual && lean !== 0 ? ` · balance: ${BALANCE_LABELS[stepOfLean(lean)]}${balance === 'auto' ? ' (auto)' : ''}` : ''}${
       apiLow && apiLeft !== undefined ? ` · API spending ${Math.round(apiLeft)}% left` : ''
     }`,

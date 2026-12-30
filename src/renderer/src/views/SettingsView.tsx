@@ -108,9 +108,9 @@ function GeneralSettings({ settings, themes, onSettingsChange, onThemesChange, o
           <span>
             Big requests
             <small>
-              When a request sent in Build looks big (several parts, or judged complex), Starwright can ask whether to plan
-              it first: Claude looks around and shows a plan to approve before anything changes. Small requests are never
-              interrupted.
+              When a request sent in Build looks big, Starwright can ask whether to plan it first: whoever leads looks
+              around and shows a plan to approve before anything changes. When Haiku doesn't sort the request, a small
+              model on this PC judges its size (with your local model, if it's loaded and free).
             </small>
           </span>
           <select

@@ -188,6 +188,7 @@ import { checkLmStudio, forgetLmStudioStatus, lmStudioAvailable, lmStudioStatus,
 import { localServerName, localServerOf, localServerUrl } from '@shared/localServer'
 import { takeSnapshot, restoreSnapshot, snapshotTree, undoChange } from '../git/snapshots'
 import { routeMessage } from '../orchestrator/routing'
+import { judgeSize } from '../orchestrator/sizeSorter'
 import { approvedPlanNote,codexPlanBuildNote, looksBig, matchTodosToSteps, parsePlanSteps, PLAN_INSTRUCTIONS, progressMarkers } from '@shared/plan'
 import { briefBlock } from '../memory/brief'
 import { codexFailure, runCodexExec } from '../cli/codexExec'
@@ -500,6 +501,21 @@ export function registerIpcHandlers(getSender: () => WebContents | undefined): v
         if ('problem' in choice && choice.claudeCan) {
           standDown = false
           standIn = choice.problem
+        }
+      }
+      // Another agent takes this one, without Haiku's label: a big request still gets the offer to plan it
+      // first. (Not when the user is about to be asked who should take it: one question at a time.)
+      const goesToOther = standDown || (blockedUntil !== null && takeoverMode === 'auto' && !process.env.VIBEAPP_SKIP_PREEMPTIVE)
+      const offerPlan = getSettings().planBigRequests
+      if (goesToOther && !planning && !extra && !forceBuild && offerPlan !== 'off') {
+        const asked = [peekAskQuestions(projectId), text, documents.length ? `(Attached: ${documents.map((d) => `${d.name}, starting "${d.text.slice(0, 600)}"`).join('; ')})` : ''].filter(Boolean).join('\n')
+        if (looksBig(text) || (await judgeSize(asked, workSettingsFor(projectId)))?.big) {
+          if (offerPlan === 'always') {
+            planning = true
+          } else {
+            session.emit('event', { type: 'plan_suggested', text } satisfies VibeEvent)
+            return { snapshot: undefined, thumbnails: [] as string[] }
+          }
         }
       }
       if (planning && (blockedUntil !== null || standDown)) {

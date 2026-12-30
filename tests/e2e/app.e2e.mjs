@@ -1801,6 +1801,26 @@ try {
     }
   })
 
+  await step('a big request gets "Plan it first?" when Codex leads too, and Codex makes the plan', async () => {
+    const before = await evaluate(`window.vibe.settings.get().then((s) => ({ leader: s.leader, workMode: s.workMode, workFaders: s.workFaders }))`)
+    await evaluate(`window.vibe.settings.update({ leader: 'codex' })`)
+    try {
+      // Not send(): the offer comes before the request could be seen running.
+      await fill('textarea.chat-input', 'Turn this into a full online shop with customer accounts, a basket, card payments and an admin area.')
+      await evaluate(`document.querySelector('textarea.chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)
+      await waitFor(`!!document.querySelector('.plan-suggestion .plan-approve:not([disabled])')`, 'the offer to plan it first', 30_000)
+      await shot('plan-first-codex-leads')
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== originalShop) throw new Error('something was built before the answer')
+      await click('Plan it', '.plan-suggestion .plan-approve')
+      await waitFor(`!!document.querySelector('.plan-card-pending')`, "Codex's plan", 400_000)
+      if (readFileSync(join(project, 'shop.js'), 'utf-8') !== originalShop) throw new Error('shop.js changed while planning')
+      await click('Cancel', '.plan-card-pending button')
+      await waitFor(`!document.querySelector('.plan-card-pending')`, 'the plan cancelled', 10_000)
+    } finally {
+      await evaluate(`window.vibe.settings.update(${JSON.stringify(before)})`)
+    }
+  })
+
   // -- prompts and questions --
 
   await step('Claude can ask a question with options and gets the answer', async () => {

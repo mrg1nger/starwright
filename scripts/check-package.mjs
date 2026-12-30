@@ -27,6 +27,10 @@ const needed = [
   join(resources, 'models', 'gte-small', 'onnx', 'model_quantized.onnx'),
   join(resources, 'models', 'gte-small', 'tokenizer.json'),
   join(resources, 'models', 'gte-small', 'NOTICE.txt'),
+  // The request size model, with everything Google's terms say must go along with it.
+  ...['onnx/model_q4.onnx', 'onnx/model_q4.onnx_data', 'tokenizer.json', 'NOTICE.txt', 'gemma-terms.txt', 'gemma-prohibited_use_policy.txt'].map((f) =>
+    join(resources, 'models', 'embeddinggemma-300m', f)
+  ),
   join(runtime, 'win32', 'x64', 'onnxruntime.dll'),
   join(runtime, 'win32', 'x64', 'onnxruntime_binding.node'),
   join(unpacked, 'sqlite-vec-windows-x64', 'vec0.dll')
@@ -57,4 +61,4 @@ if (problems.length) {
   console.error(`The packaged app is not right:\n- ${problems.join('\n- ')}`)
   process.exit(1)
 }
-console.log('The packaged app holds only the built app, the memory search model and its runtime.')
+console.log('The packaged app holds only the built app, the language models and their runtime.')

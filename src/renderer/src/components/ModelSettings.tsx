@@ -181,7 +181,8 @@ function ModelSettings({ settings, onSettingsChange }: ModelSettingsProps) {
             Let Haiku judge each request
             <small>
               Haiku reads each message (about a second, a sliver of Claude usage) to decide how big it is and
-              how much suits Codex. Off: quicker keyword rules, which can misjudge unusual wording.
+              how much suits Codex. Off: a small model on this PC
+              judges the size instead. It misses more big requests, and doesn't say how much suits Codex.
             </small>
           </span>
         </label>

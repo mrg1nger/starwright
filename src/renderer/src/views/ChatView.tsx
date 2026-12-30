@@ -1745,8 +1745,8 @@ function ChatView({ project, onBack, onOpenHistory, onOpenMemory, onError, think
                 {item.kind === 'plan_suggestion' && (
                   <div className="plan-suggestion">
                     <p>
-                      📋 <strong>This looks like a big request. Plan it first?</strong> Claude will look around and show you
-                      a plan to approve before anything changes.
+                      📋 <strong>This looks like a big request. Plan it first?</strong> Whoever leads will look around and
+                      show you a plan to approve before anything changes.
                     </p>
                     <p className="plan-suggestion-text">“{item.text.length > 220 ? `${item.text.slice(0, 220)}…` : item.text}”</p>
                     <div className="plan-actions">

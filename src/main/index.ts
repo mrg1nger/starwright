@@ -15,6 +15,7 @@ import { stopAllChildren } from './cli/codexExec'
 import { closeAllTerminals } from './pty/projectTerminal'
 import { stopAllRuns } from './preview/runs'
 import { requestClassifier } from './orchestrator/classifier'
+import { warmUpSizes } from './orchestrator/sizeSorter'
 import { checkClaudeStatus } from './cli/claude'
 import { checkCodexStatus } from './cli/codex'
 import { claudeStandsDown } from './usage/usage'
@@ -204,6 +205,8 @@ app.whenReady().then(() => {
     await Promise.all([checkClaudeStatus(), checkCodexStatus()]).catch(() => undefined)
     const settings = getSettings()
     if (settings.smartRouting && settings.aiRouting && !claudeStandsDown()) requestClassifier.warmUp()
+    // Haiku won't be sorting: the size model on this computer does.
+    else if (settings.planBigRequests !== 'off') warmUpSizes()
   }, 3_000)
 
   // Once: the model of hand-offs recorded before it was (for the track record and the usage report).

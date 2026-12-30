@@ -2,6 +2,14 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.65.0 (2026-12-30)
+
+- **"Plan it first?" now works whoever leads.** It was only offered when Claude led. With Codex, the API model, the local model or one of your team leading, a big request went straight to building, even with "Always plan them first" set.
+- **Big requests are spotted without Haiku.** A small model on your PC judges the size when another agent leads, Claude's plan is nearly out or Haiku is switched off. Nothing is sent anywhere. If your local model is loaded and free, it's asked too, for 2.5 seconds at most. Before this, only the length of the message and lists in it counted, which missed nearly all of them: 3 caught of 101 big requests in a test on 476 real ones, against 72 now, or 81 with a local model.
+- It gets some wrong: about one in ten smaller requests was offered a plan too. "Just build" carries on as before.
+- **The download is about 160 MB bigger (454 MB),** for that model (Google's EmbeddingGemma, under Google's own terms, which are installed with it).
+- **"How Starwright works" is no longer told as Claude's story.** The map has a leader any agent can be, the steps describe every leader, and a table shows what depends on who leads.
+
 ## 0.64.0 (2026-12-30)
 
 - **Attach documents to a message.** Use the 📎 button, or paste or drop them into the chat: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and text files such as .txt, .md and .csv. Up to 15 MB each. It works in Build, Plan and Ask, and in messages waiting in line.

@@ -64,8 +64,9 @@ It runs on the subscriptions you already have (Claude, ChatGPT), a local model o
 
 - **Three modes for each message:**
   - **Build** makes the change.
-  - **Plan** looks around without changing anything, then shows a numbered plan to approve, edit or cancel. Each step says whether Claude builds it or hands it off, and how hard it is.
+  - **Plan** looks around without changing anything, then shows a numbered plan to approve, edit or cancel. Each step says whether the leader builds it or hands it off, and how hard it is.
   - **Ask** answers from your files on a cheaper model. Plain questions typed in Build are answered this way automatically.
+- **"Plan it first?"** When a request sent in Build looks big, Starwright offers a plan before anything changes, whoever leads. Haiku judges the size when Claude leads; otherwise a small model on your PC does, with your local model's opinion if it's loaded and free. You can also have big requests always planned, or never.
 - **The work equalizer** has a fader for each agent, from Off to First choice. Beside each fader, a meter shows what that agent actually built this week.
   - Set the faders by hand, use Auto, or pick a preset: Balanced, Save Claude, Free first, Best quality, API leads or Local only.
   - **Who leads** picks the agent that takes your requests, for every project or only one: Claude, Codex, the API model, the local model or one of your team. Whoever leads splits bigger requests between the others and checks what comes back, with one API spending limit for the whole request. With another agent leading, Claude's fader says how much work it's handed (the hard pieces first); at Off, no request or background job uses your Claude plan.
@@ -345,3 +346,5 @@ patches/            patch-package fixes for dependencies
 [MIT](LICENSE) © 2026 Mr.Ginger
 
 The installer also carries, under their own licences: the gte-small language model (trained by Alibaba DAMO Academy, whose model card gives the licence as MIT; shipped in Xenova's ONNX conversion), the ONNX runtime (MIT) and sqlite-vec (MIT or Apache-2.0).
+
+It also carries Google's EmbeddingGemma 300M, in onnx-community's 4-bit ONNX conversion, which judges how big a request is. Gemma is provided under and subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms), not the MIT licence. By using or passing on that model you agree to those terms, including the restrictions in their [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy). Copies of both are installed next to the model and kept in [scripts/licences](scripts/licences).

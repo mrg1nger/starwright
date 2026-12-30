@@ -291,6 +291,11 @@ function writeOwnLoads(loads: Record<string, OwnLoad>): void {
 const inUse = new Map<string, number>()
 const modelKey = (model: string, settings: AppSettings): string => `${localBase(settings)} ${model}`
 
+/** Whether a job in this Starwright is using the model now. */
+export function localModelBusy(model: string, settings: AppSettings = getSettings()): boolean {
+  return (inUse.get(modelKey(model, settings)) ?? 0) > 0
+}
+
 /** The model was just used: its idle time starts again (only matters for a copy Starwright loaded). */
 export function touchModel(model: string, settings: AppSettings = getSettings()): void {
   const loads = readOwnLoads()
