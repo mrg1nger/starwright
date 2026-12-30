@@ -17,9 +17,10 @@ import { activeExtensions, extensionInstructions } from '../extensions/store'
 import { installExtensionForAgent } from '../extensions/install'
 import { buildSubagents } from './subagents'
 import { staysInProject } from './commandScope'
-import { planModeBlock } from './planGuard'
+import { isPlanFile, planModeBlock } from './planGuard'
+import { currentPlan, noPlanReason } from './planText'
 import { githubDanger, githubDenyReason } from './githubGuard'
-import { CLAUDE_PLAN_LIMITS, PLAN_INSTRUCTIONS } from '@shared/plan'
+import { CLAUDE_PLAN_LIMITS, parsePlanSteps, PLAN_INSTRUCTIONS } from '@shared/plan'
 import { briefBlock } from '../memory/brief'
 import { keyFactsBlock } from '../memory/store'
 import { resolveClaudeExecutable } from '../cli/claudeBinary'
@@ -192,6 +193,10 @@ export class ClaudeSession extends EventEmitter {
   private limitReported = false
   /** Plan mode is on for the next request. */
   private planning = false
+  /** The file Claude last wrote its plan to (not a helper's own plan). */
+  private planFile: string | undefined
+  /** This turn's ExitPlanMode calls: the plan as sent, until canUseTool has shown it (or turned it away). */
+  private plans = new Map<string, VibeEvent | 'handled'>()
   /** This request, the user chose "Keep planning": leave_plan_mode doesn't ask again. */
   private leavePlanRefused = false
   /** Set while a /compact turn runs; resolved when it ends. */
@@ -467,6 +472,12 @@ export class ClaudeSession extends EventEmitter {
         }
       }
 
+      // Where the plan is, for showing it as it is once written (see planText).
+      if ((toolInput.tool_name === 'Write' || toolInput.tool_name === 'Edit') && !toolInput.agent_id) {
+        const file = (toolInput.tool_input as { file_path?: string })?.file_path
+        if (file && isPlanFile(file)) this.planFile = file
+      }
+
       // Plan mode: only looking, whatever the mode (Go Nutz too). Claude Code's own plan
       // mode lets commands through, and VibeApp's tools are approved just below.
       if (this.planning) {
@@ -584,6 +595,10 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
           // Plan mode: the plan is now on the user's screen as a card to approve, change or cancel
           // (see eventSchema). Letting the tool through would start building without that approval.
           if (toolName === 'ExitPlanMode') {
+            const plan = currentPlan(this.planFile, input.plan)
+            this.plans.set(options.toolUseID, 'handled')
+            if (!plan) return { behavior: 'deny', message: noPlanReason(this.planFile) }
+            this.emit('event', { type: 'plan_proposed', toolUseId: options.toolUseID, plan, steps: parsePlanSteps(plan) } satisfies VibeEvent)
             return {
               behavior: 'deny',
               message:
@@ -879,9 +894,21 @@ ${extensionInstructions(extensions)}` : ''}${webInstructions()}`
           this.emit('event', { type: 'turn_complete' } satisfies VibeEvent)
         } else {
           for (const event of mapSdkMessage(message)) {
+            // Shown by canUseTool, once the plan file is written: the text here can be blank or outdated.
+            if (event.type === 'plan_proposed') {
+              if (!this.plans.has(event.toolUseId)) this.plans.set(event.toolUseId, event)
+              continue
+            }
+            // Claude Code answered without asking (canUseTool never ran): show the plan as it was sent.
+            if (event.type === 'tool_result') {
+              const sent = this.plans.get(event.toolUseId)
+              if (sent && sent !== 'handled' && sent.type === 'plan_proposed' && sent.plan) this.emit('event', sent)
+              this.plans.delete(event.toolUseId)
+            }
             this.emit('event', event)
           }
         }
+        if (message.type === 'result') this.plans.clear()
         if (message.type === 'result' && this.reloadPending && this.turnsInFlight === 0) {
           this.reload()
         }

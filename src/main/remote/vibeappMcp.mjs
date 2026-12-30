@@ -400,6 +400,7 @@ server.registerTool(
     const decided = new Set(entries.filter((e) => e.event?.type === 'plan_decided').map((e) => e.event.toolUseId))
     const pending = entries.filter((e) => e.event?.type === 'plan_proposed' && !decided.has(e.event.toolUseId)).at(-1)?.event
     if (!pending) return text('There is no plan waiting for approval in that project.')
+    if (!pending.plan?.trim()) return text('That plan came through blank, so there is nothing to approve. Ask for the plan again with send_message, mode "plan".')
     await ensureStream()
     buffers.set(p.id, [])
     await invoke('vibe:chat:planDecided', p.id, pending.toolUseId, 'approved')

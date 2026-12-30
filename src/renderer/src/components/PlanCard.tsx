@@ -48,6 +48,8 @@ function PlanCard({ plan, steps, status, progress, agents, likely, by, finished,
   const [feedback, setFeedback] = useState('')
   // The steps are listed above; the full text is there for anyone who wants it.
   const [showAll, setShowAll] = useState(steps.length === 0)
+  // Cards from before 0.62.3 could come up blank: nothing to approve there.
+  const blank = !plan.trim()
   const done = Object.values(progress).filter((p) => p === 'done').length
 
   return (
@@ -89,12 +91,12 @@ function PlanCard({ plan, steps, status, progress, agents, likely, by, finished,
 
       <details className="plan-full" open={showAll || steps.length === 0} onToggle={(e) => setShowAll((e.target as HTMLDetailsElement).open)}>
         <summary>The whole plan</summary>
-        <Markdown text={plan || '(Claude did not include any text.)'} />
+        <Markdown text={blank ? 'This plan came through blank, so there is nothing to approve. Press Cancel, then ask for the plan again.' : plan} />
       </details>
 
       {status === 'pending' && !changing && (
         <div className="plan-actions">
-          <button className="plan-approve" disabled={busy} onClick={onApprove}>
+          <button className="plan-approve" disabled={busy || blank} onClick={onApprove}>
             ✅ Approve and build
           </button>
           <button disabled={busy} onClick={() => setChanging(true)}>

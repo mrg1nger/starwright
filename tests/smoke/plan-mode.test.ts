@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'module'
-import { existsSync, mkdtempSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
@@ -113,4 +113,35 @@ test('allowed to leave Plan mode, the rest of the request builds', { timeout: 30
   assert.ok(events.some((e) => e.type === 'plan_left'), 'plan_left was sent (the switch moves to Build)')
   const shop = (await import('fs')).readFileSync(join(dir, 'shop.js'), 'utf-8')
   assert.match(shop, /150/, 'the change was made after the user allowed it')
+})
+
+test('a plan written and shown in one step, and one whose file is gone, both reach the user in full', { timeout: 300_000 }, async (t) => {
+  updateSettings({ claudeModel: 'sonnet', autoMemory: false })
+  const dir = makeProject()
+  const { session } = planSession(t, 'plantext', dir, false, false)
+  await session.setPlanning(true)
+  const plansIn = (events: Awaited<ReturnType<typeof turn>>): string[] => events.flatMap((e) => (e.type === 'plan_proposed' ? [e.plan] : []))
+  const fileIn = (events: Awaited<ReturnType<typeof turn>>): string | undefined =>
+    events.flatMap((e) => (e.type === 'tool_call' && e.name === 'Write' ? [(e.input as { file_path: string }).file_path] : [])).at(-1)
+  const together = 'Send the Write of the plan file and the ExitPlanMode call together, as two tool calls in the same reply. Look at nothing else first.'
+
+  const first = await turn(session, `Plan one step: put the sword price up to 150 in shop.js. ${together}`)
+  const file = fileIn(first)
+  t.after(() => file && rmSync(file, { force: true }))
+  assert.ok(file, 'the plan was written to a file')
+  assert.equal(plansIn(first).length, 1, 'one card')
+  assert.match(plansIn(first)[0], /150/)
+
+  const second = await turn(session, `Change the plan: 175 instead of 150. Rewrite the whole plan file. ${together}`)
+  assert.match(plansIn(second).at(-1) ?? '', /175/, 'the new text, not the old plan')
+  const order = (events: typeof first): string => events.map((e) => (e.type === 'tool_call' ? e.name : e.type)).join(' ')
+  t.diagnostic(`first: ${order(first)}`)
+  t.diagnostic(`second: ${order(second)}`)
+
+  // Cancelled: Starwright clears the file, and Claude doesn't know.
+  rmSync(file, { force: true })
+  const third = await turn(session, 'Put that same plan back up for me to approve: just call ExitPlanMode, without writing anything first.')
+  t.diagnostic(`third: ${order(third)}`)
+  assert.ok(plansIn(third).length >= 1, 'a card came up')
+  for (const plan of plansIn(third)) assert.match(plan, /175/, 'never a blank card')
 })

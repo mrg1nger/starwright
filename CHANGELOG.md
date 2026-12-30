@@ -2,6 +2,12 @@
 
 The version goes up with each improvement that ships: the middle number for new features, the last for fixes only. Settings shows the version a computer is running. (Starwright was called VibeApp up to 0.10.0.)
 
+## 0.62.3 (2026-12-30)
+
+- **Fixed: plans that came up blank, or showed an older version.** Claude often saves its plan and asks to show it in the same step, and Starwright read the plan before it was saved. The card now always shows the plan as it was saved.
+- **Asking for a cancelled plan again works.** Cancelling clears the saved plan, so the same plan put back up came out blank. Claude is now told to write it out again first.
+- **A blank plan can't be approved.** Blank cards already in your chats say so, and their Approve button is off.
+
 ## 0.62.2 (2026-12-29)
 
 - **The "How Starwright works" page is up to date.** It still described Claude as the one leading every request. It now covers any leader, with a new part on what changes when Codex, the API model, the local model or one of your team leads: who hands out what, what gets checked, and who steps in if your pick can't lead.

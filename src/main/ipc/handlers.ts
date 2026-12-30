@@ -1870,7 +1870,6 @@ const lastPlans = new Map<string, string>()
 /** Per project: the plan file Claude Code wrote this conversation's plan to. */
 const planFiles = new Map<string, string>()
 
-/** A file in Claude Code's own plans folder (the only kind VibeApp ever deletes). */
 /**
  * Claude Code keeps one plan file per conversation and has Claude read it
  * before every new plan. Once a plan is built or cancelled the old text is
